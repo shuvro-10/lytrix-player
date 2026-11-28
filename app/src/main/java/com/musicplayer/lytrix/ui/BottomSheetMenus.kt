@@ -450,7 +450,10 @@ fun OnlineSongMenu(
     }
 
     LaunchedEffect(song) { isDownloadedLocally = file.exists() }
-    var showArtistSelection by remember { mutableStateOf(false) }
+    var showArtistSelection by remember(song?.id, song?.artist) { mutableStateOf(false) }
+    val parsedArtists = remember(song?.artist) {
+        com.musicplayer.lytrix.utils.ArtistSeparatorManager.splitArtists(context, song?.artist ?: "")
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -523,10 +526,11 @@ fun OnlineSongMenu(
                     title = channelOrAuthorTitle,
                     subtitle = channelOrAuthorSubtitle
                 ) {
-                    onDismiss()
                     if (isAudiobook) {
+                        onDismiss()
                         onNavigateToArtist("AUDIOBOOK_${song?.artist ?: ""}")
                     } else if (isPodcast || isPodcastOrAudiobook) {
+                        onDismiss()
                         if (!song?.channelId.isNullOrBlank() && song!!.channelId!!.startsWith("UC")) {
                             onNavigateToArtist(song!!.channelId!!)
                         } else {
@@ -534,11 +538,16 @@ fun OnlineSongMenu(
                             onNavigateToArtist("PODCAST_$targetShow")
                         }
                     } else {
-                        val artists = song?.artist?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
-                        if (artists.size > 1) {
-                            showArtistSelection = true
-                        } else if (artists.isNotEmpty()) {
-                            onNavigateToArtist(artists.first())
+                        when {
+                            parsedArtists.size > 1 -> showArtistSelection = true
+                            parsedArtists.isNotEmpty() -> {
+                                onDismiss()
+                                onNavigateToArtist(parsedArtists.first())
+                            }
+                            else -> {
+                                onDismiss()
+                                android.widget.Toast.makeText(context, "Artist not found", android.widget.Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }
@@ -713,17 +722,59 @@ fun OnlineSongMenu(
         }
     }
 
-    if (showArtistSelection && song != null) {
-        val artists = song.artist.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    if (showArtistSelection && parsedArtists.size > 1) {
         Dialog(onDismissRequest = { showArtistSelection = false }) {
-            Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MeldCardColor)) {
-                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("Select Artist", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MeldTextColor, modifier = Modifier.padding(bottom = 12.dp))
-                    artists.forEach { artistName ->
-                        Text(text = artistName, fontSize = 16.sp, color = MeldTextColor, modifier = Modifier.fillMaxWidth().clickable {
-                            showArtistSelection = false
-                            onNavigateToArtist(artistName)
-                        }.padding(vertical = 12.dp))
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
+                    Text(
+                        text = "Choose Artist",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                        items(parsedArtists) { artistName ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        showArtistSelection = false
+                                        onDismiss()
+                                        onNavigateToArtist(artistName)
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = artistName,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
