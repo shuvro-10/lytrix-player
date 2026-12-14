@@ -111,9 +111,11 @@ class MetroCodec(
 
     private fun gunzip(bytes: ByteArray): ByteArray? =
         try {
-            val bis = ByteArrayInputStream(bytes)
-            val gzip = GZIPInputStream(bis)
-            gzip.readBytes()
+            ByteArrayInputStream(bytes).use { bis ->
+                GZIPInputStream(bis).use { gzip ->
+                    gzip.readBytes()
+                }
+            }
         } catch (e: Throwable) {
             null
         }

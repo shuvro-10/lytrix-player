@@ -368,7 +368,7 @@ fun LytrixFluidBottomSheet(
                         .background(containerColor)
                         .then(
                             if (allowContentDrag) {
-                                Modifier.pointerInput(Unit) {
+                                Modifier.pointerInput(sheetKey, enableTwoStage) {
                                     val velocityTracker = VelocityTracker()
                                     detectVerticalDragGestures(
                                         onDragStart = {
@@ -410,7 +410,7 @@ fun LytrixFluidBottomSheet(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .pointerInput(Unit) {
+                                .pointerInput(sheetKey, enableTwoStage) {
                                     val velocityTracker = VelocityTracker()
                                     detectVerticalDragGestures(
                                         onDragStart = {

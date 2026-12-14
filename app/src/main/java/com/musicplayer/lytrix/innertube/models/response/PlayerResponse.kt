@@ -15,18 +15,18 @@ import com.musicplayer.lytrix.innertube.models.Thumbnails
  */
 @Serializable
 data class PlayerResponse(
-    val responseContext: ResponseContext,
+    val responseContext: ResponseContext? = null,
     val playabilityStatus: PlayabilityStatus,
-    val playerConfig: PlayerConfig?,
-    val streamingData: StreamingData?,
-    val videoDetails: VideoDetails?,
+    val playerConfig: PlayerConfig? = null,
+    val streamingData: StreamingData? = null,
+    val videoDetails: VideoDetails? = null,
     @SerialName("playbackTracking")
-    val playbackTracking: PlaybackTracking?,
+    val playbackTracking: PlaybackTracking? = null,
 ) {
     @Serializable
     data class PlayabilityStatus(
         val status: String,
-        val reason: String?,
+        val reason: String? = null,
     )
 
     @Serializable
@@ -42,8 +42,8 @@ data class PlayerResponse(
 
     @Serializable
     data class StreamingData(
-        val formats: List<Format>?,
-        val adaptiveFormats: List<Format>,
+        val formats: List<Format>? = null,
+        val adaptiveFormats: List<Format> = emptyList(),
         val expiresInSeconds: Int? = null,
     ) {
         @Serializable

@@ -45,12 +45,35 @@ object DeepLService {
             else -> targetLanguage.uppercase().take(2)
         }
 
-        val baseUrl = if (apiKey.endsWith(":fx")) {
+        val cleanApiKey = apiKey.trim()
+        val baseUrl = if (cleanApiKey.endsWith(":fx")) {
             "https://api-free.deepl.com/v2/translate"
         } else {
             "https://api.deepl.com/v2/translate"
         }
 
+        val maxBatchLines = 45
+        val batches = lines.chunked(maxBatchLines)
+        val combinedTranslated = ArrayList<String>(lineCount)
+
+        for (batch in batches) {
+            val batchResult = translateBatch(batch, deeplLangCode, cleanApiKey, baseUrl, formality)
+            val translatedBatch = batchResult.getOrElse { return@withContext Result.failure(it) }
+            combinedTranslated.addAll(translatedBatch)
+        }
+        Result.success(combinedTranslated.take(lineCount))
+    }
+
+    private suspend fun translateBatch(
+        lines: List<String>,
+        deeplLangCode: String,
+        cleanApiKey: String,
+        baseUrl: String,
+        formality: String
+    ): Result<List<String>> {
+        val lineCount = lines.size
+        val maxRetries = 2
+        var currentAttempt = 0
         while (currentAttempt < maxRetries) {
             try {
                 val jsonBody = JSONObject().apply {
@@ -66,7 +89,7 @@ object DeepLService {
 
                 val request = Request.Builder()
                     .url(baseUrl)
-                    .addHeader("Authorization", "DeepL-Auth-Key ${apiKey.trim()}")
+                    .addHeader("Authorization", "DeepL-Auth-Key $cleanApiKey")
                     .addHeader("Content-Type", "application/json")
                     .post(jsonBody.toString().toRequestBody(JSON))
                     .build()
@@ -76,8 +99,7 @@ object DeepLService {
 
                     if (!response.isSuccessful) {
                         if (response.code >= 500) {
-                            currentAttempt++
-                            delay(1000L * currentAttempt)
+                            delay(1000L * (currentAttempt + 1))
                             return@use
                         }
 
@@ -87,11 +109,10 @@ object DeepLService {
                         } catch (e: Exception) {
                             "HTTP ${response.code}: ${response.message}"
                         }
-                        return@withContext Result.failure(Exception("Translation failed: $errorMsg"))
+                        return Result.failure(Exception("Translation failed: $errorMsg"))
                     }
 
                     if (responseBody == null) {
-                        currentAttempt++
                         return@use
                     }
 
@@ -102,7 +123,7 @@ object DeepLService {
                             translations.getJSONObject(i).optString("text", "")
                         }
 
-                        return@withContext if (translatedLines.size == lineCount) {
+                        return if (translatedLines.size == lineCount) {
                             Result.success(translatedLines)
                         } else if (translatedLines.size > lineCount) {
                             Result.success(translatedLines.take(lineCount))
@@ -115,14 +136,16 @@ object DeepLService {
                         }
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 if (currentAttempt == maxRetries - 1) {
-                    return@withContext Result.failure(e)
+                    return Result.failure(e)
                 }
             }
             currentAttempt++
         }
 
-        Result.failure(Exception("DeepL translation failed after retries"))
+        return Result.failure(Exception("DeepL translation failed after retries"))
     }
 }

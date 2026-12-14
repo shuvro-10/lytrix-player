@@ -21,19 +21,17 @@ import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
-private class NewPipeDownloaderImpl(
-    proxy: Proxy?,
-) : Downloader() {
+class NewPipeDownloaderImpl : Downloader() {
     private val client =
-        OkHttpClient
-            .Builder()
-            .proxy(proxy ?: Proxy.NO_PROXY)
-            .retryOnConnectionFailure(true)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(45, TimeUnit.SECONDS)
-            .build()
+        YouTube.applyNetworkConfig(
+            OkHttpClient.Builder()
+                .retryOnConnectionFailure(true)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(45, TimeUnit.SECONDS),
+            respectStreamBypass = true,
+        ).build()
 
     @Throws(IOException::class, ReCaptchaException::class)
     override fun execute(request: Request): Response {
@@ -68,22 +66,21 @@ private class NewPipeDownloaderImpl(
             requestBuilder.header("User-Agent", YouTubeClient.USER_AGENT_WEB)
         }
 
-        val response = client.newCall(requestBuilder.build()).execute()
+        client.newCall(requestBuilder.build()).execute().use { response ->
+            if (response.code == 429) {
+                throw ReCaptchaException("reCaptcha Challenge requested", url)
+            }
 
-        if (response.code == 429) {
-            response.close()
-            throw ReCaptchaException("reCaptcha Challenge requested", url)
+            val responseBodyToReturn = response.body?.string() ?: ""
+            val latestUrl = response.request.url.toString()
+            return Response(response.code, response.message, response.headers.toMultimap(), responseBodyToReturn, latestUrl)
         }
-
-        val responseBodyToReturn = response.body?.string() ?: ""
-        val latestUrl = response.request.url.toString()
-        return Response(response.code, response.message, response.headers.toMultimap(), responseBodyToReturn, latestUrl)
     }
 }
 
 object NewPipeUtils {
     init {
-        NewPipe.init(NewPipeDownloaderImpl(YouTube.streamProxy))
+        NewPipe.init(NewPipeDownloaderImpl())
     }
 
     suspend fun getSignatureTimestamp(videoId: String): Result<Int> {

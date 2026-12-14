@@ -16,8 +16,8 @@ android {
     applicationId = "com.musicplayer.lytrix"
     minSdk = 26
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.0.3"
+    versionCode = 5
+    versionName = "1.0.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -80,7 +80,7 @@ secrets {
 }
 
 dependencies {
-  implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.11.0")
+  implementation("com.github.MetrolistGroup.innertubex:innertubex:0313b1d168179e3ea98fef16c5015bc32fbbcf6b")
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
   implementation(libs.androidx.activity.compose)
@@ -101,14 +101,13 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   implementation(libs.coil.video)
-  implementation("io.coil-kt:coil-compose:2.4.0")
   implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.6.1+1")
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.session)
   implementation(libs.androidx.media3.common)
   implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.palette.ktx)
-  implementation("com.materialkolor:material-kolor:2.0.2")
+  implementation("com.materialkolor:material-kolor:5.0.1")
   implementation(libs.androidx.compose.ui.text.google.fonts)
   implementation(libs.converter.moshi)
   implementation(libs.kotlinx.coroutines.android)
@@ -135,11 +134,8 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
-  implementation("com.squareup.retrofit2:retrofit:2.9.0")
   implementation("com.squareup.retrofit2:converter-gson:2.9.0")
-  implementation(platform("com.google.firebase:firebase-bom:34.16.0"))
   implementation("com.google.firebase:firebase-database")
-  implementation("androidx.compose.material:material-icons-extended")
   implementation("com.google.firebase:firebase-analytics")
   implementation("br.com.devsrsouza.compose.icons:tabler-icons:1.1.1")
 // ðŸ”¥ Firebase Authentication (à¦—à§à¦—à¦² à¦²à¦—à¦‡à¦¨à§‡à¦° à¦œà¦¨à§à¦¯ à¦«à¦¾à§Ÿà¦¾à¦°à¦¬à§‡à¦¸ à¦¡à¦¿à¦ªà§‡à¦¨à§à¦¡à§‡à¦¨à§à¦¸à¦¿)
@@ -151,12 +147,9 @@ dependencies {
   implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
   // ðŸ”¥ Start.io SDK (AdMob Removed)
   implementation("com.startapp:inapp-sdk:5.1.0")
-  implementation("androidx.datastore:datastore-preferences:1.2.1")
-  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
   // Lottie Animation for Compose
   implementation("com.airbnb.android:lottie-compose:6.3.0")
-  implementation("io.coil-kt:coil-compose:2.6.0")
-    implementation("io.coil-kt:coil-gif:2.6.0")
+  implementation("io.coil-kt:coil-gif:2.7.0")
   implementation("net.jthink:jaudiotagger:3.0.1")
   // Firebase BOM (à¦à¦Ÿà¦¿ à¦«à¦¾à¦¯à¦¼à¦¾à¦°à¦¬à§‡à¦¸à§‡à¦° à¦¸à¦¬ à¦²à¦¾à¦‡à¦¬à§à¦°à§‡à¦°à¦¿à¦° à¦²à§‡à¦Ÿà§‡à¦¸à§à¦Ÿ à¦­à¦¾à¦°à§à¦¸à¦¨ à¦…à¦Ÿà§‹à¦®à§‡à¦Ÿà¦¿à¦• à¦®à§à¦¯à¦¾à¦¨à§‡à¦œ à¦•à¦°à¦¬à§‡)
 
@@ -178,14 +171,14 @@ dependencies {
   implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
   implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
   implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
-  implementation("com.squareup.okhttp3:okhttp:4.12.0")
+  implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
   // ðŸ”¥ NewPipe Extractor (à¦²à§‡à¦Ÿà§‡à¦¸à§à¦Ÿ v0.26.5)
   implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
   implementation("org.mozilla:rhino:1.7.14")
   implementation("com.mocharealm.accompanist:lyrics-core:0.5.0")
   implementation("com.mocharealm.accompanist:lyrics-ui:2.0.0-rc.2")
   implementation("com.jakewharton.timber:timber:5.0.1")
+  implementation("androidx.webkit:webkit:1.18.0")
   implementation(libs.androidx.glance)
   implementation(libs.androidx.glance.appwidget)
   implementation(libs.androidx.glance.material3)

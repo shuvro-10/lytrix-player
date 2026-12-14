@@ -45,7 +45,6 @@ object SimpMusicLyrics {
                 url(BASE_URL)
                 header(HttpHeaders.Accept, "application/json")
                 header(HttpHeaders.UserAgent, "SimpMusicLyrics/1.0")
-                header(HttpHeaders.ContentType, "application/json")
             }
 
             expectSuccess = false
@@ -53,7 +52,7 @@ object SimpMusicLyrics {
     }
 
     suspend fun getLyricsByVideoId(videoId: String): List<LyricsData> =
-        runCatching {
+        try {
             val response = client.get(BASE_URL + videoId)
 
             if (response.status == HttpStatusCode.OK) {
@@ -66,7 +65,11 @@ object SimpMusicLyrics {
             } else {
                 emptyList()
             }
-        }.getOrDefault(emptyList())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
 
     suspend fun getLyrics(
         videoId: String,
@@ -112,16 +115,16 @@ object SimpMusicLyrics {
             }
 
         sortedTracks.forEach { track ->
-            if (count <= 4) {
-                if (track.syncedLyrics != null && abs((track.duration ?: 0) - duration) <= 5) {
-                    count++
-                    callback(track.syncedLyrics)
-                }
-                if (track.plainLyrics != null && abs((track.duration ?: 0) - duration) <= 5 && plain == 0) {
-                    count++
-                    plain++
-                    callback(track.plainLyrics)
-                }
+            if (count >= 5) return@forEach
+            val durationMatches = duration <= 0 || abs((track.duration ?: 0) - duration) <= 5
+            if (track.syncedLyrics != null && durationMatches) {
+                count++
+                callback(track.syncedLyrics)
+            }
+            if (count < 5 && track.plainLyrics != null && durationMatches && plain == 0) {
+                count++
+                plain++
+                callback(track.plainLyrics)
             }
         }
     }

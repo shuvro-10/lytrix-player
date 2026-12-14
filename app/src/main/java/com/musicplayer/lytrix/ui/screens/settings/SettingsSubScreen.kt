@@ -111,6 +111,7 @@ data class SettingsSubScreenItem(
     val onClick: (() -> Unit)? = null,
     val modifier: Modifier = Modifier,
     val menuContent: (@Composable BoxScope.() -> Unit)? = null,
+    val bottomContent: (@Composable () -> Unit)? = null,
     val wrapTitle: Boolean = false,
 )
 
@@ -152,7 +153,18 @@ fun SettingsSubScreen(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
-                title = {},
+                title = {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(
@@ -175,15 +187,6 @@ fun SettingsSubScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 32.sp
-                ),
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
-
             content()
             
             Spacer(modifier = Modifier.height(32.dp))
@@ -262,7 +265,7 @@ internal fun SettingsSubScreenItemRow(
     )
 
     Box(item.modifier.fillMaxWidth()) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
@@ -289,66 +292,71 @@ internal fun SettingsSubScreenItemRow(
                     }
                 )
                 .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            item.icon?.let { icon ->
-                Box(
-                    modifier = Modifier.size(32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = item.iconTint.takeOrElse { MaterialTheme.colorScheme.onSurfaceVariant },
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.W500,
-                        fontSize = 16.sp,
-                        lineHeight = 24.sp,
-                        letterSpacing = 0.15.sp,
-                        color = if (!item.enabled) {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    ),
-                    maxLines = if (item.wrapTitle) Int.MAX_VALUE else 1,
-                    overflow = if (item.wrapTitle) TextOverflow.Clip else TextOverflow.Ellipsis,
-                )
+                item.icon?.let { icon ->
+                    Box(
+                        modifier = Modifier.size(32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = item.iconTint.takeOrElse { MaterialTheme.colorScheme.onSurfaceVariant },
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
 
-                item.description?.let { desc ->
-                    Spacer(modifier = Modifier.height(2.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                ) {
                     Text(
-                        text = desc,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = FontWeight.W400,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            letterSpacing = 0.4.sp,
+                        text = item.title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.W500,
+                            fontSize = 16.sp,
+                            lineHeight = 24.sp,
+                            letterSpacing = 0.15.sp,
                             color = if (!item.enabled) {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                MaterialTheme.colorScheme.onSurface
                             },
                         ),
+                        maxLines = if (item.wrapTitle) Int.MAX_VALUE else 1,
+                        overflow = if (item.wrapTitle) TextOverflow.Clip else TextOverflow.Ellipsis,
                     )
+
+                    item.description?.let { desc ->
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = desc,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.W400,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                letterSpacing = 0.4.sp,
+                                color = if (!item.enabled) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            ),
+                        )
+                    }
+                }
+
+                item.trailingContent?.let { trailing ->
+                    Spacer(modifier = Modifier.width(8.dp))
+                    trailing()
                 }
             }
-
-            item.trailingContent?.let { trailing ->
-                Spacer(modifier = Modifier.width(8.dp))
-                trailing()
-            }
+            item.bottomContent?.invoke()
         }
         item.menuContent?.invoke(this)
     }

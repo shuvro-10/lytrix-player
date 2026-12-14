@@ -76,25 +76,25 @@ data class DownloadTask(
 
 object OkHttpDownloader {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
+    private val client = com.musicplayer.lytrix.innertube.YouTube
+        .applyNetworkConfig(
+            OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS),
+            respectStreamBypass = true,
+        ).build()
 
     private val activeDownloads = ConcurrentHashMap<String, Job>()
+    private val receiverLock = Any()
+    @Volatile
     private var isReceiverRegistered = false
 
     // 🔥 লাইভ ডাউনলোড লিস্ট (মেমোরিতে থাকবে, স্ক্রিনে রিয়েল-টাইম দেখাবে)
     private val _downloadTasks = MutableStateFlow<Map<String, DownloadTask>>(emptyMap())
     val downloadTasks = _downloadTasks.asStateFlow()
 
-    fun deleteSongFiles(context: Context, title: String) {
-        val safeName = title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-        val dir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: return
-        val mp3 = File(dir, "$safeName.mp3")
-        val cover = File(dir, "${safeName}_cover.jpg")
-        if (mp3.exists()) mp3.delete()
-        if (cover.exists()) cover.delete()
+    fun deleteSongFiles(context: Context, title: String, songId: String? = null) {
+        DownloadFileHelper.deleteSongFiles(context, songId, title)
     }
 
     // 🔥 স্ক্রিন থেকে ক্যানসেল করার ফাংশন (নোটিফিকেশন ও সব ফাইল সহ মুছে যাবে)
@@ -106,7 +106,7 @@ object OkHttpDownloader {
             try {
                 val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 notificationManager?.cancel(songId.hashCode())
-                task?.let { deleteSongFiles(context, it.title) }
+                task?.let { deleteSongFiles(context, it.title, songId) }
             } catch (e: Exception) {}
         }
         _downloadTasks.update { it.filterKeys { k -> k != songId } }
@@ -114,24 +114,71 @@ object OkHttpDownloader {
 
     private val downloadSlots = Semaphore(2)
     private val activeCount = AtomicInteger(0)
-    private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36"
+    private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
     private const val CHUNK_SIZE = 1024L * 1024L
     private const val PARALLEL_CONNECTIONS = 3 // 🔥 ৩টি অপটিমাইজড কানেকশন
 
-    private fun getTotalSize(url: String): Long {
+    private fun Request.Builder.applyHeaders(headers: Map<String, String>): Request.Builder {
+        var hasUa = false
+        headers.forEach { (k, v) ->
+            if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
+            header(k, v)
+        }
+        if (!hasUa) header("User-Agent", USER_AGENT)
+        return this
+    }
+
+    private fun downloadCoverWithFallback(imageUrl: String, coverFile: File) {
+        val candidates = buildList {
+            add(imageUrl)
+            if (imageUrl.contains("ytimg.com") && imageUrl.contains("/vi/")) {
+                val base = imageUrl.substringBefore("?").substringBeforeLast("/")
+                add("$base/hq720.jpg")
+                add("$base/sddefault.jpg")
+                add("$base/hqdefault.jpg")
+            }
+        }.distinct()
+
+        for (candidate in candidates) {
+            try {
+                val req = Request.Builder()
+                    .url(candidate)
+                    .header("User-Agent", USER_AGENT)
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val body = resp.body ?: return@use
+                    val bytes = body.bytes()
+                    if (bytes.isNotEmpty()) {
+                        FileOutputStream(coverFile).use { it.write(bytes) }
+                        return
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun getTotalSize(url: String, headers: Map<String, String> = emptyMap()): Long {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", USER_AGENT)
+            .applyHeaders(headers)
             .header("Range", "bytes=0-0")
             .build()
         client.newCall(req).execute().use { r ->
             if (r.code != 206) throw java.io.IOException("Range not supported, HTTP ${r.code}")
-            return r.header("Content-Range")?.substringAfter("/")?.toLongOrNull()
+            val total = r.header("Content-Range")?.substringAfter("/")?.toLongOrNull()
                 ?: throw java.io.IOException("Unknown file size")
+            if (total <= 0L) throw java.io.IOException("Invalid file size: $total")
+            return total
         }
     }
 
-    private data class ResolvedStream(val url: String, val mime: String)
+    private data class ResolvedStream(
+        val url: String,
+        val mime: String,
+        val headers: Map<String, String> = emptyMap(),
+    )
 
     private suspend fun resolveYoutubeStreamUrl(
         context: Context, videoId: String, tier: Int, wantM4a: Boolean
@@ -141,13 +188,17 @@ object OkHttpDownloader {
             when (tier) {
                 1 -> {
                     if (connMgr == null) null else {
+                        InnerTubeXPlayer.initialize(context.applicationContext)
                         val d = InnerTubeXPlayer.playerResponseForPlayback(
                             videoId = videoId,
                             audioQuality = AudioQuality.HIGH,
                             connectivityManager = connMgr
                         ).getOrNull()
-                        d?.takeIf { it.streamUrl.startsWith("http") }
-                            ?.let { ResolvedStream(it.streamUrl, it.format.mimeType) }
+                        d?.takeIf {
+                            it.streamUrl.startsWith("http") &&
+                                !it.streamUrl.contains(".m3u8", ignoreCase = true) &&
+                                !it.format.mimeType.contains("mpegurl", ignoreCase = true)
+                        }?.let { ResolvedStream(it.streamUrl, it.format.mimeType, it.streamHeaders) }
                     }
                 }
                 2 -> {
@@ -164,6 +215,7 @@ object OkHttpDownloader {
                 }
                 3 -> {
                     if (connMgr == null) null else {
+                        com.musicplayer.lytrix.utils.cipher.CipherDeobfuscator.initialize(context.applicationContext)
                         val d = YTPlayerUtils.playerResponseForPlayback(
                             videoId = videoId,
                             playlistId = null,
@@ -171,8 +223,11 @@ object OkHttpDownloader {
                             connectivityManager = connMgr,
                             preferM4a = wantM4a
                         ).getOrNull()
-                        d?.takeIf { it.streamUrl.startsWith("http") }
-                            ?.let { ResolvedStream(it.streamUrl, it.format.mimeType) }
+                        d?.takeIf {
+                            it.streamUrl.startsWith("http") &&
+                                !it.streamUrl.contains(".m3u8", ignoreCase = true) &&
+                                !it.format.mimeType.contains("mpegurl", ignoreCase = true)
+                        }?.let { ResolvedStream(it.streamUrl, it.format.mimeType, it.streamHeaders) }
                     }
                 }
                 else -> null
@@ -184,30 +239,32 @@ object OkHttpDownloader {
     }
 
     private suspend fun downloadRange(
-        urlRef: AtomicReference<String>,
+        urlRef: AtomicReference<ResolvedStream>,
         start: Long,
         end: Long,
         raf: RandomAccessFile,
         downloaded: AtomicLong,
-        refreshUrlOn403: suspend (failedUrl: String) -> String?
+        refreshUrlOn403: suspend (failedUrl: String) -> ResolvedStream?
     ) {
         var attempt = 0
         while (attempt < 4) {
             currentCoroutineContext().ensureActive()
             var got = 0L
-            val currentUrl = urlRef.get()
+            var refreshed = false
+            val currentStream = urlRef.get()
+            val currentUrl = currentStream.url
             try {
                 val req = Request.Builder()
                     .url(currentUrl)
-                    .header("User-Agent", USER_AGENT)
+                    .applyHeaders(currentStream.headers)
                     .header("Range", "bytes=$start-$end")
                     .build()
                 client.newCall(req).execute().use { resp ->
                     // 🔥 ৪০৩ আসলে তাৎক্ষণিক লিংক রিফ্রেশ করে নতুন লিংক দিয়ে চেষ্টা
                     if (resp.code == 403 || resp.code == 410) {
-                        val freshUrl = refreshUrlOn403(currentUrl)
-                        if (!freshUrl.isNullOrBlank()) {
-                            attempt++
+                        val freshStream = refreshUrlOn403(currentUrl)
+                        if (freshStream != null && freshStream.url.isNotBlank()) {
+                            refreshed = true
                             return@use
                         }
                     }
@@ -230,6 +287,10 @@ object OkHttpDownloader {
                         }
                     }
                 }
+                if (refreshed) {
+                    attempt++
+                    continue
+                }
                 if (got != end - start + 1) throw java.io.IOException("Short chunk")
                 return
             } catch (e: Exception) {
@@ -243,28 +304,31 @@ object OkHttpDownloader {
 
     private fun registerReceiver(context: Context) {
         if (isReceiverRegistered) return
-        val appContext = context.applicationContext
-        val filter = IntentFilter("com.musicplayer.lytrix.CANCEL_DOWNLOAD")
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                val songId = intent?.getStringExtra("songId") ?: return
-                val notificationId = intent.getIntExtra("notificationId", 0)
+        synchronized(receiverLock) {
+            if (isReceiverRegistered) return
+            val appContext = context.applicationContext
+            val filter = IntentFilter("com.musicplayer.lytrix.CANCEL_DOWNLOAD")
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    val songId = intent?.getStringExtra("songId") ?: return
+                    val notificationId = intent.getIntExtra("notificationId", 0)
 
-                cancelDownload(songId, ctx)
+                    cancelDownload(songId, ctx)
 
-                if (notificationId != 0 && ctx != null) {
-                    val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    manager.cancel(notificationId)
+                    if (notificationId != 0 && ctx != null) {
+                        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        manager.cancel(notificationId)
+                    }
                 }
             }
-        }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            appContext.registerReceiver(receiver, filter)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                appContext.registerReceiver(receiver, filter)
+            }
+            isReceiverRegistered = true
         }
-        isReceiverRegistered = true
     }
 
     fun startDownload(
@@ -293,7 +357,7 @@ object OkHttpDownloader {
     }
 
     private fun startDownloadInternal(
-        context: Context,
+        rawContext: Context,
         songId: String,
         title: String,
         artist: String,
@@ -301,14 +365,14 @@ object OkHttpDownloader {
         providedUrl: String = "",
         source: DownloadSource = DownloadSource.YOUTUBE
     ) {
+        val context = rawContext.applicationContext
         registerReceiver(context)
 
         if (activeDownloads.containsKey(songId)) return
 
-        val safeName = title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-        val destDir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: return
-        val destFile = File(destDir, "$safeName.mp3")
-        val coverFile = File(destDir, "${safeName}_cover.jpg")
+        val destDir = DownloadFileHelper.musicDir(context) ?: return
+        val destFile = DownloadFileHelper.canonicalAudioFile(context, songId, title) ?: return
+        val coverFile = DownloadFileHelper.canonicalCoverFile(context, songId, title) ?: return
 
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = "lytrix_downloads_okhttp"
@@ -320,6 +384,7 @@ object OkHttpDownloader {
         val notificationId = songId.hashCode()
 
         val cancelIntent = Intent("com.musicplayer.lytrix.CANCEL_DOWNLOAD").apply {
+            setPackage(context.packageName)
             putExtra("songId", songId)
             putExtra("notificationId", notificationId)
         }
@@ -365,6 +430,7 @@ object OkHttpDownloader {
                 var finalUrl = providedUrl
                 val currentTier = AtomicInteger(1)
                 var chosenMime = ""
+                var chosenHeaders: Map<String, String> = emptyMap()
 
                 // 🔥 আগে M4A (AAC) খোঁজো, না পেলে যেকোনো ফরম্যাট
                 if (finalUrl.isBlank() || !finalUrl.startsWith("http")) {
@@ -374,9 +440,10 @@ object OkHttpDownloader {
                             val cand = resolveYoutubeStreamUrl(context, songId, tier, wantM4a) ?: continue
                             if (wantM4a && !cand.mime.startsWith("audio/mp4")) continue
                             try {
-                                if (getTotalSize(cand.url) > 0) {
+                                if (getTotalSize(cand.url, cand.headers) > 0) {
                                     finalUrl = cand.url
                                     chosenMime = cand.mime
+                                    chosenHeaders = cand.headers
                                     currentTier.set(tier)
                                     Log.i("OkHttpDownloader", "Resolved tier=$tier mime=${cand.mime}")
                                     break@outer
@@ -401,7 +468,7 @@ object OkHttpDownloader {
 
                 if (destFile.exists()) destFile.delete()
 
-                val totalSize = getTotalSize(finalUrl)
+                val totalSize = getTotalSize(finalUrl, chosenHeaders)
                 val totalMB = String.format(Locale.US, "%.2f", totalSize / (1024f * 1024f))
                 val chunkCount = ((totalSize + CHUNK_SIZE - 1) / CHUNK_SIZE).toInt()
                 val nextChunk = AtomicInteger(0)
@@ -415,18 +482,19 @@ object OkHttpDownloader {
                 RandomAccessFile(destFile, "rw").use { it.setLength(totalSize) }
 
                 // 🔥 লাইভ ৪০৩ অটো-রিকভারি স্টেট
-                val urlRef = AtomicReference(finalUrl)
+                val urlRef = AtomicReference(ResolvedStream(finalUrl, lockedMime, chosenHeaders))
                 val refreshMutex = Mutex()
 
-                val refreshUrlOn403: suspend (String) -> String? = { failedUrl ->
+                val refreshUrlOn403: suspend (String) -> ResolvedStream? = { failedUrl ->
                     if (source != DownloadSource.YOUTUBE) {
                         null
                     } else {
                         refreshMutex.withLock {
-                            if (urlRef.get() != failedUrl && urlRef.get().isNotBlank()) {
-                                urlRef.get()
+                            val current = urlRef.get()
+                            if (current.url != failedUrl && current.url.isNotBlank()) {
+                                current
                             } else {
-                                var freshUrl: String? = null
+                                var freshStream: ResolvedStream? = null
                                 val tiers = listOf(1, 2, 3)
                                 val curr = currentTier.get()
                                 val nextTiers = tiers.filter { it != curr } + listOf(curr)
@@ -437,15 +505,15 @@ object OkHttpDownloader {
                                     // ফরম্যাট বা সাইজ আলাদা হলে ফাইল করাপ্ট হবে, তাই বাদ
                                     if (lockedMime.isNotEmpty() &&
                                         cand.mime.substringBefore(";").trim() != lockedMime) continue
-                                    val sameSize = try { getTotalSize(cand.url) == totalSize } catch (_: Exception) { false }
+                                    val sameSize = try { getTotalSize(cand.url, cand.headers) == totalSize } catch (_: Exception) { false }
                                     if (!sameSize) continue
-                                    freshUrl = cand.url
+                                    freshStream = cand
                                     currentTier.set(nextTier)
-                                    urlRef.set(cand.url)
+                                    urlRef.set(cand)
                                     Log.i("OkHttpDownloader", "Auto-recovered 403: switched to Tier $nextTier")
                                     break
                                 }
-                                freshUrl
+                                freshStream
                             }
                         }
                     }
@@ -500,13 +568,9 @@ object OkHttpDownloader {
                 }
 
                 if (isActive) {
-                    // 🔥 গান পুরোপুরি সফলভাবে নামার পরেই কেবল কভার ছবি ডাউনলোড হবে
+                    // 🔥 গান পুরোপুরি সফলভাবে নামার পরেই কেবল কভার ছবি ডাউনলোড হবে (৪০৪ হলে নিরাপদ ফলব্যাক)
                     if (!coverFile.exists() && imageUrl.isNotBlank()) {
-                        try {
-                            URL(imageUrl).openStream().use { input ->
-                                FileOutputStream(coverFile).use { output -> input.copyTo(output) }
-                            }
-                        } catch (e: Exception) {}
+                        downloadCoverWithFallback(imageUrl, coverFile)
                     }
 
                     // গ্যালারিতে কভার ইমেজ যেন না দেখায়, তাই .nomedia ফাইল নিশ্চিত করা
@@ -515,15 +579,7 @@ object OkHttpDownloader {
                         if (!noMedia.exists()) noMedia.createNewFile()
                     } catch (_: Exception) {}
 
-                    // যদি সেটিংসে Auto Export চালু থাকে, তবে স্বয়ংক্রিয়ভাবে ডিভাইসে সেভ করা
-                    val downloadPrefs = context.getSharedPreferences("download_settings", Context.MODE_PRIVATE)
-                    if (downloadPrefs.getBoolean("auto_export_to_storage", false)) {
-                        try {
-                            exportSongToStorage(context, songId, title, artist)
-                        } catch (_: Exception) {}
-                    }
-
-                    // 🔥 মেটাডাটা সেভ হবে শুধু সফল হলে
+                    // মেটাডাটা আগে সেভ হবে যাতে Auto Export সাথে সাথে সঠিক তথ্য পায়
                     val prefs = context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE)
                     val jsonObj = org.json.JSONObject()
                     jsonObj.put("id", songId)
@@ -531,7 +587,15 @@ object OkHttpDownloader {
                     jsonObj.put("artist", artist)
                     jsonObj.put("imageUrl", imageUrl)
                     jsonObj.put("downloadUrl", if (providedUrl.startsWith("http")) providedUrl else "")
-                    prefs.edit().putString("song_$songId", jsonObj.toString()).apply()
+                    prefs.edit().putString("song_$songId", jsonObj.toString()).commit()
+
+                    // যদি সেটিংসে Auto Export চালু থাকে, তবে স্বয়ংক্রিয়ভাবে ডিভাইসে সেভ করা
+                    val downloadPrefs = context.getSharedPreferences("download_settings", Context.MODE_PRIVATE)
+                    if (downloadPrefs.getBoolean("auto_export_to_storage", false)) {
+                        try {
+                            exportSongToStorage(context, songId, title, artist)
+                        } catch (_: Exception) {}
+                    }
 
                     builder.setProgress(0, 0, false)
                         .setSmallIcon(android.R.drawable.stat_sys_download_done)
@@ -821,11 +885,10 @@ object OkHttpDownloader {
     fun exportSongToStorage(context: Context, songId: String, title: String, artist: String = "", album: String = ""): Boolean {
         val tmpFiles = mutableListOf<File>()
         return try {
-            val safeName = title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-            val srcDir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: return false
-            val srcFile = File(srcDir, "$safeName.mp3")
-            if (!srcFile.exists() || srcFile.length() == 0L) return false
-            val coverFile = File(srcDir, "${safeName}_cover.jpg")
+            val idTag = DownloadFileHelper.sanitizeIdTag(songId).ifBlank { "export" }
+            val publicBaseName = DownloadFileHelper.publicExportBaseName(songId, title)
+            val srcFile = DownloadFileHelper.resolveAudioFile(context, songId, title) ?: return false
+            val coverFile = DownloadFileHelper.resolveCoverFile(context, songId, title) ?: File(srcFile.parentFile, "${idTag}_missing_cover.jpg")
 
             var resolvedArtist = artist
             if (resolvedArtist.isBlank()) {
@@ -854,12 +917,12 @@ object OkHttpDownloader {
             var mimeType = when { isM4a -> "audio/mp4"; isWebm -> "audio/webm"; else -> "audio/mpeg" }
 
             val cache = context.cacheDir
-            val finalTmp = File(cache, "export_$safeName.$ext").also { tmpFiles += it }
-            val coverJpg = prepareCoverJpeg(coverFile, File(cache, "cover_$safeName.jpg").also { tmpFiles += it })
+            val finalTmp = File(cache, "export_$idTag.$ext").also { tmpFiles += it }
+            val coverJpg = prepareCoverJpeg(coverFile, File(cache, "cover_$idTag.jpg").also { tmpFiles += it })
 
             when {
                 isM4a -> {
-                    val remuxed = File(cache, "remux_$safeName.m4a").also { tmpFiles += it }
+                    val remuxed = File(cache, "remux_$idTag.m4a").also { tmpFiles += it }
                     if (remuxToStandardM4a(srcFile, remuxed)) {
                         tagCopySafely(remuxed, finalTmp, coverJpg, title, resolvedArtist, resolvedAlbum)
                     } else {
@@ -869,7 +932,7 @@ object OkHttpDownloader {
                 isWebm -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         // MediaStore audio/webm নেয় না, তাই Ogg Opus বানাতে হবে
-                        val oggTmp = File(cache, "export_$safeName.ogg").also { tmpFiles += it }
+                        val oggTmp = File(cache, "export_$idTag.ogg").also { tmpFiles += it }
                         if (!remuxWebmToOgg(srcFile, oggTmp)) return false
                         oggTmp.copyTo(finalTmp, overwrite = true)
                         ext = "ogg"
@@ -890,12 +953,12 @@ object OkHttpDownloader {
                     resolver.delete(
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                         "${MediaStore.Audio.Media.DISPLAY_NAME}=? AND ${MediaStore.Audio.Media.RELATIVE_PATH}=?",
-                        arrayOf("$safeName.$ext", relPath)
+                        arrayOf("$publicBaseName.$ext", relPath)
                     )
                 } catch (_: Exception) {}
 
                 val values = ContentValues().apply {
-                    put(MediaStore.Audio.Media.DISPLAY_NAME, "$safeName.$ext")
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, "$publicBaseName.$ext")
                     put(MediaStore.Audio.Media.TITLE, title)
                     if (resolvedArtist.isNotBlank()) put(MediaStore.Audio.Media.ARTIST, resolvedArtist)
                     put(MediaStore.Audio.Media.ALBUM, resolvedAlbum)
@@ -904,12 +967,22 @@ object OkHttpDownloader {
                     put(MediaStore.Audio.Media.IS_PENDING, 1)
                 }
                 val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return false
-                resolver.openOutputStream(uri)?.use { out ->
-                    FileInputStream(finalTmp).use { it.copyTo(out) }
-                } ?: return false
-                values.clear()
-                values.put(MediaStore.Audio.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                try {
+                    val outStream = resolver.openOutputStream(uri)
+                    if (outStream == null) {
+                        resolver.delete(uri, null, null)
+                        return false
+                    }
+                    outStream.use { out ->
+                        FileInputStream(finalTmp).use { it.copyTo(out) }
+                    }
+                    values.clear()
+                    values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (e: Exception) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw e
+                }
                 try {
                     PlayerViewModel.activeInstance?.refreshLocalSongs(context)
                 } catch (_: Exception) {}
@@ -917,7 +990,7 @@ object OkHttpDownloader {
             } else {
                 val publicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Lytrix")
                 if (!publicDir.exists()) publicDir.mkdirs()
-                val targetFile = File(publicDir, "$safeName.$ext")
+                val targetFile = File(publicDir, "$publicBaseName.$ext")
                 finalTmp.copyTo(targetFile, overwrite = true)
                 MediaScannerConnection.scanFile(context, arrayOf(targetFile.absolutePath), arrayOf(mimeType)) { _, _ ->
                     try {

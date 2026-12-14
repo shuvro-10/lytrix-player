@@ -60,8 +60,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -302,6 +304,7 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
     var pendingRenameName by remember { mutableStateOf("") }
     var isSearchExpanded by remember { mutableStateOf(false) }
     var showAdFreeSheet by remember { mutableStateOf(false) }
+    var showWrappedStoryDialog by remember { mutableStateOf(false) }
 
     val tabs = listOf("Discover", "Videos", getString("songs"), getString("playlists"), getString("folders"), getString("artists"), getString("albums"))
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = 2, pageCount = { tabs.size })
@@ -313,6 +316,27 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
             isSearchExpanded = false
             if (pagerState.currentPage != 0) {
                 pagerState.scrollToPage(0)
+            }
+        }
+    }
+
+    val pendingShortcutDestination by viewModel.pendingShortcutDestination.collectAsState()
+    LaunchedEffect(pendingShortcutDestination) {
+        when (pendingShortcutDestination) {
+            "SEARCH" -> {
+                isNowPlayingExpanded = false
+                isSearchExpanded = false
+                if (pagerState.currentPage != 0) {
+                    pagerState.scrollToPage(0)
+                }
+            }
+            "LIBRARY" -> {
+                isNowPlayingExpanded = false
+                isSearchExpanded = false
+                if (pagerState.currentPage != 3) {
+                    pagerState.scrollToPage(3)
+                }
+                viewModel.consumeShortcutDestination()
             }
         }
     }
@@ -775,7 +799,15 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                             onComplete()
                                         }
                                     },
-                                    currentTheme = currentPremiumTheme, themeFont = themeFont
+                                    currentTheme = currentPremiumTheme, themeFont = themeFont,
+                                    headerContent = {
+                                        com.musicplayer.lytrix.ui.stats.WrappedHomeCard(
+                                            onClick = { showWrappedStoryDialog = true },
+                                            onDismissed = { msg ->
+                                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                            },
+                                        )
+                                    }
                                 )
                                 3 -> {
                                     val songIdSet = remember(songsList) { songsList.map { it.id }.toHashSet() }
@@ -836,7 +868,7 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                             } else {
                                 val cur = currentSong
                                 if (cur != null) {
-                                    val isOnline = cur.filePath == "ONLINE_LYTRIX" || cur.uriString.startsWith("http")
+                                    val isOnline = cur.filePath in listOf("ONLINE", "ONLINE_LYTRIX", "OFFLINE", "ONLINE_PODCAST", "OFFLINE_PODCAST", "ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK", "ONLINE_RADIO") || cur.uriString.startsWith("http")
                                     if (!isOnline) {
                                         viewModel.addSongToPlaylist(playlistId, cur.id)
                                     } else {
@@ -862,17 +894,20 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                         song = currentSong,
                         currentVideoQuality = currentVideoQuality,
                         onNavigateToArtist = { artistName ->
-                            isPlaylistSheetOpen = false
-                            isNowPlayingExpanded = false
-                            val isAb = currentSong?.mediaType == "AUDIOBOOK" || currentSong?.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
-                            val isPod = currentSong?.mediaType == "PODCAST" || currentSong?.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
-                            val target = when {
-                                isAb -> "AUDIOBOOK_${currentSong?.artist ?: artistName}"
-                                isPod && (currentSong?.channelId.isNullOrBlank() || !currentSong?.channelId!!.startsWith("UC")) -> "PODCAST_${currentSong?.album.takeIf { !it.isNullOrBlank() } ?: artistName}"
-                                !currentSong?.channelId.isNullOrBlank() -> currentSong!!.channelId!!
-                                else -> artistName
+                            val isRadio = currentSong?.filePath == "ONLINE_RADIO" || currentSong?.mediaType == "RADIO"
+                            if (!isRadio) {
+                                isPlaylistSheetOpen = false
+                                isNowPlayingExpanded = false
+                                val isAb = currentSong?.mediaType == "AUDIOBOOK" || currentSong?.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
+                                val isPod = currentSong?.mediaType == "PODCAST" || currentSong?.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
+                                val target = when {
+                                    isAb -> "AUDIOBOOK_${currentSong?.artist ?: artistName}"
+                                    isPod && (currentSong?.channelId.isNullOrBlank() || !currentSong?.channelId!!.startsWith("UC")) -> "PODCAST_${currentSong?.album.takeIf { !it.isNullOrBlank() } ?: artistName}"
+                                    !currentSong?.channelId.isNullOrBlank() -> currentSong!!.channelId!!
+                                    else -> artistName
+                                }
+                                onNavigateToArtist(target)
                             }
-                            onNavigateToArtist(target)
                         },
                         onViewAlbum = {
                             isPlaylistSheetOpen = false
@@ -1044,6 +1079,11 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                         uris = listOf(uri),
                         onConfirm = { val id = currentSong!!.id; viewModel.skipNext(); viewModel.deleteSongs(setOf(id)); showTrashConfirmForCurrentSong = false },
                         onDismiss = { showTrashConfirmForCurrentSong = false }
+                    )
+                }
+                if (showWrappedStoryDialog) {
+                    com.musicplayer.lytrix.ui.stats.WrappedStoryDialog(
+                        onDismiss = { showWrappedStoryDialog = false },
                     )
                 }
             }
@@ -1607,7 +1647,7 @@ fun NowPlayingFullScreen(
                                     androidx.compose.foundation.text.ClickableText(
                                         text = annotatedArtistString, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                         onClick = { offset ->
-                                            if (isAppOnlineSong) {
+                                            if (isAppOnlineSong && song.filePath != "ONLINE_RADIO" && song.mediaType != "RADIO") {
                                                 annotatedArtistString.getStringAnnotations(tag = "ARTIST", start = offset, end = offset).firstOrNull()?.let { annotation ->
                                                     onClose()
                                                     val clicked = annotation.item
@@ -1845,7 +1885,7 @@ fun NowPlayingFullScreen(
                                 androidx.compose.foundation.text.ClickableText(
                                     text = annotatedArtistStringPortrait, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     onClick = { offset ->
-                                        if (isAppOnlineSong) {
+                                        if (isAppOnlineSong && song.filePath != "ONLINE_RADIO" && song.mediaType != "RADIO") {
                                             annotatedArtistStringPortrait.getStringAnnotations(tag = "ARTIST", start = offset, end = offset).firstOrNull()?.let { annotation ->
                                                 onClose()
                                                 val clicked = annotation.item
@@ -2142,14 +2182,16 @@ fun MiniPlayerCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Artwork (48dp squircle with 12dp corners)
+                val isRadioMini = song.filePath == "ONLINE_RADIO" || song.mediaType == "RADIO"
+                val miniArtModel = if (isRadioMini) artData ?: song.albumArtUriString?.takeIf { it.isNotBlank() } else artData ?: song.uriString
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(artData ?: song.uriString)
+                        .data(miniArtModel)
                         .crossfade(true)
                         .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
                         .diskCachePolicy(coil.request.CachePolicy.ENABLED)
                         .apply {
-                            if ((artData == null || artData == song.uriString) && song.isVideo) {
+                            if (!isRadioMini && (artData == null || artData == song.uriString) && song.isVideo) {
                                 videoFrameMillis(1000)
                             }
                         }
@@ -2426,6 +2468,9 @@ fun QueueSongRow(
         reqBuilder.build()
     }
 
+    val isDark = com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current
+    val activeContentColor = if (isDark) accentColor else MaterialTheme.colorScheme.onPrimaryContainer
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -2440,7 +2485,7 @@ fun QueueSongRow(
             .background(
                 when {
                     isDragged -> MaterialTheme.colorScheme.surfaceContainerHighest
-                    isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.5f else 0.85f)
                     else -> Color.Transparent
                 }
             )
@@ -2489,7 +2534,7 @@ fun QueueSongRow(
                 overflow = TextOverflow.Ellipsis,
                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                 fontSize = 15.sp,
-                color = if (isCurrent) accentColor else MaterialTheme.colorScheme.onSurface
+                color = if (isCurrent) activeContentColor else MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
@@ -2497,7 +2542,7 @@ fun QueueSongRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 fontSize = 12.sp,
-                color = if (isCurrent) accentColor.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (isCurrent) activeContentColor.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -2511,7 +2556,7 @@ fun QueueSongRow(
             ) {
                 LytrixEqualizerWaves(
                     isPlaying = isPlaying,
-                    barColor = accentColor,
+                    barColor = activeContentColor,
                     maxHeight = 16.dp,
                     barWidth = 3.dp,
                     spacing = 2.dp
@@ -2536,7 +2581,7 @@ fun QueueSongRow(
             Icon(
                 imageVector = Icons.Default.DragHandle,
                 contentDescription = "Drag to reorder",
-                tint = if (isCurrent) accentColor.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.40f),
+                tint = if (isCurrent) activeContentColor.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -2553,8 +2598,26 @@ fun UpNextQueueSheet(viewModel: com.musicplayer.lytrix.ui.PlayerViewModel, accen
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
 
-    var localQueue by androidx.compose.runtime.remember(currentQueue) { androidx.compose.runtime.mutableStateOf(currentQueue) }
-    var draggedSongId by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Long?>(null) }
+    var draggedSongId by remember { mutableStateOf<Long?>(null) }
+    var localQueue by remember { mutableStateOf(currentQueue) }
+    LaunchedEffect(currentQueue, draggedSongId) {
+        if (draggedSongId == null) {
+            localQueue = currentQueue
+        }
+    }
+    val isLiveRadio = playingSong?.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH
+    var selectedTab by androidx.compose.runtime.remember(isLiveRadio) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val relatedData by viewModel.nowPlayingRelatedData.collectAsState()
+    val isRelatedLoading by viewModel.isNowPlayingRelatedLoading.collectAsState()
+
+    androidx.compose.runtime.LaunchedEffect(selectedTab, playingSong?.id, isLiveRadio) {
+        val activeSong = playingSong ?: return@LaunchedEffect
+        if (selectedTab == 1 && !isLiveRadio) {
+            if (relatedData?.songKey != activeSong.id.toString() && !isRelatedLoading) {
+                viewModel.loadNowPlayingRecommendations(activeSong)
+            }
+        }
+    }
     var initialDragIndex by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(-1) }
     var fingerY by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
 
@@ -2763,43 +2826,399 @@ fun UpNextQueueSheet(viewModel: com.musicplayer.lytrix.ui.PlayerViewModel, accen
 
             androidx.compose.foundation.layout.Spacer(modifier = androidx.compose.ui.Modifier.height(8.dp))
 
-            androidx.compose.foundation.lazy.LazyColumn(
-                state = listState,
-                modifier = androidx.compose.ui.Modifier.nestedScroll(nestedScrollConnection),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)
-            ) {
-                itemsIndexed(items = localQueue, key = { _, song -> song.id }) { index, song ->
-                    val isDragged = song.id == draggedSongId
-
-                    QueueSongRow(
-                        song = song,
-                        playingSong = playingSong,
-                        isPlaying = isPlaying,
-                        isDragged = isDragged,
-                        accentColor = accentColor,
-                        modifier = Modifier.animateItem(),
-                        onClick = { viewModel.playSong(song, localQueue) },
-                        onDragStart = {
-                            draggedSongId = song.id
-                            initialDragIndex = index
-                            listState.layoutInfo.visibleItemsInfo
-                                .firstOrNull { it.index == index }
-                                ?.let { fingerY = it.offset + it.size / 2f }
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            val info = listState.layoutInfo
-                            fingerY = (fingerY + dragAmount).coerceIn(
-                                info.viewportStartOffset.toFloat(),
-                                info.viewportEndOffset.toFloat()
+            if (!isLiveRadio) {
+                androidx.compose.foundation.layout.Row(
+                    modifier = androidx.compose.ui.Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                ) {
+                    val isDarkQueue = com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current
+                    listOf("Up Next" to 0, "Related" to 1).forEach { (label, tabIdx) ->
+                        val active = selectedTab == tabIdx
+                        val pillBg = if (active) accentColor else MaterialTheme.colorScheme.surfaceContainerHigh
+                        val pillText = if (active) {
+                            if (accentColor.luminance() > 0.55f) Color.Black else Color.White
+                        } else {
+                            if (isDarkQueue) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurface
+                        }
+                        androidx.compose.foundation.layout.Box(
+                            modifier = androidx.compose.ui.Modifier
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                                .background(pillBg)
+                                .then(
+                                    if (!active) {
+                                        androidx.compose.ui.Modifier.border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                            androidx.compose.foundation.shape.RoundedCornerShape(50)
+                                        )
+                                    } else androidx.compose.ui.Modifier
+                                )
+                                .clickable { selectedTab = tabIdx }
+                                .padding(horizontal = 16.dp, vertical = 7.dp),
+                            contentAlignment = androidx.compose.ui.Alignment.Center
+                        ) {
+                            androidx.compose.material3.Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Medium,
+                                color = pillText
                             )
-                            updateSwap()
-                        },
-                        onDragEnd = { finishDrag() },
-                        onDragCancel = { finishDrag() }
-                    )
+                        }
+                    }
+                }
+            } else {
+                androidx.compose.foundation.layout.Spacer(modifier = androidx.compose.ui.Modifier.height(8.dp))
+            }
+
+            if (selectedTab == 0 || isLiveRadio) {
+                val queueItemKeys = remember(localQueue) {
+                    val seen = HashMap<Long, Int>(localQueue.size)
+                    localQueue.map { item ->
+                        val occ = seen[item.id] ?: 0
+                        seen[item.id] = occ + 1
+                        "${item.id}#$occ"
+                    }
+                }
+                androidx.compose.foundation.lazy.LazyColumn(
+                    state = listState,
+                    modifier = androidx.compose.ui.Modifier.nestedScroll(nestedScrollConnection),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)
+                ) {
+                    itemsIndexed(items = localQueue, key = { index, _ -> queueItemKeys[index] }) { index, song ->
+                        val rowKey = queueItemKeys[index]
+                        val isDragged = song.id == draggedSongId
+                        val isCurrent = song.id == playingSong?.id
+                        val canRemove = !isCurrent && localQueue.size > 1 && draggedSongId == null
+                        val swipeOffsetX = remember(rowKey) {
+                            Animatable(0f)
+                        }
+                        LaunchedEffect(canRemove) {
+                            if (!canRemove && swipeOffsetX.value != 0f) {
+                                swipeOffsetX.snapTo(0f)
+                            }
+                        }
+                        val rowWidthPx = remember {
+                            mutableFloatStateOf(0f)
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .animateItem()
+                                .fillMaxWidth()
+                                .onSizeChanged {
+                                    rowWidthPx.floatValue = it.width.toFloat()
+                                }
+                        ) {
+                            val currentOffset = swipeOffsetX.value
+                            if (canRemove && kotlin.math.abs(currentOffset) > 4f) {
+                                val alignment = if (currentOffset > 0f) {
+                                    Alignment.CenterStart
+                                } else {
+                                    Alignment.CenterEnd
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .padding(horizontal = 14.dp, vertical = 3.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFFE53935).copy(alpha = 0.22f))
+                                        .padding(horizontal = 20.dp),
+                                    contentAlignment = alignment
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Remove from queue",
+                                        tint = Color(0xFFFF5252),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .offset {
+                                        IntOffset(
+                                            kotlin.math.round(swipeOffsetX.value).toInt(),
+                                            0
+                                        )
+                                    }
+                                    .pointerInput(rowKey, canRemove) {
+                                        if (!canRemove) return@pointerInput
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(
+                                                requireUnconsumed = false
+                                            )
+                                            val activePointer = down.id
+                                            var horizontalLocked = false
+                                            var totalDx = 0f
+                                            var totalDy = 0f
+                                            var dragX = swipeOffsetX.value
+                                            val slop = viewConfiguration.touchSlop * 1.4f
+
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull {
+                                                    it.id == activePointer
+                                                } ?: break
+                                                if (!change.pressed) break
+                                                if (!horizontalLocked && change.isConsumed) break
+
+                                                val delta = change.positionChange()
+                                                totalDx += delta.x
+                                                totalDy += delta.y
+
+                                                if (!horizontalLocked) {
+                                                    if (kotlin.math.abs(totalDy) > slop &&
+                                                        kotlin.math.abs(totalDx) <= kotlin.math.abs(totalDy) * 2.5f
+                                                    ) {
+                                                        // Vertical or diagonal scroll: abort horizontal swipe cleanly
+                                                        break
+                                                    }
+                                                    if (kotlin.math.abs(totalDx) > slop &&
+                                                        kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 2.5f
+                                                    ) {
+                                                        horizontalLocked = true
+                                                        dragX += totalDx
+                                                        change.consume()
+                                                        val snapped = dragX
+                                                        coroutineScope.launch { swipeOffsetX.snapTo(snapped) }
+                                                    }
+                                                } else {
+                                                    change.consume()
+                                                    dragX += delta.x
+                                                    val snapped = dragX
+                                                    coroutineScope.launch { swipeOffsetX.snapTo(snapped) }
+                                                }
+                                            }
+
+                                            if (horizontalLocked) {
+                                                val width = rowWidthPx.floatValue.coerceAtLeast(300f)
+                                                val shouldRemove = kotlin.math.abs(dragX) >= width * 0.55f
+                                                coroutineScope.launch {
+                                                    if (shouldRemove) {
+                                                        val targetX = if (dragX >= 0f) width else -width
+                                                        swipeOffsetX.animateTo(
+                                                            targetX,
+                                                            tween(160)
+                                                        )
+                                                        if (viewModel.removeQueueItem(song.id)) {
+                                                            val updated = localQueue.toMutableList()
+                                                            val rmIdx = updated.indexOfFirst { it.id == song.id }
+                                                            if (rmIdx != -1) updated.removeAt(rmIdx)
+                                                            localQueue = updated
+                                                        } else {
+                                                            swipeOffsetX.animateTo(
+                                                                0f,
+                                                                spring(
+                                                                    dampingRatio = 0.8f,
+                                                                    stiffness = 450f
+                                                                )
+                                                            )
+                                                        }
+                                                    } else {
+                                                        swipeOffsetX.animateTo(
+                                                            0f,
+                                                            spring(
+                                                                dampingRatio = 0.8f,
+                                                                stiffness = 450f
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                            } else if (swipeOffsetX.value != 0f) {
+                                                coroutineScope.launch { swipeOffsetX.animateTo(0f) }
+                                            }
+                                        }
+                                    }
+                            ) {
+                                QueueSongRow(
+                                    song = song,
+                                    playingSong = playingSong,
+                                    isPlaying = isPlaying,
+                                    isDragged = isDragged,
+                                    accentColor = accentColor,
+                                    onClick = { viewModel.playSong(song, localQueue) },
+                                    onDragStart = {
+                                        draggedSongId = song.id
+                                        initialDragIndex = index
+                                        listState.layoutInfo.visibleItemsInfo
+                                            .firstOrNull { it.index == index }
+                                            ?.let { fingerY = it.offset + it.size / 2f }
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        val info = listState.layoutInfo
+                                        fingerY = (fingerY + dragAmount).coerceIn(
+                                            info.viewportStartOffset.toFloat(),
+                                            info.viewportEndOffset.toFloat()
+                                        )
+                                        updateSwap()
+                                    },
+                                    onDragEnd = { finishDrag() },
+                                    onDragCancel = { finishDrag() }
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                val combinedRelated = androidx.compose.runtime.remember(relatedData) {
+                    val data = relatedData
+                    if (data == null) emptyList()
+                    else (data.similarTracks + data.moreFromArtist).distinctBy { it.id }
+                }
+                if (isRelatedLoading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = accentColor, strokeWidth = 2.5.dp)
+                    }
+                } else if (combinedRelated.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No related tracks available for this song",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp
+                        )
+                    }
+                } else {
+                    val currentRelatedList = combinedRelated
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                    ) {
+                        val similar = relatedData?.similarTracks.orEmpty()
+                        val moreArtist = relatedData?.moreFromArtist.orEmpty()
+                        if (similar.isNotEmpty()) {
+                            item(key = "rel_similar_hdr") {
+                                Text(
+                                    text = "Similar tracks",
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                                )
+                            }
+                            itemsIndexed(items = similar, key = { idx, t -> "sim_${t.id}_$idx" }) { idx, ytTrack ->
+                                QueueRelatedTrackRow(
+                                    track = ytTrack,
+                                    onPlayClick = { viewModel.playLytrixPlaylistWithAd(similar, idx, context) },
+                                    onPlayNextClick = {
+                                        viewModel.playNextOnline(
+                                            context,
+                                            com.musicplayer.lytrix.model.JioSaavnSong(
+                                                id = ytTrack.id,
+                                                name = ytTrack.title,
+                                                artist = ytTrack.artist,
+                                                imageUrl = ytTrack.thumbnailUrl,
+                                                downloadUrl = "yt:${ytTrack.id}"
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                        if (moreArtist.isNotEmpty()) {
+                            item(key = "rel_artist_hdr") {
+                                val headerArtist = relatedData?.artistName?.takeIf { it.isNotBlank() } ?: "Artist"
+                                Text(
+                                    text = "More from $headerArtist",
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                                )
+                            }
+                            itemsIndexed(items = moreArtist, key = { idx, t -> "art_${t.id}_$idx" }) { idx, ytTrack ->
+                                QueueRelatedTrackRow(
+                                    track = ytTrack,
+                                    onPlayClick = { viewModel.playLytrixPlaylistWithAd(moreArtist, idx, context) },
+                                    onPlayNextClick = {
+                                        viewModel.playNextOnline(
+                                            context,
+                                            com.musicplayer.lytrix.model.JioSaavnSong(
+                                                id = ytTrack.id,
+                                                name = ytTrack.title,
+                                                artist = ytTrack.artist,
+                                                imageUrl = ytTrack.thumbnailUrl,
+                                                downloadUrl = "yt:${ytTrack.id}"
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                        item(key = "rel_bottom_spacer") {
+                            Spacer(modifier = Modifier.height(24.dp))
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QueueRelatedTrackRow(
+    track: PlayerViewModel.YtMusicTrack,
+    onPlayClick: () -> Unit,
+    onPlayNextClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onPlayClick() }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AsyncImage(
+            model = track.thumbnailUrl,
+            contentDescription = track.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(46.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = track.artist,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        IconButton(onClick = onPlayNextClick) {
+            Icon(
+                imageVector = com.musicplayer.lytrix.ui.icons.LytrixIcons.AutoMirrored.Filled.PlaylistPlay,
+                contentDescription = "Play next",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -2808,21 +3227,28 @@ fun UpNextQueueSheet(viewModel: com.musicplayer.lytrix.ui.PlayerViewModel, accen
 fun rememberEmbeddedArt(context: android.content.Context, song: com.musicplayer.lytrix.model.Song?): Any? {
     if (song == null) return null
 
+    val isRadioStream = song.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+        song.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
+
     // ১. গ্যালারি থেকে কাস্টম কভার বা অনলাইন ইউআরএল
     val customArt = song.albumArtUriString?.takeIf { it.isNotBlank() && it != "null" }
     if (customArt != null && (customArt.startsWith("file://") || customArt.startsWith("http://") || customArt.startsWith("https://"))) {
         return customArt
     }
-    if (song.uriString.startsWith("http")) {
+    if (!isRadioStream && song.uriString.startsWith("http")) {
         return customArt ?: song.uriString
     }
+    if (isRadioStream) return null
 
     // ২. শুধুমাত্র Lytrix থেকে ডাউনলোড করা গান হলেই অফলাইন কভার ফাইল চেক করবে!
     val isLytrixDownloaded = song.filePath == "OFFLINE"
     if (isLytrixDownloaded) {
-        val safeName = song.title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-        val coverFile = java.io.File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "${safeName}_cover.jpg")
-        if (coverFile.exists() && coverFile.length() > 0) {
+        val coverFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveCoverFile(
+            context,
+            song.originalId ?: song.id.toString(),
+            song.title
+        )
+        if (coverFile != null && coverFile.exists() && coverFile.length() > 0) {
             return coverFile
         }
     }

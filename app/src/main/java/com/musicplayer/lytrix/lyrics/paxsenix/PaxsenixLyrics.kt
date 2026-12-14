@@ -27,17 +27,32 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
+import com.musicplayer.lytrix.innertube.YouTube
 import com.musicplayer.lytrix.lyrics.paxsenix.models.AppleMusicLyricsResponse
 import com.musicplayer.lytrix.lyrics.paxsenix.models.PaxsenixStats
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import java.util.Locale
 import kotlin.math.abs
 
 object PaxsenixLyrics {
     private const val BASE_URL = "https://api.paxsenix.org/"
+    private const val LYRICS_PAXSENIX_APPLE_URL = "https://lyrics.paxsenix.org/apple-music/lyrics"
+    private const val APPLE_MUSIC_API_BASE = "https://amp-api.music.apple.com/v1/catalog"
+    private const val APPLE_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:95.0) Gecko/20100101 Firefox/95.0"
     private const val STATS_URL = "https://lyrics.paxsenix.org/api/stats"
 
     @Volatile
     private var apiKey: String = ""
+
+    @Volatile
+    private var cachedAppleToken: String? = null
+    private val appleTokenMutex = Mutex()
 
     var userAgent: String = "LytrixPlayer"
         private set
@@ -397,14 +412,202 @@ object PaxsenixLyrics {
         title: String,
         artist: String,
         durationSeconds: Int,
+        album: String? = null,
     ): Result<String> =
         resultOf {
-            parseLyrics(
-                apiBody("lyrics/lrcget") {
-                    parameter("q", "$title $artist")
-                },
+            if (apiKey.isNotEmpty()) {
+                val paid =
+                    runCatching {
+                        parseLyrics(
+                            apiBody("lyrics/lrcget") {
+                                parameter("q", "$title $artist")
+                            },
+                        )
+                    }.getOrNull()
+                if (!paid.isNullOrBlank()) return@resultOf paid
+            }
+            getAppleMusicLyricsKeyless(
+                title = title,
+                artist = artist,
+                durationMs = resolveDurationMs(durationSeconds),
+                album = album,
             ) ?: throw IllegalStateException("Lyrics unavailable from Paxsenix for $title")
         }
+
+    @Serializable
+    private data class AppleSearchResponse(
+        val results: AppleSearchResults = AppleSearchResults(),
+        val resources: AppleSearchResources? = null,
+    )
+
+    @Serializable
+    private data class AppleSearchResults(
+        val songs: AppleSongsList? = null,
+    )
+
+    @Serializable
+    private data class AppleSongsList(
+        val data: List<AppleSongId> = emptyList(),
+    )
+
+    @Serializable
+    private data class AppleSongId(
+        val id: String,
+    )
+
+    @Serializable
+    private data class AppleSearchResources(
+        val songs: Map<String, AppleSongDetail>? = null,
+    )
+
+    @Serializable
+    private data class AppleSongDetail(
+        val attributes: AppleSongAttributes,
+    )
+
+    @Serializable
+    private data class AppleSongAttributes(
+        val name: String = "",
+        val artistName: String = "",
+        val albumName: String? = null,
+        val durationInMillis: Long? = null,
+    )
+
+    @Serializable
+    private data class PaxsenixAppleResponse(
+        val type: String? = null,
+        val content: List<com.musicplayer.lytrix.lyrics.paxsenix.models.AppleMusicLine> = emptyList(),
+        val elrc: String? = null,
+        val elrcMultiPerson: String? = null,
+        val ttmlContent: String? = null,
+        val plain: String? = null,
+    )
+
+    private suspend fun getAppleToken(): String =
+        cachedAppleToken ?: appleTokenMutex.withLock {
+            cachedAppleToken?.let { return@withLock it }
+            val mainPageResp = client.get("https://beta.music.apple.com")
+            check(mainPageResp.status.isSuccess()) { "Failed to load Apple Music page" }
+            val mainPage = mainPageResp.bodyAsText()
+            val indexJs =
+                Regex("""/assets/index~[^/]+\.js""").find(mainPage)?.value
+                    ?: error("Could not find Apple Music index JS")
+            val jsResp = client.get("https://beta.music.apple.com$indexJs")
+            check(jsResp.status.isSuccess()) { "Failed to load Apple Music script" }
+            val js = jsResp.bodyAsText()
+            val token =
+                Regex("""eyJ[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]+""").find(js)?.value
+                    ?: error("Could not find Apple Music token")
+            cachedAppleToken = token
+            token
+        }
+
+    private suspend fun searchAppleMusicTracks(query: String): List<TrackCandidate> {
+        val country = YouTube.locale.gl.lowercase().ifBlank { "us" }
+        suspend fun execute(token: String): HttpResponse =
+            client.get("$APPLE_MUSIC_API_BASE/$country/search") {
+                parameter("term", query)
+                parameter("types", "songs")
+                parameter("limit", "25")
+                parameter("extend", "artistUrl")
+                parameter("l", YouTube.locale.hl.ifBlank { "en-US" })
+                header(HttpHeaders.Authorization, "Bearer $token")
+                header("Origin", "https://music.apple.com")
+                header("Referer", "https://music.apple.com/")
+                header(HttpHeaders.UserAgent, APPLE_USER_AGENT)
+                header(HttpHeaders.Accept, "application/json")
+                header("x-apple-renewal", "true")
+            }
+
+        var response = execute(getAppleToken())
+        if (response.status == HttpStatusCode.Unauthorized) {
+            appleTokenMutex.withLock { cachedAppleToken = null }
+            response = execute(getAppleToken())
+        }
+        if (!response.status.isSuccess()) return emptyList()
+        val body = runCatching { json.decodeFromString<AppleSearchResponse>(response.bodyAsText()) }.getOrNull() ?: return emptyList()
+        val songs = body.results.songs?.data.orEmpty()
+        return songs.mapNotNull { item ->
+            val attr = body.resources?.songs?.get(item.id)?.attributes ?: return@mapNotNull null
+            TrackCandidate(
+                id = item.id,
+                title = attr.name,
+                artist = attr.artistName,
+                durationMs = attr.durationInMillis ?: 0L,
+            )
+        }
+    }
+
+    private suspend fun fetchKeylessPaxsenixLyrics(appleTrackId: String): String? {
+        for (attempt in 0..1) {
+            val response =
+                client.get(LYRICS_PAXSENIX_APPLE_URL) {
+                    parameter("id", appleTrackId)
+                    header(HttpHeaders.UserAgent, userAgent)
+                }
+            if (response.status == HttpStatusCode.ServiceUnavailable && attempt == 0) {
+                delay(1_000L)
+                continue
+            }
+            if (!response.status.isSuccess()) return null
+            val raw = response.bodyAsText()
+            val parsed = runCatching { json.decodeFromString<PaxsenixAppleResponse>(raw) }.getOrNull()
+            if (parsed != null) {
+                parsed.ttmlContent?.takeIf { it.isNotBlank() && it.contains("<tt", ignoreCase = true) }?.let { return it }
+                parsed.elrcMultiPerson?.takeIf { it.isNotBlank() }?.let { return it }
+                parsed.elrc?.takeIf { it.isNotBlank() }?.let { return it }
+                if (parsed.content.isNotEmpty()) {
+                    val lrc =
+                        parsed.content.joinToString("\n") { line ->
+                            val minutes = line.timestamp / 1_000 / 60
+                            val seconds = (line.timestamp / 1_000) % 60
+                            val hundredths = (line.timestamp % 1_000) / 10
+                            val time = String.format(Locale.US, "[%02d:%02d.%02d]", minutes, seconds, hundredths)
+                            val text = line.text.joinToString("") { it.text }.trim()
+                            "$time$text"
+                        }.trim()
+                    if (lrc.isNotBlank()) return lrc
+                }
+                parsed.plain?.takeIf { it.isNotBlank() }?.let { return it }
+            }
+            return parseLyrics(raw)
+        }
+        return null
+    }
+
+    private suspend fun getAppleMusicLyricsKeyless(
+        title: String,
+        artist: String,
+        durationMs: Long,
+        album: String?,
+    ): String? {
+        val cleanTitle = title.replace(Regex("""\s*[\(\[](?:official|video|audio|lyrics|visualizer).*?[\)\]]""", RegexOption.IGNORE_CASE), "").trim()
+        val queries =
+            listOfNotNull(
+                "$cleanTitle $artist".trim().takeIf { it.isNotBlank() },
+                cleanTitle.takeIf { it.isNotBlank() },
+                album?.takeIf { it.isNotBlank() }?.let { "$cleanTitle $artist $it".trim() },
+            ).distinct()
+
+        val candidatesById = LinkedHashMap<String, Pair<TrackCandidate, Int>>()
+        for (q in queries) {
+            searchAppleMusicTracks(q).forEach { cand ->
+                val score = cand.score(cleanTitle, artist, durationMs)
+                if (score >= MINIMUM_MATCH_SCORE) {
+                    val prev = candidatesById[cand.id]
+                    if (prev == null || score > prev.second) {
+                        candidatesById[cand.id] = cand to score
+                    }
+                }
+            }
+            if (candidatesById.values.any { it.second >= 35 }) break
+        }
+        val ranked = candidatesById.values.sortedByDescending { it.second }.take(5)
+        for ((candidate, _) in ranked) {
+            fetchKeylessPaxsenixLyrics(candidate.id)?.let { return it }
+        }
+        return null
+    }
 
     private fun convertAppleMusicToLrc(response: AppleMusicLyricsResponse): String =
         response.content.joinToString("\n") { line ->

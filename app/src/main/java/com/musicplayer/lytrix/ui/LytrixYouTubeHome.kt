@@ -429,8 +429,16 @@ fun MetroYtMultiBrowseCarousel(
                     .maskClip(artShape)
                     .background(MaterialTheme.colorScheme.secondaryContainer),
             ) {
+                val carouselImageContext = androidx.compose.ui.platform.LocalContext.current
+                val carouselImageRequest = remember(item.thumbnailUrl) {
+                    coil.request.ImageRequest.Builder(carouselImageContext)
+                        .data(item.thumbnailUrl)
+                        .size(544)
+                        .crossfade(true)
+                        .build()
+                }
                 AsyncImage(
-                    model = item.thumbnailUrl,
+                    model = carouselImageRequest,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -512,8 +520,16 @@ fun MetroVideoMultiBrowseCarousel(
                     .maskClip(RoundedCornerShape(MetroCarouselCornerRadius))
                     .background(MaterialTheme.colorScheme.secondaryContainer),
             ) {
+                val carouselImageContext = androidx.compose.ui.platform.LocalContext.current
+                val carouselImageRequest = remember(item.thumbnailUrl) {
+                    coil.request.ImageRequest.Builder(carouselImageContext)
+                        .data(item.thumbnailUrl)
+                        .size(544)
+                        .crossfade(true)
+                        .build()
+                }
                 AsyncImage(
-                    model = item.thumbnailUrl,
+                    model = carouselImageRequest,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -633,8 +649,16 @@ private fun MetroSongGridPager(
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val rowContext = androidx.compose.ui.platform.LocalContext.current
+                            val rowImageRequest = remember(track.thumbnailUrl) {
+                                coil.request.ImageRequest.Builder(rowContext)
+                                    .data(track.thumbnailUrl)
+                                    .size(226)
+                                    .crossfade(true)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = track.thumbnailUrl,
+                                model = rowImageRequest,
                                 contentDescription = track.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -975,8 +999,16 @@ fun MetroSectionDetailOverlay(
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val rowContext = androidx.compose.ui.platform.LocalContext.current
+                            val rowImageRequest = remember(track.thumbnailUrl) {
+                                coil.request.ImageRequest.Builder(rowContext)
+                                    .data(track.thumbnailUrl)
+                                    .size(226)
+                                    .crossfade(true)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = track.thumbnailUrl,
+                                model = rowImageRequest,
                                 contentDescription = track.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -1036,8 +1068,16 @@ fun MetroSectionDetailOverlay(
                                 ),
                             horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
                         ) {
+                            val gridContext = androidx.compose.ui.platform.LocalContext.current
+                            val gridImageRequest = remember(item.thumbnailUrl) {
+                                coil.request.ImageRequest.Builder(gridContext)
+                                    .data(item.thumbnailUrl)
+                                    .size(544)
+                                    .crossfade(true)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = item.thumbnailUrl,
+                                model = gridImageRequest,
                                 contentDescription = item.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier

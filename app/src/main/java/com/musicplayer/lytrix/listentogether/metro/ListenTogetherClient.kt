@@ -55,18 +55,26 @@ class MetroClient(
     private val _events = MutableSharedFlow<MetroEvent>(extraBufferCapacity = 256)
     val events: SharedFlow<MetroEvent> = _events.asSharedFlow()
 
+    @Volatile
     private var webSocket: WebSocket? = null
     private var connectionJob: Job? = null
+    private var reconnectJob: Job? = null
     private var pingJob: Job? = null
+    @Volatile
     private var wakeLock: PowerManager.WakeLock? = null
+    private val wakeLockLock = Any()
 
     private var pendingAction: PendingMetroAction? = null
+    @Volatile
     var sessionToken: String? = null
         private set
 
     private var pingSequence = 0L
+    @Volatile
     private var reconnectAttempts = 0
+    @Volatile
     private var reconnectDelay = INITIAL_RECONNECT_DELAY_MS
+    @Volatile
     private var isUserInitiatedDisconnect = false
 
     val isConnected: Boolean
@@ -76,6 +84,8 @@ class MetroClient(
         isUserInitiatedDisconnect = false
         reconnectAttempts = 0
         reconnectDelay = INITIAL_RECONNECT_DELAY_MS
+        reconnectJob?.cancel()
+        reconnectJob = null
         startConnection()
     }
 
@@ -89,6 +99,8 @@ class MetroClient(
         isUserInitiatedDisconnect = false
         reconnectAttempts = 0
         reconnectDelay = INITIAL_RECONNECT_DELAY_MS
+        reconnectJob?.cancel()
+        reconnectJob = null
         if (webSocket != null) {
             emitLog("INFO", "Sending RECONNECT with token on existing socket...")
             sendImmediate(MessageTypes.RECONNECT, ReconnectPayload(token))
@@ -100,6 +112,8 @@ class MetroClient(
     fun disconnect() {
         isUserInitiatedDisconnect = true
         releaseWakeLock()
+        reconnectJob?.cancel()
+        reconnectJob = null
         pingJob?.cancel()
         connectionJob?.cancel()
         webSocket?.close(1000, "User disconnected")
@@ -180,6 +194,7 @@ class MetroClient(
                     override fun onOpen(ws: WebSocket, response: Response) {
                         emitLog("INFO", "WebSocket connection opened")
                         reconnectAttempts = 0
+                        reconnectDelay = INITIAL_RECONNECT_DELAY_MS
                         acquireWakeLock()
                         startPingLoop()
 
@@ -209,12 +224,12 @@ class MetroClient(
 
                     override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                         emitLog("INFO", "WebSocket closed ($code: $reason)")
-                        handleDisconnection(reason)
+                        handleDisconnection(reason, ws)
                     }
 
                     override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                         emitLog("ERROR", "WebSocket failure: ${t.message}")
-                        handleDisconnection(t.message)
+                        handleDisconnection(t.message, ws)
                     }
                 })
 
@@ -293,7 +308,10 @@ class MetroClient(
         }
     }
 
-    private fun handleDisconnection(reason: String?) {
+    private fun handleDisconnection(reason: String?, closedSocket: WebSocket? = null) {
+        if (closedSocket != null && webSocket != null && closedSocket !== webSocket) {
+            return
+        }
         pingJob?.cancel()
         webSocket = null
 
@@ -306,12 +324,15 @@ class MetroClient(
             emitLog("WARN", "Disconnected ($reason). Retrying in ${reconnectDelay / 1000}s (attempt $reconnectAttempts/$MAX_RECONNECT_ATTEMPTS)...")
             _events.tryEmit(MetroEvent.Disconnected(reason, willRetry = true))
 
-            launch {
+            reconnectJob?.cancel()
+            reconnectJob = launch {
                 delay(reconnectDelay)
+                if (isUserInitiatedDisconnect) return@launch
                 reconnectDelay = (reconnectDelay * 1.5).toLong().coerceAtMost(MAX_RECONNECT_DELAY_MS)
                 startConnection()
             }
         } else {
+            releaseWakeLock()
             emitLog("ERROR", "Disconnected permanently: retry limit reached ($reason)")
             _events.tryEmit(MetroEvent.Disconnected(reason, willRetry = false))
         }
@@ -333,28 +354,38 @@ class MetroClient(
     }
 
     private fun acquireWakeLock() {
-        try {
-            if (wakeLock == null && context != null) {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Lytrix:ListenTogether")
+        synchronized(wakeLockLock) {
+            try {
+                if (wakeLock == null && context != null) {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Lytrix:ListenTogether")?.apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                wakeLock?.acquire(10 * 60 * 1000L)
+            } catch (e: Throwable) {
+                // Ignore wake lock issues on background restrictions
             }
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
-            wakeLock?.acquire(10 * 60 * 1000L)
-        } catch (e: Throwable) {
-            // Ignore wake lock issues on background restrictions
         }
     }
 
     private fun releaseWakeLock() {
-        try {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
+        synchronized(wakeLockLock) {
+            try {
+                if (wakeLock?.isHeld == true) {
+                    wakeLock?.release()
+                }
+            } catch (e: Throwable) {
+                // Ignore
             }
-        } catch (e: Throwable) {
-            // Ignore
         }
+    }
+
+    fun shutdown() {
+        disconnect()
+        coroutineContext[Job]?.cancel()
+        runCatching { okHttpClient.dispatcher.executorService.shutdown() }
+        runCatching { okHttpClient.connectionPool.evictAll() }
     }
 
     private fun emitLog(level: String, message: String) {

@@ -28,6 +28,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import compose.icons.TablerIcons
 import compose.icons.tablericons.ArrowLeft
 import compose.icons.tablericons.Key
+import androidx.core.net.toUri
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.musicplayer.lytrix.spotify.SpotifyAuth
 import com.musicplayer.lytrix.spotify.SpotifyPreferencesManager
 import kotlinx.coroutines.Dispatchers
@@ -102,7 +106,7 @@ fun SpotifyLoginScreen(
                     avatarUrl = user.images.firstOrNull()?.url.orEmpty()
                     product = user.product.orEmpty()
                 }.onFailure {
-                    Timber.w(it, "SpotifyLoginScreen: could not fetch profile details")
+                    Timber.w(it, "SpotifyLoginScreen: /v1/me failed, will retry via GQL")
                 }
 
                 // Step 3: Save to DataStore
@@ -116,6 +120,9 @@ fun SpotifyLoginScreen(
                     avatar = avatarUrl,
                     product = product
                 )
+                if (displayName.isBlank() || avatarUrl.isBlank()) {
+                    runCatching { com.musicplayer.lytrix.spotify.SpotifyRepository.fetchAndSaveUserProfile(context) }
+                }
 
                 withContext(Dispatchers.Main) {
                     statusMessage = "Connected successfully!"
@@ -281,6 +288,7 @@ fun SpotifyLoginScreen(
                     WebView(ctx).apply {
                         cookieManager.setAcceptThirdPartyCookies(this, true)
 
+                        val spotifyUserAgent = WebSettings.getDefaultUserAgent(ctx)
                         settings.apply {
                             javaScriptEnabled = true
                             domStorageEnabled = true
@@ -290,11 +298,15 @@ fun SpotifyLoginScreen(
                             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                             javaScriptCanOpenWindowsAutomatically = true
                             setSupportMultipleWindows(false)
-                            userAgentString = USER_AGENT_DESKTOP
+                            userAgentString = spotifyUserAgent
                         }
+                        val requestedWithMode = installRequestedWithOverride(this)
 
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                if (requestedWithMode == REQUESTED_WITH_ON_PAGE_STARTED && isSpotifyHost(url?.toUri()?.host)) {
+                                    view?.evaluateJavascript(REQUESTED_WITH_OVERRIDE_JS, null)
+                                }
                                 isLoading = true
                             }
 
@@ -322,7 +334,16 @@ fun SpotifyLoginScreen(
 
                             override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
                                 val reqUrl = request?.url?.toString() ?: return false
-                                return checkCookies(reqUrl, view)
+                                if (checkCookies(reqUrl, view)) return true
+                                if (view != null && request.isForMainFrame) {
+                                    val desiredUa = userAgentFor(request.url.host, spotifyUserAgent)
+                                    if (view.settings.userAgentString != desiredUa) {
+                                        view.settings.userAgentString = desiredUa
+                                        view.loadUrl(reqUrl)
+                                        return true
+                                    }
+                                }
+                                return false
                             }
 
                             private fun checkCookies(url: String?, view: WebView?): Boolean {
@@ -419,3 +440,64 @@ fun SpotifyLoginScreen(
     }
 }
 }
+
+private const val REQUESTED_WITH_ON_PAGE_STARTED = "pageStarted"
+
+private fun isSpotifyHost(host: String?): Boolean =
+    host == "spotify.com" || host?.endsWith(".spotify.com") == true
+
+private fun userAgentFor(host: String?, spotifyUserAgent: String): String =
+    if (isSpotifyHost(host)) spotifyUserAgent else USER_AGENT_DESKTOP
+
+/**
+ * Prevents Android WebView from exposing the app package name in `X-Requested-With`
+ * to Spotify login endpoints (fixes Meld #352 / HTTP 400 after email entry).
+ */
+@SuppressLint("RequiresFeature")
+private fun installRequestedWithOverride(webView: WebView): String =
+    when {
+        WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST) -> {
+            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(webView.settings, emptySet())
+            "removed"
+        }
+        WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) -> {
+            WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                REQUESTED_WITH_OVERRIDE_JS,
+                setOf("https://*.spotify.com"),
+            )
+            "documentStart"
+        }
+        else -> REQUESTED_WITH_ON_PAGE_STARTED
+    }
+
+private const val REQUESTED_WITH_OVERRIDE_JS = """
+(() => {
+  if (window.__lytrixRequestedWith) return;
+  window.__lytrixRequestedWith = true;
+  const value = 'XMLHttpRequest';
+  const sameOrigin = (url) => {
+    try { return new URL(url, location.href).origin === location.origin; } catch (e) { return false; }
+  };
+  const originalFetch = window.fetch;
+  window.fetch = function (input, init) {
+    const request = new Request(input, init);
+    if (!sameOrigin(request.url) || request.headers.has('X-Requested-With')) return originalFetch.call(this, request);
+    const headers = new Headers(request.headers);
+    headers.set('X-Requested-With', value);
+    return originalFetch.call(this, new Request(request, { headers }));
+  };
+  const open = XMLHttpRequest.prototype.open;
+  const send = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    this.__lytrixSameOrigin = sameOrigin(url);
+    return open.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.send = function () {
+    if (this.__lytrixSameOrigin) {
+      try { this.setRequestHeader('X-Requested-With', value); } catch (e) {}
+    }
+    return send.apply(this, arguments);
+  };
+})();
+"""

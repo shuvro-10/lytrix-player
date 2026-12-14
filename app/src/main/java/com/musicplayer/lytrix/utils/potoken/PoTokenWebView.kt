@@ -208,7 +208,7 @@ class PoTokenWebView private constructor(
         Timber.tag(TAG).d("botguardResponse: $botguardResponse")
         makeBotguardServiceRequest(
             "https://www.youtube.com/api/jnn/v1/GenerateIT",
-            "[ \"$REQUEST_KEY\", \"$botguardResponse\" ]",
+            org.json.JSONArray(listOf(REQUEST_KEY, botguardResponse)).toString(),
         ) { responseBody ->
             Timber.tag(TAG).d("GenerateIT response received")
             try {
@@ -293,7 +293,7 @@ class PoTokenWebView private constructor(
                 // resolves, delivering this token to the other call's continuation.
                 webView.evaluateJavascript(
                     """(function() {
-                        var requestKey = "$requestKey"
+                        var requestKey = ${org.json.JSONObject.quote(requestKey)}
                         try {
                             var u8Identifier = ${stringToU8(identifier)}
                             obtainPoToken(u8Identifier).then(function(poTokenU8) {
@@ -444,7 +444,7 @@ class PoTokenWebView private constructor(
         private const val GOOGLE_API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
         private const val REQUEST_KEY = "O43z0dpjhgX20SCx4KAo"
         private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3"
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
         private const val JS_INTERFACE = "PoTokenWebView"
 
         // Init does network round-trips (botguard Create/GenerateIT) + JS execution; a WebView
@@ -454,8 +454,8 @@ class PoTokenWebView private constructor(
         // A live renderer mints a poToken in well under a second.
         private const val GENERATE_TIMEOUT_MS = 15_000L
 
-        private val httpClient = OkHttpClient.Builder()
-            .proxy(YouTube.proxy)
+        private val httpClient = com.musicplayer.lytrix.innertube.YouTube
+            .applyNetworkConfig(OkHttpClient.Builder())
             .build()
 
         suspend fun getNewPoTokenGenerator(context: Context): PoTokenWebView {

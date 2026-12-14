@@ -127,7 +127,12 @@ object ScheduledBackupManager {
                     "application/json",
                     fileName
                 ) ?: error("Unable to create SAF document")
-                context.contentResolver.openOutputStream(destUri)?.use { out ->
+                val outStream = context.contentResolver.openOutputStream(destUri)
+                if (outStream == null) {
+                    runCatching { DocumentsContract.deleteDocument(context.contentResolver, destUri) }
+                    error("Unable to open SAF output stream")
+                }
+                outStream.use { out ->
                     out.write(payload.toByteArray(Charsets.UTF_8))
                     out.flush()
                 }
@@ -163,18 +168,24 @@ object ScheduledBackupManager {
         return "App Backups/$fileName"
     }
 
+    private fun parseBackupTimestampMs(fileName: String, fallbackModifiedMs: Long): Long {
+        if (fallbackModifiedMs > 0L) return fallbackModifiedMs
+        val stamp = fileName.removePrefix("Lytrix_AutoBackup_").removeSuffix(".json")
+        return runCatching {
+            SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).parse(stamp)?.time ?: 0L
+        }.getOrDefault(0L)
+    }
+
     suspend fun loadLatestAutoBackupJson(context: Context): Pair<String, org.json.JSONObject>? = withContext(Dispatchers.IO) {
         val status = getStatus(context)
-        if (!status.treeUriString.isNullOrBlank()) {
-            val fromSaf = runCatching {
+        val safCandidate: Triple<Long, String, org.json.JSONObject>? = if (!status.treeUriString.isNullOrBlank()) {
+            runCatching {
                 val treeUri = Uri.parse(status.treeUriString)
                 val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
                     treeUri,
                     DocumentsContract.getTreeDocumentId(treeUri)
                 )
-                var latestName: String? = null
-                var latestUri: Uri? = null
-                var latestModified = -1L
+                val candidates = mutableListOf<Triple<Long, String, Uri>>()
                 context.contentResolver.query(
                     childrenUri,
                     arrayOf(
@@ -192,31 +203,42 @@ object ScheduledBackupManager {
                     while (cursor.moveToNext()) {
                         val docName = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
                         if (!docName.startsWith("Lytrix_AutoBackup_") || !docName.endsWith(".json")) continue
-                        val mod = if (modCol >= 0) cursor.getLong(modCol) else 0L
-                        if (mod >= latestModified && idCol >= 0) {
-                            latestModified = mod
-                            latestName = docName
-                            latestUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(idCol))
-                        }
+                        if (idCol < 0) continue
+                        val rawMod = if (modCol >= 0) cursor.getLong(modCol) else 0L
+                        val mod = parseBackupTimestampMs(docName, rawMod)
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(idCol))
+                        candidates.add(Triple(mod, docName, docUri))
                     }
                 }
-                val targetUri = latestUri ?: return@runCatching null
-                val raw = context.contentResolver.openInputStream(targetUri)?.bufferedReader()?.use { it.readText() }
-                    ?: return@runCatching null
-                (latestName ?: "AutoBackup.json") to org.json.JSONObject(raw)
+                for ((mod, docName, docUri) in candidates.sortedByDescending { it.first }) {
+                    val parsed = runCatching {
+                        val raw = context.contentResolver.openInputStream(docUri)?.bufferedReader()?.use { it.readText() }
+                            .orEmpty()
+                        if (raw.isBlank()) null else Triple(mod, docName, org.json.JSONObject(raw))
+                    }.getOrNull()
+                    if (parsed != null) return@runCatching parsed
+                }
+                null
             }.getOrNull()
-            if (fromSaf != null) return@withContext fromSaf
-        }
+        } else null
 
         val dirs = listOfNotNull(
             context.getExternalFilesDir("Backups"),
             File(context.filesDir, "Backups")
         )
-        val latestFile = dirs.flatMap { it.listFiles()?.toList().orEmpty() }
+        val localCandidate: Triple<Long, String, org.json.JSONObject>? = dirs
+            .flatMap { it.listFiles()?.toList().orEmpty() }
             .filter { it.isFile && it.name.startsWith("Lytrix_AutoBackup_") && it.name.endsWith(".json") }
-            .maxByOrNull { it.lastModified() }
-            ?: return@withContext null
+            .sortedByDescending { parseBackupTimestampMs(it.name, it.lastModified()) }
+            .firstNotNullOfOrNull { f ->
+                runCatching {
+                    val obj = org.json.JSONObject(f.readText(Charsets.UTF_8))
+                    Triple(parseBackupTimestampMs(f.name, f.lastModified()), f.name, obj)
+                }.getOrNull()
+            }
 
-        runCatching { latestFile.name to org.json.JSONObject(latestFile.readText(Charsets.UTF_8)) }.getOrNull()
+        val best = listOfNotNull(safCandidate, localCandidate).maxByOrNull { it.first }
+            ?: return@withContext null
+        best.second to best.third
     }
 }

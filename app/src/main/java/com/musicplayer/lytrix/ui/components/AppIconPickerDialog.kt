@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -23,13 +24,14 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.musicplayer.lytrix.appicon.AppIconManager
 import com.musicplayer.lytrix.appicon.AppIconOption
+import com.musicplayer.lytrix.widget.LytrixWidgetUpdater
 import compose.icons.TablerIcons
 import compose.icons.tablericons.Check
 import compose.icons.tablericons.Palette
 import compose.icons.tablericons.X
 
 /**
- * Lytrix-inspired App Icon picker allowing instant launcher icon style switching.
+ * App Icon picker allowing instant launcher & widget icon switching.
  */
 @Composable
 fun AppIconPickerDialog(
@@ -74,7 +76,7 @@ fun AppIconPickerDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Launcher icon refreshes within a few seconds",
+                            text = "Launcher & widget icon refreshes within seconds",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -102,6 +104,8 @@ fun AppIconPickerDialog(
                                     if (AppIconManager.applyIcon(context, option.id)) {
                                         selectedId = option.id
                                         onIconChanged(option)
+                                        LytrixWidgetUpdater.invalidateAppIconCache()
+                                        LytrixWidgetUpdater.scheduleUpdate(context, immediate = true)
                                         Toast.makeText(
                                             context,
                                             "Switched icon to ${option.title}",
@@ -125,25 +129,17 @@ fun AppIconPickerDialog(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(48.dp)
+                                        .size(50.dp)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(option.previewBg),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (option.isDefault) {
-                                        Icon(
-                                            TablerIcons.Palette,
-                                            contentDescription = null,
-                                            tint = option.previewFg,
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    } else {
-                                        Image(
-                                            painter = painterResource(option.previewDrawableRes),
-                                            contentDescription = option.title,
-                                            modifier = Modifier.size(40.dp)
-                                        )
-                                    }
+                                    Image(
+                                        painter = painterResource(option.previewDrawableRes),
+                                        contentDescription = option.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
                                 }
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -170,7 +166,7 @@ fun AppIconPickerDialog(
                                         Icon(
                                             TablerIcons.Check,
                                             contentDescription = "Selected",
-                                            tint = Color.White,
+                                            tint = Color.Black,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }

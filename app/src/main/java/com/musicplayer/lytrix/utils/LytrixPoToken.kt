@@ -29,6 +29,10 @@ object LytrixPoToken {
 
     // ─── Token Generation API ───
     fun getTokenSynchronously(context: Context, videoId: String): String? {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            Log.w(TAG, "Refusing blocking PoToken generation on main thread")
+            return cachedPoToken
+        }
         if (cachedPoToken != null) return cachedPoToken
 
         return runBlocking {

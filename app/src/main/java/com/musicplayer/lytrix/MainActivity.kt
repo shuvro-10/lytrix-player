@@ -51,9 +51,13 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 
 import androidx.compose.foundation.layout.*
 
+import androidx.compose.foundation.rememberScrollState
+
 import androidx.compose.foundation.shape.CircleShape
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+
+import androidx.compose.foundation.verticalScroll
 
 import androidx.compose.material.icons.Icons
 
@@ -112,19 +116,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 
 import androidx.navigation.compose.rememberNavController
 
-import coil.Coil
-
-import coil.ImageLoader
-
 import coil.compose.AsyncImage
-
-import coil.decode.VideoFrameDecoder
-
-import coil.decode.GifDecoder
-
-import coil.decode.ImageDecoderDecoder
-
-import coil.memory.MemoryCache
 
 import coil.request.ImageRequest
 
@@ -135,6 +127,8 @@ import com.musicplayer.lytrix.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.delay
 
 import kotlinx.coroutines.flow.first
+
+import kotlinx.coroutines.launch
 
 import kotlinx.coroutines.runBlocking
 
@@ -277,6 +271,9 @@ class MainActivity : ComponentActivity() {
                 return
             }
             if (closeNowPlayingGlobal != null) {
+                if (requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                    requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
                 closeNowPlayingGlobal?.invoke()
                 return
             }
@@ -300,6 +297,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
 
         super.onCreate(savedInstanceState)
+        val pendingCrashId = com.musicplayer.lytrix.crash.CrashHandler.pendingReportId(this)
+        if (pendingCrashId != null) {
+            com.musicplayer.lytrix.crash.CrashHandler.launchRecovery(this, pendingCrashId, terminateAfterHandoff = false)
+            finish()
+            return
+        }
         pendingIntentState.value = intent
 
         // 🔥 NEW GUARD - Unverified email user থাকলে সাথে সাথে signOut
@@ -381,19 +384,7 @@ class MainActivity : ComponentActivity() {
 
 
 
-        val imageLoader = ImageLoader.Builder(this)
-            .components {
-                add(com.musicplayer.lytrix.utils.VideoArtworkFallbackInterceptor())
-                add(VideoFrameDecoder.Factory())
-                if (Build.VERSION.SDK_INT >= 28) {
-                    add(ImageDecoderDecoder.Factory())
-                } else {
-                    add(GifDecoder.Factory())
-                }
-            }
-            .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.2).build() }
-            .build()
-        Coil.setImageLoader(imageLoader)
+        // Coil uses LytrixApplication.newImageLoader() with shared OkHttp concurrency & DiskCache.
 
 
 
@@ -493,7 +484,7 @@ class MainActivity : ComponentActivity() {
                 try {
                     delay(3000)
                     if (com.musicplayer.lytrix.update.AppUpdateManager.isAutoCheckEnabled(context)) {
-                        com.musicplayer.lytrix.update.AppUpdateManager.check(context, notify = true)
+                        com.musicplayer.lytrix.update.AppUpdateManager.checkIfDue(context, notify = true)
                     }
                 } catch (e: Exception) {
                     e.printStackTrace()
@@ -545,6 +536,30 @@ class MainActivity : ComponentActivity() {
                 if (cookieFlow.isNotBlank()) {
 
                     playerViewModel.loadArchiveToonData(null)
+
+                    // প্রোফাইল ছবি বা নাম ফাঁকা থাকলে YouTube থেকে ব্যাকগ্রাউন্ডে আপডেট করা
+                    launch(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            val currentAvatar = youtubePrefManager.accountAvatarUrl.first()
+                            val currentName = youtubePrefManager.accountName.first()
+                            if (currentAvatar.isBlank() || currentName.isBlank()) {
+                                val info = com.musicplayer.lytrix.innertube.YouTube.accountInfo().getOrNull()
+                                val channel = if (info == null) {
+                                    com.musicplayer.lytrix.innertube.YouTube.accountChannels().getOrNull()
+                                        ?.firstOrNull { it.isSelected }
+                                } else null
+                                val resolvedName = info?.name?.takeIf { it.isNotBlank() } ?: channel?.name
+                                val resolvedHandle = info?.channelHandle ?: channel?.channelHandle
+                                val resolvedAvatar = info?.thumbnailUrl?.takeIf { it.isNotBlank() } ?: channel?.thumbnailUrl
+                                youtubePrefManager.updateAccountProfile(
+                                    accountName = resolvedName,
+                                    accountEmail = info?.email,
+                                    accountChannelHandle = resolvedHandle,
+                                    accountAvatarUrl = resolvedAvatar,
+                                )
+                            }
+                        }
+                    }
 
                     if (ytmSyncFlow) {
 
@@ -659,35 +674,12 @@ class MainActivity : ComponentActivity() {
 
             MyApplicationTheme {
 
-                val permissionsToRequest =
+                var showOnboarding by remember {
+                    mutableStateOf(!com.musicplayer.lytrix.onboarding.OnboardingPreferences.isCompleted(context))
+                }
+                var pendingPostOnboardingRoute by remember { mutableStateOf<String?>(null) }
 
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-
-                        arrayOf(
-
-                            android.Manifest.permission.READ_MEDIA_AUDIO,
-
-                            android.Manifest.permission.READ_MEDIA_VIDEO,
-
-                            android.Manifest.permission.READ_MEDIA_IMAGES,
-
-                            android.Manifest.permission.POST_NOTIFICATIONS
-
-                        )
-
-                    } else {
-
-                        arrayOf(
-
-                            android.Manifest.permission.READ_EXTERNAL_STORAGE,
-
-                            android.Manifest.permission.WRITE_EXTERNAL_STORAGE
-
-                        )
-
-                    }
-
-
+                val permissionsToRequest = com.musicplayer.lytrix.onboarding.OnboardingPreferences.startupPermissionsForSdk()
 
                 val permissionLauncher =
 
@@ -701,28 +693,17 @@ class MainActivity : ComponentActivity() {
 
                     }
 
-
-
-                LaunchedEffect(Unit) {
-
-                    val allGranted = permissionsToRequest.all {
-
-                        ContextCompat.checkSelfPermission(
-
-                            context,
-
-                            it
-
-                        ) == PackageManager.PERMISSION_GRANTED
-
+                LaunchedEffect(showOnboarding) {
+                    if (!showOnboarding) {
+                        val allGranted = permissionsToRequest.all {
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                it
+                            ) == PackageManager.PERMISSION_GRANTED
+                        }
+                        if (!allGranted) permissionLauncher.launch(permissionsToRequest)
+                        else playerViewModel.loadAndScanSongs(context)
                     }
-
-                    if (!allGranted) permissionLauncher.launch(permissionsToRequest) else playerViewModel.loadAndScanSongs(
-
-                        context
-
-                    )
-
                 }
 
 
@@ -791,6 +772,13 @@ class MainActivity : ComponentActivity() {
                 DisposableEffect(Unit) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                         when (event) {
+                            androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                                val inPip = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+                                    this@MainActivity.isInPictureInPictureMode
+                                if (!inPip) {
+                                    playerViewModel.onAppForegrounded()
+                                }
+                            }
                             androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
                                 playerViewModel.setRoomPresence(true)
                             }
@@ -938,9 +926,28 @@ class MainActivity : ComponentActivity() {
                         pendingIntentState.value = null
                         return@LaunchedEffect
                     }
+                    if (action == com.musicplayer.lytrix.service.PlaybackService.ACTION_OPEN_NOW_PLAYING) {
+                        if (playerViewModel.currentSong.value != null) {
+                            isNowPlayingExpanded = true
+                        }
+                        pendingIntentState.value = null
+                        return@LaunchedEffect
+                    }
                     if (action == com.musicplayer.lytrix.widget.WidgetConstants.ACTION_OPEN_INSIGHTS) {
                         isNowPlayingExpanded = false
                         navController.navigate("listening_insights") { launchSingleTop = true }
+                        pendingIntentState.value = null
+                        return@LaunchedEffect
+                    }
+                    if (action == "com.musicplayer.lytrix.action.SEARCH" || action == "com.musicplayer.lytrix.action.LIBRARY") {
+                        isNowPlayingExpanded = false
+                        if (navController.currentDestination?.route != "player") {
+                            if (!navController.popBackStack("player", inclusive = false)) {
+                                navController.navigate("player") { launchSingleTop = true }
+                            }
+                        }
+                        val targetTab = if (action == "com.musicplayer.lytrix.action.SEARCH") "SEARCH" else "LIBRARY"
+                        playerViewModel.requestShortcutDestination(targetTab)
                         pendingIntentState.value = null
                         return@LaunchedEffect
                     }
@@ -957,10 +964,11 @@ class MainActivity : ComponentActivity() {
                         val alarmId = targetIntent.getStringExtra(com.musicplayer.lytrix.alarm.MusicAlarmScheduler.EXTRA_ALARM_ID)
                         val alarm = alarmId?.let { com.musicplayer.lytrix.alarm.MusicAlarmStore.getById(this@MainActivity, it) }
                         val alreadyPlaying = com.musicplayer.lytrix.service.PlaybackService.isCurrentlyPlaying()
-                        if (alarm != null && !alreadyPlaying) {
+                        val serviceRinging = com.musicplayer.lytrix.alarm.MusicAlarmService.isRinging
+                        if (alarm != null && !alreadyPlaying && !serviceRinging) {
                             playerViewModel.playMusicAlarm(this@MainActivity, alarm)
                         }
-                        isNowPlayingExpanded = true
+                        isNowPlayingExpanded = !serviceRinging
                         pendingIntentState.value = null
                         return@LaunchedEffect
                     }
@@ -1079,6 +1087,14 @@ class MainActivity : ComponentActivity() {
 
 
 
+                LaunchedEffect(showOnboarding, pendingPostOnboardingRoute) {
+                    if (!showOnboarding && pendingPostOnboardingRoute != null) {
+                        val route = pendingPostOnboardingRoute!!
+                        pendingPostOnboardingRoute = null
+                        navController.navigate(route) { launchSingleTop = true }
+                    }
+                }
+
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (isInPipMode && videoToPlay == null) {
                         val pipVideoPlayer = playerViewModel.getVideoPlayer()
@@ -1108,6 +1124,22 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+                    } else if (showOnboarding) {
+                        com.musicplayer.lytrix.onboarding.OnboardingScreen(
+                            onMediaPermissionGranted = {
+                                playerViewModel.loadAndScanSongs(context)
+                            },
+                            onComplete = { destination ->
+                                com.musicplayer.lytrix.onboarding.OnboardingPreferences.markCompleted(context)
+                                if (com.musicplayer.lytrix.onboarding.OnboardingPreferences.hasAnyMediaPermission(context)) {
+                                    playerViewModel.loadAndScanSongs(context)
+                                }
+                                if (destination == com.musicplayer.lytrix.onboarding.OnboardingDestination.BACKUP_RESTORE) {
+                                    pendingPostOnboardingRoute = "settings_backup"
+                                }
+                                showOnboarding = false
+                            }
+                        )
                     } else {
                         val customBgUri = com.musicplayer.lytrix.ui.theme.LocalCustomBackgroundUri.current
 
@@ -1203,7 +1235,7 @@ class MainActivity : ComponentActivity() {
 
 
 
-                                        val isOnline = song.filePath in listOf("ONLINE", "ONLINE_LYTRIX", "OFFLINE", "ONLINE_PODCAST", "OFFLINE_PODCAST", "ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
+                                        val isOnline = song.filePath in listOf("ONLINE", "ONLINE_LYTRIX", "OFFLINE", "ONLINE_PODCAST", "OFFLINE_PODCAST", "ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK", "ONLINE_RADIO") || song.mediaType == "RADIO"
 
 
 
@@ -1371,7 +1403,11 @@ class MainActivity : ComponentActivity() {
                                         onNavigateToAiSettings = { navController.navigate("ai_settings") },
                                         onNavigateToPrivacySettings = { navController.navigate("privacy_settings") },
                                         onNavigateToSpotifyLogin = { navController.navigate("spotify_login") },
-                                        onNavigateToArtworkSettings = { navController.navigate("artwork_settings") }
+                                        onNavigateToArtworkSettings = { navController.navigate("artwork_settings") },
+                                        onNavigateToMainSettings = {
+                                            val popped = navController.popBackStack("settings", inclusive = false)
+                                            if (!popped) navController.navigate("settings")
+                                        }
                                     )
                                 }
 
@@ -1440,6 +1476,16 @@ class MainActivity : ComponentActivity() {
                                         factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(applicationContext as android.app.Application)
                                     )
                                     com.musicplayer.lytrix.ui.PlaytimeScreen(
+                                        viewModel = settingsVm,
+                                        onNavigateBack = { navController.popBackStack() }
+                                    )
+                                }
+
+                                composable("settings_backup") {
+                                    val settingsVm: com.musicplayer.lytrix.ui.SettingsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+                                        factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(applicationContext as android.app.Application)
+                                    )
+                                    com.musicplayer.lytrix.ui.BackupRestoreScreen(
                                         viewModel = settingsVm,
                                         onNavigateBack = { navController.popBackStack() }
                                     )
@@ -1759,6 +1805,8 @@ class MainActivity : ComponentActivity() {
 
                             }
 
+                            com.musicplayer.lytrix.ui.CloudSyncConflictOverlayDialog()
+
                             AnimatedVisibility(
 
                                 visible = currentRoute == "player" || currentRoute?.startsWith("ArtistDetailScreen") == true || currentRoute?.startsWith("ArtistItemsScreen") == true,
@@ -2026,7 +2074,9 @@ class MainActivity : ComponentActivity() {
 
                                     onNavigate = { targetType ->
 
-                                        val isOnlineSong = currentSong?.uriString?.startsWith("http", ignoreCase = true) == true || currentSong?.filePath?.startsWith("http", ignoreCase = true) == true
+                                        val isOnlineSong = currentSong?.uriString?.startsWith("http", ignoreCase = true) == true ||
+                                            currentSong?.filePath?.startsWith("http", ignoreCase = true) == true ||
+                                            currentSong?.filePath in listOf("ONLINE", "ONLINE_LYTRIX", "OFFLINE")
 
                                         if (targetType == BottomSheetType.PLAYLIST && isOnlineSong && currentSong != null) {
 
@@ -2170,7 +2220,12 @@ class MainActivity : ComponentActivity() {
 
                                         currentSong?.let { song ->
 
-                                            val isYtSong = !(song.albumArtUriString?.contains("saavn", ignoreCase = true) ?: false)
+                                            val isPodcastOrAb = song.mediaType in listOf("PODCAST", "AUDIOBOOK") ||
+                                                song.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST", "ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
+                                            val isSaavn = song.albumArtUriString?.contains("saavn", ignoreCase = true) == true ||
+                                                song.uriString.contains("saavn", ignoreCase = true)
+                                            val isYtSong = !isPodcastOrAb && !isSaavn &&
+                                                (song.originalId?.length == 11 || song.filePath in listOf("ONLINE_LYTRIX", "OFFLINE"))
 
                                             if (isYtSong) {
 
@@ -2499,6 +2554,27 @@ class MainActivity : ComponentActivity() {
 
                                 )
 
+                            }
+
+                            val activePlaybackError by playerViewModel.playbackErrorEvent.collectAsState()
+                            activePlaybackError?.let { errorEvent ->
+                                if (!showCustomLockScreen && !isInPipMode) {
+                                    com.musicplayer.lytrix.ui.player.PlaybackErrorSheet(
+                                        event = errorEvent,
+                                        accentColor = accentColor,
+                                        onDismiss = { playerViewModel.dismissPlaybackError() },
+                                        onRetry = { playerViewModel.retryCurrentTrack() },
+                                        onSkipNext = {
+                                            playerViewModel.dismissPlaybackError()
+                                            playerViewModel.skipNext()
+                                        },
+                                        onOpenLogin = {
+                                            playerViewModel.dismissPlaybackError()
+                                            isNowPlayingExpanded = false
+                                            navController.navigate("login")
+                                        },
+                                    )
+                                }
                             }
 
 
@@ -2972,10 +3048,8 @@ class MainActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && isInPictureInPictureMode) {
             return
         }
-        val powerManager = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-        val isScreenOn = powerManager?.isInteractive ?: true
-        if (isScreenOn && !isFinishing) {
-            // User minimized the app while screen is ON (Home or App Switcher)
+        if (!isFinishing) {
+            // Pause GPU video decoding cleanly while keeping audio uninterrupted (zero 0:00 stream switch jump)
             playerViewModel?.onAppMinimized()
         }
     }

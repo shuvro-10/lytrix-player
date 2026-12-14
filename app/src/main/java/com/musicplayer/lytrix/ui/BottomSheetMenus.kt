@@ -57,9 +57,12 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 enum class BottomSheetType {
     MAIN, PLAYLIST, SLEEP_TIMER, SPEED, AB_SELECT, VIDEO_QUALITY, DETAILS, COMMENTS, LISTEN_TOGETHER
 }
-val MeldBgColor = Color(0xFF1A181C)
-val MeldCardColor = Color(0xFF2D2A2E)
-val MeldTextColor = Color.White
+val MeldBgColor: Color
+    @Composable get() = MaterialTheme.colorScheme.surfaceContainerLow
+val MeldCardColor: Color
+    @Composable get() = MaterialTheme.colorScheme.surfaceContainerHigh
+val MeldTextColor: Color
+    @Composable get() = MaterialTheme.colorScheme.onSurface
 
 @JvmOverloads
 @OptIn(ExperimentalMaterial3Api::class)
@@ -427,7 +430,7 @@ fun OnlineSongMenu(
     resolvedAlbumName: String? = null,
     sleepTimerSubtitle: String? = null,
 ) {
-    val isRadioStream = song?.filePath == "ONLINE_RADIO"
+    val isRadioStream = song?.filePath == "ONLINE_RADIO" || song?.mediaType == "RADIO"
     val isPodcast = song?.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
     val isAudiobook = song?.mediaType == "AUDIOBOOK" || song?.filePath == "ONLINE_AUDIOBOOK"
     val isPodcastOrAudiobook = isPodcast || isAudiobook || song?.mediaType in listOf("PODCAST", "AUDIOBOOK")
@@ -435,21 +438,22 @@ fun OnlineSongMenu(
         song?.uriString?.contains("saavn", ignoreCase = true) == true ||
         song?.album?.startsWith("saavn", ignoreCase = true) == true ||
         song?.originalId?.startsWith("saavn:", ignoreCase = true) == true
+    val sId = song?.originalId ?: song?.id?.toString() ?: ""
     val coroutineScope = rememberCoroutineScope()
     var isDownloadedLocally by remember(song) { mutableStateOf(false) }
-    val safeName = song?.title?.replace(Regex("[^a-zA-Z0-9 ]"), "_")?.take(50)?.trim()
-    val file = java.io.File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "$safeName.mp3")
+    val resolvedDownloadFile = remember(song?.id, song?.originalId, song?.title) {
+        song?.let { com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(context, sId, it.title) }
+    }
 
     val isAb = isAudiobook || song?.mediaType == "AUDIOBOOK"
     val laterPrefix = if (isAb) "online_ab_" else "online_podcast_"
     val laterName = if (isAb) "Books for later" else "Episodes for later"
     val laterPrefs = remember(song?.id, isAb) { context.getSharedPreferences("$laterPrefix$laterName", Context.MODE_PRIVATE) }
-    val sId = song?.originalId ?: song?.id?.toString() ?: ""
     var isSavedForLater by remember(sId, laterPrefs) {
         mutableStateOf(sId.isNotBlank() && laterPrefs.contains(sId))
     }
 
-    LaunchedEffect(song) { isDownloadedLocally = file.exists() }
+    LaunchedEffect(song, resolvedDownloadFile) { isDownloadedLocally = resolvedDownloadFile != null }
     var showArtistSelection by remember(song?.id, song?.artist) { mutableStateOf(false) }
     val parsedArtists = remember(song?.artist) {
         com.musicplayer.lytrix.utils.ArtistSeparatorManager.splitArtists(context, song?.artist ?: "")
@@ -467,37 +471,39 @@ fun OnlineSongMenu(
         ) {
             item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MeldTopActionChip(
-                    modifier = Modifier.weight(1f),
-                    icon = if (isPodcastOrAudiobook) (if (isSavedForLater) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder) else com.musicplayer.lytrix.ui.icons.LytrixIcons.AutoMirrored.Filled.PlaylistAdd,
-                    text = if (isPodcastOrAudiobook) (if (isSavedForLater) "Saved" else "Save Later") else "Add to playlist"
-                ) {
-                    if (isPodcastOrAudiobook) {
-                        if (sId.isNotBlank()) {
-                            if (isSavedForLater) {
-                                laterPrefs.edit().remove(sId).commit()
-                                isSavedForLater = false
-                                android.widget.Toast.makeText(context, "Removed from $laterName", android.widget.Toast.LENGTH_SHORT).show()
-                            } else {
-                                val json = org.json.JSONObject().apply {
-                                    put("id", sId)
-                                    put("name", song?.title ?: "Episode")
-                                    put("title", song?.title ?: "Episode")
-                                    put("artist", song?.artist ?: "")
-                                    put("publisher", song?.artist ?: "")
-                                    put("imageUrl", song?.albumArtUriString ?: "")
-                                    put("downloadUrl", song?.uriString ?: "")
-                                    put("albumName", song?.album ?: laterName)
-                                    song?.channelId?.let { put("channelId", it) }
-                                    put("timestamp", System.currentTimeMillis())
+                if (!isRadioStream) {
+                    MeldTopActionChip(
+                        modifier = Modifier.weight(1f),
+                        icon = if (isPodcastOrAudiobook) (if (isSavedForLater) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder) else com.musicplayer.lytrix.ui.icons.LytrixIcons.AutoMirrored.Filled.PlaylistAdd,
+                        text = if (isPodcastOrAudiobook) (if (isSavedForLater) "Saved" else "Save Later") else "Add to playlist"
+                    ) {
+                        if (isPodcastOrAudiobook) {
+                            if (sId.isNotBlank()) {
+                                if (isSavedForLater) {
+                                    laterPrefs.edit().remove(sId).commit()
+                                    isSavedForLater = false
+                                    android.widget.Toast.makeText(context, "Removed from $laterName", android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val json = org.json.JSONObject().apply {
+                                        put("id", sId)
+                                        put("name", song?.title ?: "Episode")
+                                        put("title", song?.title ?: "Episode")
+                                        put("artist", song?.artist ?: "")
+                                        put("publisher", song?.artist ?: "")
+                                        put("imageUrl", song?.albumArtUriString ?: "")
+                                        put("downloadUrl", song?.uriString ?: "")
+                                        put("albumName", song?.album ?: laterName)
+                                        song?.channelId?.let { put("channelId", it) }
+                                        put("timestamp", System.currentTimeMillis())
+                                    }
+                                    laterPrefs.edit().putString(sId, json.toString()).commit()
+                                    isSavedForLater = true
+                                    android.widget.Toast.makeText(context, "Saved to $laterName", android.widget.Toast.LENGTH_SHORT).show()
                                 }
-                                laterPrefs.edit().putString(sId, json.toString()).commit()
-                                isSavedForLater = true
-                                android.widget.Toast.makeText(context, "Saved to $laterName", android.widget.Toast.LENGTH_SHORT).show()
                             }
+                        } else {
+                            onNavigate(BottomSheetType.PLAYLIST)
                         }
-                    } else {
-                        onNavigate(BottomSheetType.PLAYLIST)
                     }
                 }
                 MeldTopActionChip(modifier = Modifier.weight(1f), icon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Share, text = "Share") {
@@ -508,83 +514,82 @@ fun OnlineSongMenu(
             }
         }
 
-        item {
-            MeldMenuGroup {
-                val channelOrAuthorTitle = when {
-                    isAudiobook -> "View author"
-                    isPodcast -> "View channel"
-                    isPodcastOrAudiobook -> "View channel"
-                    else -> "View artist"
-                }
-                val channelOrAuthorSubtitle = song?.artist ?: when {
-                    isAudiobook -> "Author"
-                    isPodcast || isPodcastOrAudiobook -> "Channel"
-                    else -> "Unknown Artist"
-                }
-                MeldMenuItem(
-                    icon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Person,
-                    title = channelOrAuthorTitle,
-                    subtitle = channelOrAuthorSubtitle
-                ) {
-                    if (isAudiobook) {
-                        onDismiss()
-                        onNavigateToArtist("AUDIOBOOK_${song?.artist ?: ""}")
-                    } else if (isPodcast || isPodcastOrAudiobook) {
-                        onDismiss()
-                        if (!song?.channelId.isNullOrBlank() && song!!.channelId!!.startsWith("UC")) {
-                            onNavigateToArtist(song!!.channelId!!)
-                        } else {
-                            val targetShow = song?.album?.takeIf { it.isNotBlank() && it != "Unknown Album" } ?: song?.artist ?: ""
-                            onNavigateToArtist("PODCAST_$targetShow")
-                        }
-                    } else {
-                        when {
-                            parsedArtists.size > 1 -> showArtistSelection = true
-                            parsedArtists.isNotEmpty() -> {
-                                onDismiss()
-                                onNavigateToArtist(parsedArtists.first())
-                            }
-                            else -> {
-                                onDismiss()
-                                android.widget.Toast.makeText(context, "Artist not found", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        }
+        if (!isRadioStream) {
+            item {
+                MeldMenuGroup {
+                    val channelOrAuthorTitle = when {
+                        isAudiobook -> "View author"
+                        isPodcast -> "View channel"
+                        isPodcastOrAudiobook -> "View channel"
+                        else -> "View artist"
                     }
-                }
-
-                if (!isRadioStream && !isPodcastOrAudiobook && !isJioSaavn) {
-                    val genericAlbums = setOf(
-                        "Online Stream",
-                        "YouTube Music",
-                        "YouTube Playlist",
-                        "Lytrix Original",
-                        "Offline Downloaded",
-                        "Unknown Album",
-                    )
-                    val albumSubtitle = resolvedAlbumName?.takeIf { it.isNotBlank() }
-                        ?: song?.album?.takeIf {
-                            it.isNotBlank() &&
-                                it !in genericAlbums &&
-                                !it.startsWith("MPREb_") &&
-                                !it.startsWith("FEmusic_library_album_")
-                        }
-                        ?: "Album details"
+                    val channelOrAuthorSubtitle = song?.artist ?: when {
+                        isAudiobook -> "Author"
+                        isPodcast || isPodcastOrAudiobook -> "Channel"
+                        else -> "Unknown Artist"
+                    }
                     MeldMenuItem(
-                        icon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Album,
-                        title = "View album",
-                        subtitle = albumSubtitle
+                        icon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Person,
+                        title = channelOrAuthorTitle,
+                        subtitle = channelOrAuthorSubtitle
                     ) {
-                        onDismiss()
-                        onViewAlbum()
+                        if (isAudiobook) {
+                            onDismiss()
+                            onNavigateToArtist("AUDIOBOOK_${song?.artist ?: ""}")
+                        } else if (isPodcast || isPodcastOrAudiobook) {
+                            onDismiss()
+                            if (!song?.channelId.isNullOrBlank() && song!!.channelId!!.startsWith("UC")) {
+                                onNavigateToArtist(song!!.channelId!!)
+                            } else {
+                                val targetShow = song?.album?.takeIf { it.isNotBlank() && it != "Unknown Album" } ?: song?.artist ?: ""
+                                onNavigateToArtist("PODCAST_$targetShow")
+                            }
+                        } else {
+                            when {
+                                parsedArtists.size > 1 -> showArtistSelection = true
+                                parsedArtists.isNotEmpty() -> {
+                                    onDismiss()
+                                    onNavigateToArtist(parsedArtists.first())
+                                }
+                                else -> {
+                                    onDismiss()
+                                    android.widget.Toast.makeText(context, "Artist not found", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                     }
-                }
 
-                if (!isRadioStream) {
+                    if (!isPodcastOrAudiobook && !isJioSaavn) {
+                        val genericAlbums = setOf(
+                            "Online Stream",
+                            "YouTube Music",
+                            "YouTube Playlist",
+                            "Lytrix Original",
+                            "Offline Downloaded",
+                            "Unknown Album",
+                        )
+                        val albumSubtitle = resolvedAlbumName?.takeIf { it.isNotBlank() }
+                            ?: song?.album?.takeIf {
+                                it.isNotBlank() &&
+                                    it !in genericAlbums &&
+                                    !it.startsWith("MPREb_") &&
+                                    !it.startsWith("FEmusic_library_album_")
+                            }
+                            ?: "Album details"
+                        MeldMenuItem(
+                            icon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Album,
+                            title = "View album",
+                            subtitle = albumSubtitle
+                        ) {
+                            onDismiss()
+                            onViewAlbum()
+                        }
+                    }
+
                     if (isDownloadedLocally) {
                         MeldMenuItem(icon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Delete, title = "Remove from device", subtitle = "Delete downloaded file") {
                             onDismiss()
-                            if (file.exists()) file.delete()
-                            com.musicplayer.lytrix.playback.OkHttpDownloader.deleteSongFiles(context, song?.title ?: "")
+                            com.musicplayer.lytrix.playback.DownloadFileHelper.deleteSongFiles(context, sId, song?.title ?: "")
                             context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE).edit().remove("song_${song?.originalId ?: song?.id}").apply()
                             isDownloadedLocally = false
                             android.widget.Toast.makeText(context, "Removed from device", android.widget.Toast.LENGTH_SHORT).show()
@@ -639,25 +644,26 @@ fun OnlineSongMenu(
                             }
                         }
                     }
-                }
-                if (!isJioSaavn && !isPodcast && !isRadioStream && (song?.filePath == "ONLINE_LYTRIX" || song?.filePath == "ONLINE")) {
-                    if (song?.filePath == "ONLINE_LYTRIX") {
+
+                    if (!isJioSaavn && !isPodcast && (song?.filePath == "ONLINE_LYTRIX" || song?.filePath == "ONLINE")) {
+                        if (song?.filePath == "ONLINE_LYTRIX") {
+                            MeldMenuItem(
+                                icon = if (isPinnedToSpeedDial) androidx.compose.material.icons.Icons.Default.Close else androidx.compose.material.icons.Icons.Default.PushPin,
+                                title = if (isPinnedToSpeedDial) "Unpin from Speed Dial" else "Pin to Speed Dial",
+                                subtitle = if (isPinnedToSpeedDial) "Remove from speed dial" else "Pin song to speed dial"
+                            ) {
+                                onPinToSpeedDial()
+                                onDismiss()
+                            }
+                        }
                         MeldMenuItem(
-                            icon = if (isPinnedToSpeedDial) androidx.compose.material.icons.Icons.Default.Close else androidx.compose.material.icons.Icons.Default.PushPin, 
-                            title = if (isPinnedToSpeedDial) "Unpin from Speed Dial" else "Pin to Speed Dial", 
-                            subtitle = if (isPinnedToSpeedDial) "Remove from speed dial" else "Pin song to speed dial"
+                            icon = TablerIcons.EyeOff,
+                            title = "Not interested",
+                            subtitle = "Remove from recommendations"
                         ) {
-                            onPinToSpeedDial()
+                            onNotInterested()
                             onDismiss()
                         }
-                    }
-                    MeldMenuItem(
-                        icon = TablerIcons.EyeOff,
-                        title = "Not interested",
-                        subtitle = "Remove from recommendations"
-                    ) {
-                        onNotInterested()
-                        onDismiss()
                     }
                 }
             }
@@ -706,9 +712,13 @@ fun OnlineSongMenu(
 
         item {
             MeldMenuGroup {
-                MeldMenuItem(icon = TablerIcons.Dashboard, title = "Tempo & Pitch") { onNavigate(BottomSheetType.SPEED) }
+                if (!isRadioStream) {
+                    MeldMenuItem(icon = TablerIcons.Dashboard, title = "Tempo & Pitch") { onNavigate(BottomSheetType.SPEED) }
+                }
                 MeldMenuItem(icon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Bedtime, title = "Sleep timer", subtitle = sleepTimerSubtitle) { onNavigate(BottomSheetType.SLEEP_TIMER) }
-                MeldMenuItem(icon = TablerIcons.Repeat, title = "A-B Repeat") { onNavigate(BottomSheetType.AB_SELECT) }
+                if (!isRadioStream) {
+                    MeldMenuItem(icon = TablerIcons.Repeat, title = "A-B Repeat") { onNavigate(BottomSheetType.AB_SELECT) }
+                }
                 MeldMenuItem(icon = TablerIcons.BatteryAutomotive, title = "Always-On Display", subtitle = "AMOLED clock & battery saver") { onPowerSavingMode(); onDismiss() }
                 MeldMenuItem(icon = TablerIcons.Lock, title = "Pocket Touch Lock", subtitle = "Prevent accidental pocket touches") {
                     onDismiss()
@@ -863,8 +873,8 @@ fun MeldDetailsScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
-    val isOnline = song.filePath in listOf("ONLINE", "ONLINE_LYTRIX", "ONLINE_PODCAST", "OFFLINE_PODCAST", "ONLINE_AUDIOBOOK")
-    val isRadioStream = song.filePath == "ONLINE_RADIO"
+    val isOnline = song.filePath in listOf("ONLINE", "ONLINE_LYTRIX", "ONLINE_PODCAST", "OFFLINE_PODCAST", "ONLINE_AUDIOBOOK", "ONLINE_RADIO") || song.mediaType == "RADIO"
+    val isRadioStream = song.filePath == "ONLINE_RADIO" || song.mediaType == "RADIO"
     val isPodcast = song.mediaType == "PODCAST" || song.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
     val isAudiobook = song.mediaType == "AUDIOBOOK" || song.filePath == "ONLINE_AUDIOBOOK"
     val isPodOrAb = isPodcast || isAudiobook
@@ -902,10 +912,13 @@ fun MeldDetailsScreen(
     }
 
     LaunchedEffect(song) {
-        val safeName = song.title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-        val file = java.io.File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "$safeName.mp3")
+        val file = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(
+            context,
+            song.originalId ?: song.id.toString(),
+            song.title
+        )
 
-        if (file.exists()) {
+        if (file != null && file.exists()) {
             val sizeInMb = file.length().toDouble() / (1024 * 1024)
             fileSizeText = String.format("%.2f MB", sizeInMb)
         } else if (!isOnline) {
@@ -1047,14 +1060,29 @@ fun MeldDetailsScreen(
                         subtitle = sourcePlatformName
                     ) { copyToClipboard(sourcePlatformName) }
 
-                    val titleLabel = if (isPodOrAb) (if (isAudiobook) "Chapter / Book title" else "Episode title") else "Song title"
+                    val titleLabel = when {
+                        isRadioStream -> "Station name"
+                        isAudiobook -> "Chapter / Book title"
+                        isPodcast -> "Episode title"
+                        else -> "Song title"
+                    }
                     MeldMenuItem(icon = TablerIcons.Music, title = titleLabel, subtitle = song.title) { copyToClipboard(song.title) }
 
-                    val artistLabel = if (isPodOrAb) (if (isAudiobook) "Author / Reader" else "Show / Creator") else "Song artists"
+                    val artistLabel = when {
+                        isRadioStream -> "Country / Live track"
+                        isAudiobook -> "Author / Reader"
+                        isPodcast -> "Show / Creator"
+                        else -> "Song artists"
+                    }
                     MeldMenuItem(icon = TablerIcons.User, title = artistLabel, subtitle = song.artist) { copyToClipboard(song.artist) }
 
                     if (!song.album.isNullOrBlank() && song.album != "Unknown Album") {
-                        val albumLabel = if (isAudiobook) "Audiobook" else if (isPodcast) "Podcast show" else "Album"
+                        val albumLabel = when {
+                            isRadioStream -> "Stream quality"
+                            isAudiobook -> "Audiobook"
+                            isPodcast -> "Podcast show"
+                            else -> "Album"
+                        }
                         MeldMenuItem(icon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Album, title = albumLabel, subtitle = song.album) { copyToClipboard(song.album) }
                     }
 
@@ -1066,7 +1094,8 @@ fun MeldDetailsScreen(
                 Text("Information", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.padding(bottom = 8.dp, start = 4.dp))
                 MeldMenuGroup {
                     MeldMenuItem(icon = TablerIcons.Clock, title = "Duration", subtitle = durationText) { copyToClipboard(durationText) }
-                    MeldMenuItem(icon = TablerIcons.File, title = "File Path / URL", subtitle = song.filePath ?: song.uriString) { copyToClipboard(song.filePath ?: song.uriString) }
+                    val pathOrUrl = if (isRadioStream) song.uriString.ifBlank { song.filePath.orEmpty() } else (song.filePath ?: song.uriString)
+                    MeldMenuItem(icon = TablerIcons.File, title = if (isRadioStream) "Stream URL" else "File Path / URL", subtitle = pathOrUrl) { copyToClipboard(pathOrUrl) }
 
                     if ((isYtSong || isJioSaavn) && !isRadioStream) {
                         if (viewsText != "N/A" && viewsText != "Unavailable") {
@@ -1080,7 +1109,12 @@ fun MeldDetailsScreen(
                         }
                     }
 
-                    MeldMenuItem(icon = TablerIcons.File, title = "MIME type", subtitle = if(song.isVideo) "video/mp4" else "audio/mpeg") { copyToClipboard(if(song.isVideo) "video/mp4" else "audio/mpeg") }
+                    val mimeLabel = when {
+                        isRadioStream -> "Live Audio Stream"
+                        song.isVideo -> "video/mp4"
+                        else -> "audio/mpeg"
+                    }
+                    MeldMenuItem(icon = TablerIcons.File, title = "MIME type", subtitle = mimeLabel) { copyToClipboard(mimeLabel) }
 
                     if (fileSizeText != "Unknown" && fileSizeText != "File not found") {
                         MeldMenuItem(icon = TablerIcons.Database, title = "File size", subtitle = fileSizeText) { copyToClipboard(fileSizeText) }
@@ -1186,7 +1220,12 @@ fun shareOnlineSong(context: android.content.Context, song: com.musicplayer.lytr
             e.printStackTrace()
         }
 
+        val isRadio = song.filePath == "ONLINE_RADIO" || song.mediaType == "RADIO"
         val shareText = when {
+            isRadio -> {
+                val streamLine = song.uriString.takeIf { it.startsWith("http", ignoreCase = true) }?.let { "\n$it" }.orEmpty()
+                "📻 Listening to ${song.title} (${song.artist}) on Lytrix Player$streamLine"
+            }
             fetchedUrl.isNotBlank() -> "🎧 Listen to ${song.title} by ${song.artist}:\n$fetchedUrl"
             isPodcast -> "🎧 Listen to the podcast: ${song.title} by ${song.artist}"
             isJioSaavn -> "🎵 Listen to ${song.title} by ${song.artist}!"

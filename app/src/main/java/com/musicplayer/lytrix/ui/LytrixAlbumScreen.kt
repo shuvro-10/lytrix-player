@@ -210,6 +210,7 @@ fun MetroAlbumScreen(
     onOpenOtherVersion: (AlbumItem) -> Unit,
     onTrackClick: (track: PlayerViewModel.YtMusicTrack, playlist: List<PlayerViewModel.YtMusicTrack>, index: Int) -> Unit,
     onTrackMenuClick: (JioSaavnSong) -> Unit,
+    onPlayNext: (() -> Unit)? = null,
     bottomPadding: Dp = 140.dp,
 ) {
     val context = LocalContext.current
@@ -287,6 +288,7 @@ fun MetroAlbumScreen(
         onOpenOtherVersion = onOpenOtherVersion,
         onTrackClick = onTrackClick,
         onTrackMenuClick = onTrackMenuClick,
+        onPlayNext = onPlayNext,
         bottomPadding = bottomPadding,
     )
 }
@@ -301,12 +303,14 @@ fun MetroPlaylistScreen(
     isLoading: Boolean,
     isSaved: Boolean,
     isFullyDownloaded: Boolean,
+    isPodcast: Boolean = false,
     onBack: () -> Unit,
     onToggleSave: (displayImage: String) -> Unit,
     onDownloadAll: () -> Unit,
     onNavigateToArtist: (String) -> Unit,
     onTrackClick: (track: PlayerViewModel.YtMusicTrack, playlist: List<PlayerViewModel.YtMusicTrack>, index: Int) -> Unit,
     onTrackMenuClick: (JioSaavnSong) -> Unit,
+    onPlayNext: (() -> Unit)? = null,
     bottomPadding: Dp = 140.dp,
 ) {
     val context = LocalContext.current
@@ -350,10 +354,10 @@ fun MetroPlaylistScreen(
     }
 
     val cleanId = playlistId.removePrefix("VL")
-    val shareUrl = if (cleanId.isNotBlank()) {
-        "https://music.youtube.com/playlist?list=$cleanId"
-    } else {
-        "https://music.youtube.com/search?q=${URLEncoder.encode(resolvedTitle, "UTF-8")}"
+    val shareUrl = when {
+        isPodcast && playlistId.startsWith("MPSP") -> "https://music.youtube.com/browse/$playlistId"
+        cleanId.isNotBlank() -> "https://music.youtube.com/playlist?list=$cleanId"
+        else -> "https://music.youtube.com/search?q=${URLEncoder.encode(resolvedTitle, "UTF-8")}"
     }
 
     MetroCollectionScreenCore(
@@ -372,8 +376,8 @@ fun MetroPlaylistScreen(
         isSaved = isSaved,
         isFullyDownloaded = isFullyDownloaded,
         shareUrl = shareUrl,
-        downloadLabel = "Download playlist",
-        originalSortLabel = "Playlist order",
+        downloadLabel = if (isPodcast) "Download show" else "Download playlist",
+        originalSortLabel = if (isPodcast) "Show order" else "Playlist order",
         onBack = onBack,
         onToggleSave = { onToggleSave(highResArtwork) },
         onDownloadAll = onDownloadAll,
@@ -381,6 +385,7 @@ fun MetroPlaylistScreen(
         onOpenOtherVersion = {},
         onTrackClick = onTrackClick,
         onTrackMenuClick = onTrackMenuClick,
+        onPlayNext = onPlayNext,
         bottomPadding = bottomPadding,
     )
 }
@@ -683,6 +688,7 @@ private fun MetroCollectionScreenCore(
     onTrackClick: (track: PlayerViewModel.YtMusicTrack, playlist: List<PlayerViewModel.YtMusicTrack>, index: Int) -> Unit,
     onTrackMenuClick: (JioSaavnSong) -> Unit,
     bottomPadding: Dp,
+    onPlayNext: (() -> Unit)? = null,
     onShuffleOverride: ((List<PlayerViewModel.YtMusicTrack>) -> Unit)? = null,
     onTrackLongClick: ((PlayerViewModel.YtMusicTrack) -> Unit)? = null,
     onCoverAction: (() -> Unit)? = null,
@@ -1036,6 +1042,22 @@ private fun MetroCollectionScreenCore(
                             shape = RoundedCornerShape(16.dp),
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
+                            if (onPlayNext != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Play next") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = LytrixIcons.AutoMirrored.Filled.PlaylistPlay,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onPlayNext()
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(if (isFullyDownloaded) "Downloaded" else downloadLabel) },
                                 leadingIcon = {

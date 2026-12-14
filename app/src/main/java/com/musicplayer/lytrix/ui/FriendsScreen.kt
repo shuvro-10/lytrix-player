@@ -126,7 +126,7 @@ fun FriendsScreen(
     }
 
     // ── Keep Firebase connection alive for presence ──
-    LaunchedEffect(Unit) {
+    DisposableEffect(myUid) {
         val connectedRef = FirebaseDatabase.getInstance(FRIENDS_DB_URL).getReference(".info/connected")
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
@@ -142,6 +142,9 @@ fun FriendsScreen(
             override fun onCancelled(error: DatabaseError) {}
         }
         connectedRef.addValueEventListener(listener)
+        onDispose {
+            connectedRef.removeEventListener(listener)
+        }
     }
 
     // ── Friends real-time listener ──

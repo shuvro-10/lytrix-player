@@ -577,11 +577,15 @@ fun AppleMusicNowPlayingFullScreen(
             .build()
     }
 
+    val isRadioStream = song.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+        song.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
     // 🏷️ Live Audio Quality Label
     val liveAudioQuality by viewModel.audioQualityLabel.collectAsState()
-    val displayQualityText = remember(liveAudioQuality, song.filePath, song.uriString) {
+    val displayQualityText = remember(liveAudioQuality, song.filePath, song.uriString, song.album, isRadioStream) {
         if (!liveAudioQuality.isNullOrBlank()) {
             liveAudioQuality!!
+        } else if (isRadioStream) {
+            song.album.takeIf { it.isNotBlank() && it != "Live Radio" } ?: "Live Radio"
         } else {
             val path = song.filePath?.lowercase(Locale.ROOT) ?: ""
             when {
@@ -958,7 +962,7 @@ if (videoStageActive) {
                                 } else {
                                     val is16by9 = viewModel.isSong16by9(song)
                                     if (is16by9) {
-                                        LaunchedEffect(Unit) {
+                                        LaunchedEffect(song.id, exoPlayer, is16by9) {
                                             exoPlayer.volume = 0f
                                             exoPlayer.seekTo(currentPosition)
                                             exoPlayer.playWhenReady = isPlaying
@@ -1145,6 +1149,7 @@ if (videoStageActive) {
                         ClickableText(
                             text = annotatedArtistString,
                             onClick = { offset ->
+                                if (song.filePath == "ONLINE_RADIO" || song.mediaType == "RADIO") return@ClickableText
                                 val clickedArtist = annotatedArtistString
                                     .getStringAnnotations(tag = "ARTIST", start = offset, end = offset)
                                     .firstOrNull()?.item ?: cleanArtistDisplayName(song.artist)
@@ -1213,20 +1218,25 @@ if (videoStageActive) {
             com.musicplayer.lytrix.ui.component.ABRepeatSeekBarBox(
                 pointA = pointA,
                 pointB = pointB,
-                durationMs = duration,
+                durationMs = if (isRadioStream) 0L else duration,
                 markerColor = Color.White,
             ) {
                 Slider(
-                    value = activeFrac,
+                    value = if (isRadioStream) 0f else activeFrac,
                     onValueChange = {
-                        isUserSeeking = true
-                        sliderPosition = it
+                        if (!isRadioStream && duration > 0L) {
+                            isUserSeeking = true
+                            sliderPosition = it
+                        }
                     },
                     onValueChangeFinished = {
-                        isUserSeeking = false
-                        val targetMs = (sliderPosition * duration).toLong()
-                        onSeek(targetMs)
+                        if (!isRadioStream && duration > 0L) {
+                            isUserSeeking = false
+                            val targetMs = (sliderPosition * duration).toLong()
+                            onSeek(targetMs)
+                        }
                     },
+                    enabled = !isRadioStream && duration > 0L,
                     colors = SliderDefaults.colors(
                         thumbColor = Color.White,
                         activeTrackColor = Color.White.copy(alpha = 0.90f),
@@ -1247,7 +1257,7 @@ if (videoStageActive) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = formatMillisToTime(posMs),
+                    text = if (isRadioStream) "LIVE" else formatMillisToTime(posMs),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White.copy(alpha = 0.65f)
@@ -1273,21 +1283,23 @@ if (videoStageActive) {
 
                 val remainingMs = (duration - posMs).coerceAtLeast(0L)
                 Text(
-                    text = "-${formatMillisToTime(remainingMs)}",
+                    text = if (isRadioStream) "RADIO" else "-${formatMillisToTime(remainingMs)}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White.copy(alpha = 0.65f)
                 )
             }
 
-            com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
-                pointA = pointA,
-                pointB = pointB,
-                accentColor = Color.White,
-                onSetPointA = { viewModel.setPointA() },
-                onSetPointB = { viewModel.setPointB() },
-                onClearAB = { viewModel.clearAB() },
-            )
+            if (!isRadioStream) {
+                com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
+                    pointA = pointA,
+                    pointB = pointB,
+                    accentColor = Color.White,
+                    onSetPointA = { viewModel.setPointA() },
+                    onSetPointB = { viewModel.setPointB() },
+                    onClearAB = { viewModel.clearAB() },
+                )
+            }
         }
 
         val playbackControlsRow: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { playCircleSize ->

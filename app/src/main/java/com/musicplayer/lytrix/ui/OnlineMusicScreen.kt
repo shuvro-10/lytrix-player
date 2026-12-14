@@ -129,11 +129,6 @@ var cachedAbSelfHelp: List<com.musicplayer.lytrix.PodcastEpisode>? = null
 var cachedAbClassics: List<com.musicplayer.lytrix.PodcastEpisode>? = null
 var cachedAbFantasy: List<com.musicplayer.lytrix.PodcastEpisode>? = null
 var cachedAbBiography: List<com.musicplayer.lytrix.PodcastEpisode>? = null
-var cachedRadioBD: List<com.musicplayer.lytrix.PodcastEpisode>? = null
-var cachedRadioPop: List<com.musicplayer.lytrix.PodcastEpisode>? = null
-var cachedRadioNews: List<com.musicplayer.lytrix.PodcastEpisode>? = null
-var cachedRadioChill: List<com.musicplayer.lytrix.PodcastEpisode>? = null
-var cachedRadioIndia: List<com.musicplayer.lytrix.PodcastEpisode>? = null
 
 data class MoodCacheEntry(
     val songs: List<PlayerViewModel.YtMusicTrack>,
@@ -337,7 +332,6 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     var newShowsPlaylistName by remember { mutableStateOf("") }
     val podcastState by viewModel.podcastState.collectAsState()
     val audiobookState by viewModel.audiobookState.collectAsState()
-    val radioState by viewModel.radioState.collectAsState()
     var trendingList by remember { mutableStateOf(cachedTrendingList ?: emptyList()) }
     var newReleasesList by remember { mutableStateOf(cachedNewReleasesList ?: emptyList()) }
     var bollywoodList by remember { mutableStateOf(cachedBollywoodList ?: emptyList()) }
@@ -370,11 +364,6 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     var abClassics by remember { mutableStateOf(cachedAbClassics ?: emptyList()) }
     var abFantasy by remember { mutableStateOf(cachedAbFantasy ?: emptyList()) }
     var abBiography by remember { mutableStateOf(cachedAbBiography ?: emptyList()) }
-    var radioBD by remember { mutableStateOf(cachedRadioBD ?: emptyList()) }
-    var radioPop by remember { mutableStateOf(cachedRadioPop ?: emptyList()) }
-    var radioNews by remember { mutableStateOf(cachedRadioNews ?: emptyList()) }
-    var radioChill by remember { mutableStateOf(cachedRadioChill ?: emptyList()) }
-    var radioIndia by remember { mutableStateOf(cachedRadioIndia ?: emptyList()) }
     var activeMood by remember { mutableStateOf(AtmosphereMood.fromId(cachedActiveMoodId)) }
     val initialMoodInfo = getEffectiveMoodInfo(activeMood)
     val initialCacheKey = atmosphereCacheKey(activeMood, initialMoodInfo)
@@ -457,6 +446,25 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) { onDispose { BannerCache.clear() } }
     var isSearchScreenOpen by remember { mutableStateOf(false) } // 🔥 নতুন লাইন
+    var showWrappedStoryDialog by remember { mutableStateOf(false) }
+    val pendingShortcutDestination by viewModel.pendingShortcutDestination.collectAsState()
+    LaunchedEffect(pendingShortcutDestination) {
+        if (pendingShortcutDestination == "SEARCH") {
+            showDownloadsScreen = false
+            showHistoryScreen = false
+            showProfileSheet = false
+            activeSaavnCollection = null
+            activeMediaHubCollectionCard = null
+            activeMetroSection = null
+            activeSaavnSection = null
+            activeExploreMoodTitle = null
+            activeMediaHubSection = null
+            viewModel.closeYtPlaylist()
+            currentBottomTab = "HOME"
+            isSearchScreenOpen = true
+            viewModel.consumeShortcutDestination()
+        }
+    }
     val hideBars = (currentBottomTab == "SEARCH" && selectedExploreCategoryName != null) ||
             (currentBottomTab == "LIBRARY" && currentLibraryView != "MAIN") ||
             (ytPlaylistDetails != null) || (activeSaavnCollection != null) ||
@@ -477,40 +485,6 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
         }
         currentBottomTab = "HOME"
     }
-    suspend fun fetchRadioStationsSafely(country: String? = null, tag: String? = null): List<com.musicplayer.lytrix.PodcastEpisode> {
-        val parsedRadios = mutableListOf<com.musicplayer.lytrix.PodcastEpisode>()
-        try {
-            withContext(Dispatchers.IO) {
-                val baseUrl = "https://de1.api.radio-browser.info/json/stations/search"
-                val queryParam = if (country != null) "?country=${java.net.URLEncoder.encode(country, "UTF-8")}&limit=30" else "?tag=${java.net.URLEncoder.encode(tag ?: "", "UTF-8")}&limit=30"
-                val url = java.net.URL(baseUrl + queryParam)
-                val connection = url.openConnection() as java.net.HttpURLConnection
-                connection.requestMethod = "GET"
-                connection.setRequestProperty("User-Agent", "LytrixPlayer/1.0")
-                connection.connectTimeout = 5000
-                connection.readTimeout = 5000
-                if (connection.responseCode == 200) {
-                    val response = connection.inputStream.bufferedReader().use { it.readText() }
-                    val resultsArray = org.json.JSONArray(response)
-                    for (i in 0 until resultsArray.length()) {
-                        try {
-                            val radioObj = resultsArray.getJSONObject(i)
-                            val name = radioObj.optString("name", "Unknown Station").trim()
-                            val urlResolved = radioObj.optString("url_resolved", "")
-                            var favicon = radioObj.optString("favicon", "https://cdn-icons-png.flaticon.com/512/125/125132.png")
-                            val tags = radioObj.optString("tags", "Live Radio")
-                            val stationUuid = radioObj.optString("stationuuid", System.currentTimeMillis().toString())
-                            if (urlResolved.isNotBlank() && name.isNotBlank()) {
-                                parsedRadios.add(com.musicplayer.lytrix.PodcastEpisode(stationUuid, name, urlResolved, favicon, 0, com.musicplayer.lytrix.PodcastInfo(tags)))
-                            }
-                        } catch (e: Exception) { continue }
-                    }
-                }
-            }
-        } catch (e: Exception) { e.printStackTrace() }
-        return parsedRadios
-    }
-
     fun loadSaavnLiveHome(langKey: String = saavnLanguageKey, forceRefresh: Boolean = false) {
         val cached = com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.getCachedHomeData(context, langKey)
             ?: com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.getCachedHomeData(context, "all")
@@ -722,21 +696,6 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                 } else if (saavnHomeData == null) {
                     viewModel.setExploreState(PlayerViewModel.OnlineUiState.Error("No Internet Connection,\nPlease Check Your Connection.", true))
                 }
-            }
-            if (cachedRadioBD == null || viewModel.radioState.value is PlayerViewModel.OnlineUiState.Error) {
-                viewModel.setRadioState(PlayerViewModel.OnlineUiState.Loading)
-                if (viewModel.checkNetworkStatus(context)) {
-                    try {
-                        radioBD = fetchRadioStationsSafely(country = "Bangladesh").shuffled().take(15); cachedRadioBD = radioBD
-                        viewModel.setRadioState(PlayerViewModel.OnlineUiState.Success)
-                        launch {
-                            delay(500); radioPop = fetchRadioStationsSafely(tag = "pop").shuffled().take(15); cachedRadioPop = radioPop
-                            delay(1000); radioNews = fetchRadioStationsSafely(tag = "news").take(15); cachedRadioNews = radioNews
-                            delay(1500); radioChill = fetchRadioStationsSafely(tag = "chill").shuffled().take(15); cachedRadioChill = radioChill
-                            delay(2000); radioIndia = fetchRadioStationsSafely(country = "India").shuffled().take(15); cachedRadioIndia = radioIndia
-                        }
-                    } catch (e: Exception) { viewModel.setRadioState(PlayerViewModel.OnlineUiState.Error("Server is busy.", false)) }
-                } else { viewModel.setRadioState(PlayerViewModel.OnlineUiState.Error("No Internet.", true)) }
             }
         }
     }
@@ -1030,6 +989,21 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             ) {
             when (currentBottomTab) {
                 "HOME" -> {
+                    val homeListState = rememberLazyListState()
+                    val wrappedEligibleHistory by com.musicplayer.lytrix.ui.stats.WrappedHomeCardPrefs.hasEligibleHistoryFlow.collectAsState()
+                    var hasUserScrolledHome by remember { mutableStateOf(false) }
+                    LaunchedEffect(homeListState) {
+                        homeListState.interactionSource.interactions.collect { interaction ->
+                            if (interaction is androidx.compose.foundation.interaction.DragInteraction.Start) {
+                                hasUserScrolledHome = true
+                            }
+                        }
+                    }
+                    LaunchedEffect(archiveToonMoods.isNotEmpty(), wrappedEligibleHistory) {
+                        if (!hasUserScrolledHome) {
+                            homeListState.scrollToItem(0)
+                        }
+                    }
                     val homeSaavnShelves = remember(newReleasesList, trendingList, saavnHomeData) {
                         val direct = listOf(
                             "New Releases" to newReleasesList,
@@ -1047,12 +1021,13 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         }
                     }
                     LazyColumn(
+                        state = homeListState,
                         modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection),
                         contentPadding = PaddingValues(top = 0.dp, bottom = bottomListPadding)
                     ) {
                         val ads = BannerCounter()
-                        if (archiveToonMoods.isNotEmpty()) {
-                            item {
+                        item(key = "home_mood_chips") {
+                            if (archiveToonMoods.isNotEmpty()) {
                                 LazyRow(
                                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1069,32 +1044,57 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                         }
                                     }
                                 }
-                            }
-                                                        if (selectedMoodChip == null) {
-                            }
-                            if (selectedMoodChip != null) {
-                                if (homeYtMusicSections.isEmpty()) {
-                                    item {
-                                        LytrixHorizontalCardSectionShimmer()
-                                    }
-                                    items(4) {
-                                        LytrixSongItemShimmer()
-                                    }
-                                } else {
-                                    homeYtMusicSections.forEach { section ->
-                                        rowWithBanner(ads) {
-                                            MetroHomeShelfRenderer(
-                                                section = section,
-                                                viewModel = viewModel,
-                                                context = context,
-                                                onTrackClick = handleYtTrackTap,
-                                                onTrackLongClick = handleYtTrackMore,
-                                                onNavigateToArtist = onNavigateToArtist,
-                                                onOpenSectionDetail = { payload -> activeMetroSection = payload },
-                                            )
-                                        }
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(78.dp, 88.dp, 70.dp, 84.dp).forEach { chipWidth ->
+                                        Box(
+                                            modifier = Modifier
+                                                .width(chipWidth)
+                                                .height(36.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f))
+                                        )
                                     }
                                 }
+                            }
+                        }
+                        if (archiveToonMoods.isNotEmpty() && selectedMoodChip != null) {
+                            if (homeYtMusicSections.isEmpty()) {
+                                item {
+                                    LytrixHorizontalCardSectionShimmer()
+                                }
+                                items(4) {
+                                    LytrixSongItemShimmer()
+                                }
+                            } else {
+                                homeYtMusicSections.forEach { section ->
+                                    rowWithBanner(ads) {
+                                        MetroHomeShelfRenderer(
+                                            section = section,
+                                            viewModel = viewModel,
+                                            context = context,
+                                            onTrackClick = handleYtTrackTap,
+                                            onTrackLongClick = handleYtTrackMore,
+                                            onNavigateToArtist = onNavigateToArtist,
+                                            onOpenSectionDetail = { payload -> activeMetroSection = payload },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (selectedMoodChip == null) {
+                            item(key = "wrapped_home_card") {
+                                com.musicplayer.lytrix.ui.stats.WrappedHomeCard(
+                                    onClick = { showWrappedStoryDialog = true },
+                                    onDismissed = { msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    },
+                                )
                             }
                         }
                         item {
@@ -1331,6 +1331,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                                         viewModel.loadYtPlaylistDetails(card.id.removePrefix("VL"), "Playlist", card.title)
                                                     },
                                                     onCardLongClick = { card ->
+                                                        viewModel.ytPlaylistType.value = "Playlist"
                                                         selectedYtPlaylist = PlayerViewModel.YtMusicTrack(card.id.removePrefix("VL"), card.title, card.subtitle, card.thumbnailUrl)
                                                         showYtPlaylistBottomSheet = true
                                                     },
@@ -1589,37 +1590,13 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                 }
                             }
                             "Radio" -> {
-                                when (val state = radioState) {
-                                    is PlayerViewModel.OnlineUiState.Loading -> Column(modifier = Modifier.fillMaxSize()) {
-                                        exploreChipsRow()
-                                        LytrixHorizontalCardSectionShimmer()
-                                        LytrixHorizontalCardSectionShimmer()
-                                    }
-                                    is PlayerViewModel.OnlineUiState.Error -> Column(modifier = Modifier.fillMaxSize()) {
-                                        exploreChipsRow()
-                                        LottieErrorStateScreen(state = state, onRetry = { triggerInitialLoad() })
-                                    }
-                                    is PlayerViewModel.OnlineUiState.Success -> {
-                                        LazyColumn(
-                                            modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection),
-                                            contentPadding = PaddingValues(bottom = bottomListPadding)
-                                        ) {
-                                            item { exploreChipsRow() }
-                                            val ads = BannerCounter()
-                                            listOf(
-                                                "🇧🇩 Bangladesh FM" to radioBD,
-                                                "🌍 Global Pop" to radioPop,
-                                                "📰 World News" to radioNews,
-                                                "🎧 Chill & Relaxing" to radioChill,
-                                                "🇮🇳 Indian & Hindi FM" to radioIndia
-                                            ).filter { it.second.isNotEmpty() }.forEach { (title, stations) ->
-                                                rowWithBanner(ads) {
-                                                    HorizontalRadioSection(title, stations, viewModel, onBgColor, context)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                com.musicplayer.lytrix.ui.radio.LytrixRadioTab(
+                                    playerViewModel = viewModel,
+                                    onBgColor = onBgColor,
+                                    bottomListPadding = bottomListPadding,
+                                    nestedScrollConnection = nestedScrollConnection,
+                                    exploreChipsRow = exploreChipsRow
+                                )
                             }
                         }
                     }
@@ -1725,7 +1702,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                         item(span = { GridItemSpan(2) }) {
                                             Text(
                                                 text = section.title,
-                                                color = Color.White,
+                                                color = MaterialTheme.colorScheme.onBackground,
                                                 fontSize = 20.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)
@@ -1760,7 +1737,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                     item(span = { GridItemSpan(2) }) {
                                         Text(
                                             text = "Mood & Genres",
-                                            color = Color.White,
+                                            color = MaterialTheme.colorScheme.onBackground,
                                             fontSize = 20.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)
@@ -1789,11 +1766,11 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
                                     IconButton(onClick = { selectedExploreCategoryName = null }) {
-                                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
+                                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
                                     }
                                     Text(
                                         text = selectedExploreCategoryName ?: "",
-                                        color = Color.White,
+                                        color = MaterialTheme.colorScheme.onBackground,
                                         fontSize = 20.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -3605,6 +3582,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         }
                     } else if (currentLibraryView == "LIKED") {
                         val lazyListState = rememberLazyListState()
+                        val heroScope = rememberCoroutineScope()
                         val isScrolled by remember { derivedStateOf { lazyListState.firstVisibleItemIndex > 0 } }
                         Box(modifier = Modifier.fillMaxSize()) {
                             LazyColumn(
@@ -3626,7 +3604,10 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                             if (likedSongsLocal.isNotEmpty()) {
                                                 viewModel.playOnlineSongWithAd(context, likedSongsLocal.random(), likedSongsLocal.shuffled())
                                             }
-                                        })
+                                        },
+                                        onScrollToList = if (likedSongsLocal.isNotEmpty()) {
+                                            { heroScope.launch { lazyListState.animateScrollToItem(1) } }
+                                        } else null)
                                 }
                                 items(likedSongsLocal.reversed()) { song ->
                                     PremiumOnlineSongItem(
@@ -4006,6 +3987,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                         }
                                         plPrefs.edit().putStringSet("names", currentNames).commit()
                                         refreshTriggerLocal++
+                                        runCatching { performSilentSync(context) }
                                     }
                                 },
                                 onPlayEpisode = { ep, list ->
@@ -4025,9 +4007,14 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                 },
                                 onToggleLikeEpisode = { ep ->
                                     val set = likedEpisodePrefs.getStringSet("liked_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
+                                    val itemDataKey = if (dbType == "Audiobook") "audiobook_data_${ep.id}" else "podcast_data_${ep.id}"
                                     if (set.contains(ep.id)) {
                                         set.remove(ep.id)
-                                        likedEpisodePrefs.edit().remove("song_data_${ep.id}").putStringSet("liked_ids", set).commit()
+                                        likedEpisodePrefs.edit()
+                                            .remove(itemDataKey)
+                                            .remove("song_data_${ep.id}")
+                                            .putStringSet("liked_ids", set)
+                                            .commit()
                                         Toast.makeText(context, "Removed from Liked", Toast.LENGTH_SHORT).show()
                                     } else {
                                         set.add(ep.id)
@@ -4037,9 +4024,14 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                             put("imageUrl", ep.imageUrl); put("url", ep.downloadUrl); put("downloadUrl", ep.downloadUrl)
                                             savedChannelId?.let { put("channelId", it) }
                                         }
-                                        likedEpisodePrefs.edit().putString("song_data_${ep.id}", jsonObj.toString()).putStringSet("liked_ids", set).commit()
+                                        likedEpisodePrefs.edit()
+                                            .putString(itemDataKey, jsonObj.toString())
+                                            .putString("song_data_${ep.id}", jsonObj.toString())
+                                            .putStringSet("liked_ids", set)
+                                            .commit()
                                         Toast.makeText(context, "Saved to Liked", Toast.LENGTH_SHORT).show()
                                     }
+                                    runCatching { performSilentSync(context) }
                                     refreshTriggerLocal++
                                 },
                                 likedEpisodeIds = likedEpisodeIds,
@@ -4234,7 +4226,9 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         // ========================================================
                         var downloadedCount by remember { mutableStateOf(0) }
                         LaunchedEffect(plSongs) {
-                            downloadedCount = plSongs.count { File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "${it.name}.mp3").exists() }
+                            downloadedCount = plSongs.count {
+                                com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, it.id, it.name)
+                            }
                         }
                         val isFullyDownloaded = plSongs.isNotEmpty() && downloadedCount == plSongs.size
                         val isSpotifyLibraryPlaylist = detailSource.equals("Spotify", ignoreCase = true)
@@ -4356,7 +4350,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                         }
                                     } else if (!isFullyDownloaded) {
                                         plSongs.forEach { song ->
-                                            if (!File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "${song.name}.mp3").exists()) {
+                                            if (!com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, song.id, song.name)) {
                                                 downloadSongSecurely(context, song)
                                             }
                                         }
@@ -4638,6 +4632,12 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         viewModel.ytPlaylistType.value = if (isAlbum) "Album" else if (isPodcast) "Podcast" else "Playlist"
                         showYtPlaylistBottomSheet = true
                     }
+                )
+            }
+
+            if (showWrappedStoryDialog) {
+                com.musicplayer.lytrix.ui.stats.WrappedStoryDialog(
+                    onDismiss = { showWrappedStoryDialog = false },
                 )
             }
 
@@ -4948,8 +4948,9 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     }
     }
     if (showProfileSheet) {
-        val isPremiumUser = remember { isUserPremium(context) }
         val context = LocalContext.current
+        val isAdFreeLive by AdManager.isAdFreeFlow.collectAsState()
+        val isPremiumUser = remember(showProfileSheet, isAdFreeLive) { isUserPremium(context) }
         val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
         ProfileBottomSheet(
             isPremium = isPremiumUser,
@@ -5041,7 +5042,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
         }
         val isFullyDlCol = remember(colSongs) {
             colSongs.isNotEmpty() && colSongs.all {
-                File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "${it.name.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()}.mp3").exists()
+                com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, it.id, it.name)
             }
         }
         MetroSaavnCollectionScreen(
@@ -5104,8 +5105,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                 if (!isFullyDlCol && colSongs.isNotEmpty()) {
                     requestDownloadWithAd(context, colTitle, isPlaylist = true) {
                         colSongs.forEach { s ->
-                            val safeName = s.name.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-                            if (!File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "$safeName.mp3").exists()) {
+                            if (!com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, s.id, s.name)) {
                                 com.musicplayer.lytrix.playback.OkHttpDownloader.startDownload(
                                     context = context,
                                     songId = s.id,
@@ -5405,7 +5405,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                             items(playlists) { plName ->
                                 Text(
                                     text = plName,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         val showPlPrefs = context.getSharedPreferences("online_show_pl_$plName", Context.MODE_PRIVATE)
                                         val obj = JSONObject().apply {
@@ -5431,9 +5431,12 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                     OutlinedTextField(
                         value = newShowsPlaylistName,
                         onValueChange = { newShowsPlaylistName = it },
-                        placeholder = { Text("Or create new shows playlist...", color = Color.Gray) },
+                        placeholder = { Text("Or create new shows playlist...", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                        )
                     )
                 }
             },
@@ -5467,7 +5470,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                     }
                 }) { Text("Create & Add", color = accentColor) }
             },
-            dismissButton = { TextButton(onClick = { showAddToShowsPlaylistDialog = null }) { Text("Cancel", color = Color.White) } }
+            dismissButton = { TextButton(onClick = { showAddToShowsPlaylistDialog = null }) { Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         )
     }
 
@@ -5508,18 +5511,15 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
         val isYtItem = isSong && !isJioSaavn
 
         // 🔥 Dynamic Download/Remove Logic
-        val safeSongName =
-            if (isSong) selectedBottomSong!!.name.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50)
-                .trim() else ""
-        val songFile = remember(id) {
-            File(
-                context.getExternalFilesDir(Environment.DIRECTORY_MUSIC),
-                "$safeSongName.mp3"
-            )
-        }
         var isDownloadedLocally by remember(id) { mutableStateOf(false) }
         LaunchedEffect(id) {
-            if (isSong) isDownloadedLocally = songFile.exists()
+            if (isSong) {
+                isDownloadedLocally = com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(
+                    context,
+                    id,
+                    selectedBottomSong!!.name
+                )
+            }
         }
         com.musicplayer.lytrix.ui.component.LytrixFluidBottomSheet(
             onDismissRequest = {
@@ -5549,7 +5549,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = title,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -5557,7 +5557,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         )
                         Text(
                             text = artist,
-                            color = Color.Gray,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 14.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -5630,8 +5630,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                             },
                             onDownloadToggle = {
                                 if (isDownloadedLocally) {
-                                    if (songFile.exists()) songFile.delete()
-                                    com.musicplayer.lytrix.playback.OkHttpDownloader.deleteSongFiles(context, selectedBottomSong!!.name)
+                                    com.musicplayer.lytrix.playback.DownloadFileHelper.deleteSongFiles(context, id, selectedBottomSong!!.name)
                                     context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE).edit().remove("song_$id").apply()
                                     isDownloadedLocally = false
                                     refreshTriggerLocal++
@@ -5666,7 +5665,10 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                 }
                                 showBottomSheet = false
                             },
-                            onStartRadio = { showBottomSheet = false },
+                            onStartRadio = {
+                                selectedBottomSong?.let { viewModel.startSongRadio(context, it) }
+                                showBottomSheet = false
+                            },
                             onGoToArtist = {
                                 val cleanArtist = viewModel.cleanArtistDisplayName(selectedBottomSong!!.artist)
                                 val parsedArtists = cleanArtist.split(",", " & ").map { it.trim() }.filter { it.isNotBlank() }
@@ -5872,7 +5874,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                     text = if (isAbItem) "Download Audiobook" else "Download Episode",
                                     onClick = {
                                         if (ep != null) {
-                                            downloadPodcastSecurely(context, ep)
+                                            if (isAbItem) downloadAudiobookSecurely(context, ep) else downloadPodcastSecurely(context, ep)
                                         }
                                         showBottomSheet = false
                                     }
@@ -5917,11 +5919,11 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                     AsyncImage(model = playlist.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)))
                     Spacer(modifier = Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = playlist.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(text = playlist.artist, color = Color.Gray, fontSize = 14.sp, maxLines = 1)
+                        Text(text = playlist.title, color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(text = playlist.artist, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, maxLines = 1)
                     }
                     IconButton(onClick = { showYtPlaylistBottomSheet = false; selectedYtPlaylist = null }) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurface)
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
@@ -5935,10 +5937,14 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
 
                 // Top 3 action row (Play next, Save, Share)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { showYtPlaylistBottomSheet = false; viewModel.loadYtPlaylistDetails(playlist.id, dbType, playlist.title) }.padding(8.dp)) {
-                        Icon(Icons.Default.PlaylistPlay, contentDescription = "Play next", tint = Color.White, modifier = Modifier.size(28.dp))
+                    val sheetOnSurface = MaterialTheme.colorScheme.onSurface
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
+                        showYtPlaylistBottomSheet = false
+                        viewModel.playNextYtPlaylist(context, playlist.id, dbType, playlist.title)
+                    }.padding(8.dp)) {
+                        Icon(Icons.Default.PlaylistPlay, contentDescription = "Play next", tint = sheetOnSurface, modifier = Modifier.size(28.dp))
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("Play next", color = Color.White, fontSize = 12.sp)
+                        Text("Play next", color = sheetOnSurface, fontSize = 12.sp)
                     }
 
 // 🔥 সলিউশন ৩: 100% ArchiveToon Style Save (Fast & Clean)
@@ -5978,9 +5984,9 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                             )
                         }
                     }.padding(8.dp)) {
-                        Icon(if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, contentDescription = "Save", tint = Color.White, modifier = Modifier.size(28.dp))
+                        Icon(if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, contentDescription = "Save", tint = sheetOnSurface, modifier = Modifier.size(28.dp))
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(if (isSaved) "Saved" else "Save to library", color = Color.White, fontSize = 12.sp)
+                        Text(if (isSaved) "Saved" else "Save to library", color = sheetOnSurface, fontSize = 12.sp)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
                         val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -5991,19 +5997,22 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         context.startActivity(android.content.Intent.createChooser(intent, "Share"))
                         showYtPlaylistBottomSheet = false
                     }.padding(8.dp)) {
-                        Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White, modifier = Modifier.size(28.dp))
+                        Icon(Icons.Default.Share, contentDescription = "Share", tint = sheetOnSurface, modifier = Modifier.size(28.dp))
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("Share", color = Color.White, fontSize = 12.sp)
+                        Text("Share", color = sheetOnSurface, fontSize = 12.sp)
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = Color(0xFF2D2D2D), thickness = 1.dp)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), thickness = 1.dp)
 
                 // List Items (Shuffle, Download)
-                Row(modifier = Modifier.fillMaxWidth().clickable { showYtPlaylistBottomSheet = false; viewModel.loadYtPlaylistDetails(playlist.id, dbType, playlist.title) /* Need details to shuffle */ }.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Shuffle, contentDescription = "Shuffle", tint = Color.White)
+                Row(modifier = Modifier.fillMaxWidth().clickable {
+                    showYtPlaylistBottomSheet = false
+                    viewModel.playYtPlaylistShuffle(context, playlist.id, dbType, playlist.title)
+                }.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Shuffle, contentDescription = "Shuffle", tint = MaterialTheme.colorScheme.onSurface)
                     Spacer(modifier = Modifier.width(16.dp))
-                    Text("Shuffle play", color = Color.White, fontSize = 16.sp)
+                    Text("Shuffle play", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp)
                 }
                 Row(modifier = Modifier.fillMaxWidth().clickable {
                     showYtPlaylistBottomSheet = false
@@ -6016,9 +6025,9 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         )
                     }
                 }.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Download, contentDescription = "Download", tint = Color.White)
+                    Icon(Icons.Default.Download, contentDescription = "Download", tint = MaterialTheme.colorScheme.onSurface)
                     Spacer(modifier = Modifier.width(16.dp))
-                    Text("Download", color = Color.White, fontSize = 16.sp)
+                    Text("Download", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp)
                 }
                 val isPlaylistPinned = pinnedIds.contains(playlist.id)
                 Row(modifier = Modifier.fillMaxWidth().clickable { 
@@ -6029,12 +6038,12 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                 }.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         if (isPlaylistPinned) Icons.Default.Close else Icons.Default.PushPin, 
-                        contentDescription = null, tint = Color.White
+                        contentDescription = null, tint = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.width(16.dp))
                     Text(
                         if (isPlaylistPinned) "Unpin from Speed Dial" else "Pin to Speed Dial", 
-                        color = Color.White, fontSize = 16.sp
+                        color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp
                     )
                 }
                 Spacer(modifier = Modifier.height(16.dp))
@@ -6757,12 +6766,6 @@ private fun HorizontalAudiobookSection(title: String, episodes: List<com.musicpl
 
 @Composable
 
-private fun HorizontalRadioSection(title: String, stations: List<com.musicplayer.lytrix.PodcastEpisode>, viewModel: PlayerViewModel, onBgColor: Color, context: Context) {
-    HorizontalPodcastSection(title, stations, viewModel, onBgColor, context, isRadio = true, isAudiobook = false)
-}
-
-@Composable
-
 private fun LottieErrorStateScreen(state: PlayerViewModel.OnlineUiState.Error, onRetry: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(text = state.message, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
@@ -6773,7 +6776,14 @@ private fun LottieErrorStateScreen(state: PlayerViewModel.OnlineUiState.Error, o
 
 @Composable
 
-private fun LytrixMediaDetailHero(title: String, songCount: Int, thumbnailUrl: String, onPlay: () -> Unit, onShuffle: () -> Unit) {
+private fun LytrixMediaDetailHero(
+    title: String,
+    songCount: Int,
+    thumbnailUrl: String,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit,
+    onScrollToList: (() -> Unit)? = null,
+) {
     val totalMins = songCount * 4
     val hrs = totalMins / 60
     val mins = totalMins % 60
@@ -6794,8 +6804,10 @@ private fun LytrixMediaDetailHero(title: String, songCount: Int, thumbnailUrl: S
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Play", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
-                Spacer(modifier = Modifier.width(16.dp))
-                IconButton(onClick = { }, modifier = Modifier.size(52.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))) { Icon(Icons.Default.List, contentDescription = "List", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                if (onScrollToList != null) {
+                    Spacer(modifier = Modifier.width(16.dp))
+                    IconButton(onClick = onScrollToList, modifier = Modifier.size(52.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))) { Icon(Icons.Default.List, contentDescription = "List", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                }
             }
         }
     }
@@ -6849,16 +6861,13 @@ private fun PremiumOnlineSongItem(
 ) {
     val context = LocalContext.current
     var isDownloadedLocally by remember(song.id) { mutableStateOf(false) }
-    val safeName = song.name.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-    val musicDir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
-    val file = remember(song.id) { File(musicDir, "$safeName.mp3") }
-    val coverFile = remember(song.id) { File(musicDir, "${safeName}_cover.jpg") }
-
-    // মেমোরিতে কভার ছবি থাকলে মেমোরি থেকে, না থাকলে ইন্টারনেট থেকে!
-    val coverData = remember(song.id) {
-        if (coverFile.exists() && coverFile.length() > 0) coverFile else song.imageUrl
+    val coverData = remember(song.id, song.name, song.imageUrl) {
+        val resolved = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveCoverFile(context, song.id, song.name)
+        resolved ?: song.imageUrl
     }
-    LaunchedEffect(song.id) { isDownloadedLocally = file.exists() }
+    LaunchedEffect(song.id) {
+        isDownloadedLocally = com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, song.id, song.name)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -7018,8 +7027,8 @@ private fun downloadPodcastSecurely(context: Context, episode: com.musicplayer.l
     // ডাটাবেজে এন্ট্রি রাখা
     CoroutineScope(Dispatchers.IO).launch {
         val db = com.musicplayer.lytrix.db.AppDatabase.getDatabase(context)
-        val safeName = title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-        val path = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC)?.absolutePath + "/$safeName.mp3"
+        val canonicalFile = com.musicplayer.lytrix.playback.DownloadFileHelper.canonicalAudioFile(context, id, title)
+        val path = canonicalFile?.absolutePath ?: ""
         val entity = com.musicplayer.lytrix.db.PodcastEntity(
             id = id, title = title, publisher = episode.podcast?.publisher_original ?: "Unknown",
             audioUrl = episode.audio, image = episode.image ?: "", durationMs = (episode.audio_length_sec ?: 0) * 1000L,
@@ -8068,8 +8077,7 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
     var downloadedCount by remember { mutableStateOf(0) }
     LaunchedEffect(detailsList) {
         downloadedCount = detailsList.count { track ->
-            val safeName = track.title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-            File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "$safeName.mp3").exists()
+            com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, track.id, track.title)
         }
     }
     val isFullyDownloaded = detailsList.isNotEmpty() && downloadedCount == detailsList.size
@@ -8086,18 +8094,18 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
         AlertDialog(
             onDismissRequest = { showAddToShowsPlaylistDialog = null },
             containerColor = cardBgColor,
-            title = { Text("Add to Shows Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("Add to Shows Playlist", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     val plMetaPrefs = context.getSharedPreferences("online_shows_playlists_meta", Context.MODE_PRIVATE)
                     val playlists = plMetaPrefs.getStringSet("names", emptySet<String>())?.toList() ?: emptyList()
                     if (playlists.isNotEmpty()) {
-                        Text("Existing Playlists:", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp)
+                        Text("Existing Playlists:", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
                         LazyColumn(modifier = Modifier.heightIn(max = 160.dp).padding(vertical = 8.dp)) {
                             items(playlists) { plName ->
                                 Text(
                                     text = plName,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         val showPlPrefs = context.getSharedPreferences("online_show_pl_$plName", Context.MODE_PRIVATE)
                                         val obj = JSONObject().apply {
@@ -8122,9 +8130,12 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                     OutlinedTextField(
                         value = newShowsPlaylistName,
                         onValueChange = { newShowsPlaylistName = it },
-                        placeholder = { Text("Or create new shows playlist...", color = Color.Gray) },
+                        placeholder = { Text("Or create new shows playlist...", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                        )
                     )
                 }
             },
@@ -8157,7 +8168,7 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                     }
                 }) { Text("Create & Add", color = accentColor) }
             },
-            dismissButton = { TextButton(onClick = { showAddToShowsPlaylistDialog = null }) { Text("Cancel", color = Color.White) } }
+            dismissButton = { TextButton(onClick = { showAddToShowsPlaylistDialog = null }) { Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         )
     }
     Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
@@ -8211,8 +8222,7 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                     if (!isFullyDownloaded) {
                         requestDownloadWithAd(context, ytPlaylistName, isPlaylist = true) {
                             detailsList.forEach { track ->
-                                val safeName = track.title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-                                if (!File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "$safeName.mp3").exists()) {
+                                if (!com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, track.id, track.title)) {
                                     com.musicplayer.lytrix.playback.OkHttpDownloader.startDownload(
                                         context, track.id, track.title, track.artist, track.thumbnailUrl, ""
                                     )
@@ -8236,9 +8246,13 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                     selectedBottomSong = jioSong
                     showBottomSheet = true
                 },
+                onPlayNext = {
+                    viewModel.playNextYtPlaylist(context, ytPlaylistId, ytPlaylistType, ytPlaylistName)
+                },
                 bottomPadding = bottomListPadding,
             )
-        } else if (ytPlaylistType != "Podcast") {
+        } else {
+            val isPodcastCollection = ytPlaylistType == "Podcast"
             MetroPlaylistScreen(
                 viewModel = viewModel,
                 playlistPage = ytPlaylistPageDetails,
@@ -8248,6 +8262,7 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                 isLoading = isYtPlaylistLoading,
                 isSaved = isSaved,
                 isFullyDownloaded = isFullyDownloaded,
+                isPodcast = isPodcastCollection,
                 onBack = { viewModel.closeYtPlaylist() },
                 onToggleSave = { displayImage ->
                     val set = plPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
@@ -8264,7 +8279,7 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                         sourcePrefsSave.edit().remove(ytPlaylistName).apply()
                         idPrefsSave.edit().remove(ytPlaylistName).apply()
                         plPrefs.edit().remove("count_$ytPlaylistName").apply()
-                        Toast.makeText(context, "Removed from Playlist", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, if (isPodcastCollection) "Removed from Podcast" else "Removed from Playlist", Toast.LENGTH_SHORT).show()
                     } else {
                         set.add(ytPlaylistName)
                         val editor = songPrefs.edit()
@@ -8279,7 +8294,7 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                         sourcePrefsSave.edit().putString(ytPlaylistName, "YouTube").apply()
                         if (ytPlaylistId.isNotBlank()) idPrefsSave.edit().putString(ytPlaylistName, ytPlaylistId).apply()
                         plPrefs.edit().putInt("count_$ytPlaylistName", detailsList.size).apply()
-                        Toast.makeText(context, "Saved to Playlist", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, if (isPodcastCollection) "Saved to Podcast" else "Saved to Playlist", Toast.LENGTH_SHORT).show()
                     }
                     plPrefs.edit().putStringSet("names", set).apply()
                     isSaved = !isSaved
@@ -8288,8 +8303,7 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                     if (!isFullyDownloaded) {
                         requestDownloadWithAd(context, ytPlaylistName, isPlaylist = true) {
                             detailsList.forEach { track ->
-                                val safeName = track.title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-                                if (!File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "$safeName.mp3").exists()) {
+                                if (!com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, track.id, track.title)) {
                                     com.musicplayer.lytrix.playback.OkHttpDownloader.startDownload(
                                         context, track.id, track.title, track.artist, track.thumbnailUrl, ""
                                     )
@@ -8307,196 +8321,26 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                     viewModel.playLytrixPlaylistWithAd(playlist, startIdx, context)
                 },
                 onTrackMenuClick = { jioSong ->
-                    selectedBottomSong = jioSong
+                    selectedBottomSong = if (isPodcastCollection) {
+                        jioSong.copy(albumName = "Podcast")
+                    } else jioSong
                     showBottomSheet = true
+                },
+                onPlayNext = {
+                    viewModel.playNextYtPlaylist(context, ytPlaylistId, ytPlaylistType, ytPlaylistName)
                 },
                 bottomPadding = bottomListPadding,
             )
-        } else if (isYtPlaylistLoading) {
-            LytrixPlaylistDetailShimmer()
-        } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 8.dp, start = 8.dp, end = 16.dp)) {
-                    if (isYtPlaylistSearchActive) {
-                        OutlinedTextField(
-                            value = ytPlaylistSearchQuery, onValueChange = { ytPlaylistSearchQuery = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("Search songs...", color = Color.Gray) },
-                            leadingIcon = { IconButton(onClick = { isYtPlaylistSearchActive = false; ytPlaylistSearchQuery = "" }) { Icon(Icons.Default.ArrowBack, tint = Color.White, contentDescription = "Back") } },
-                            singleLine = true, shape = RoundedCornerShape(24.dp),
-                            colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Color(0xFF2D2D2D), unfocusedContainerColor = Color(0xFF2D2D2D), focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent, focusedTextColor = Color.White)
-                        )
-                    } else {
-                        IconButton(onClick = { viewModel.closeYtPlaylist() }) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White) }
-                        Spacer(modifier = Modifier.weight(1f))
-                        IconButton(onClick = { isYtPlaylistSearchActive = true }) { Icon(Icons.Default.Search, contentDescription = "Search", tint = Color.White) }
-                    }
-                }
-                LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomListPadding)) {
-                    item {
-                        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-
-                            // 🔥 কভার ছবির ফিক্স: globalActiveYtCover আবার যুক্ত করা হয়েছে!
-                            val savedCover = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE).getString(ytPlaylistName, null)
-                            val displayImage = savedCover ?: globalActiveYtCover.takeIf { it.isNotBlank() } ?: detailsList.firstOrNull()?.thumbnailUrl ?: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745"
-                            
-                            Box(contentAlignment = Alignment.Center) {
-                                if (ytPlaylistType == "Album") {
-                                    AsyncImage(
-                                        model = displayImage,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(260.dp)
-                                            .blur(36.dp)
-                                            .alpha(0.55f)
-                                    )
-                                }
-                                Box(modifier = Modifier.size(240.dp).clip(RoundedCornerShape(16.dp))) {
-                                    AsyncImage(model = displayImage, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(20.dp))
-                            Text(text = ytPlaylistName, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp))
-                            
-                            if (ytPlaylistType == "Album") {
-                                val primaryArtist = detailsList.firstOrNull()?.artist?.split(",")?.firstOrNull()?.substringBefore(" • ")?.trim() ?: ""
-                                if (primaryArtist.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Surface(
-                                        onClick = { onNavigateToArtist(primaryArtist) },
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Person,
-                                                contentDescription = null,
-                                                tint = accentColor,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = primaryArtist,
-                                                color = Color.White,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(text = if (ytPlaylistType == "Album") "Album • ${detailsList.size} tracks" else "YouTube Music • ${detailsList.size} tracks", color = Color.Gray, fontSize = 14.sp)
-                            Spacer(modifier = Modifier.height(20.dp))
-                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = {
-                                    if (!isFullyDownloaded) {
-                                        requestDownloadWithAd(context, ytPlaylistName, isPlaylist = true) {
-                                            detailsList.forEach { track ->
-                                                val tempSong = com.musicplayer.lytrix.model.JioSaavnSong(track.id, track.title, track.artist, track.thumbnailUrl, "")
-                                                val safeName = track.title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-                                                if (!File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "$safeName.mp3").exists()) {
-                                                    com.musicplayer.lytrix.playback.OkHttpDownloader.startDownload(
-                                                        context, track.id, track.title, track.artist, track.thumbnailUrl ?: "", ""
-                                                    )
-                                                }
-                                            }
-                                            Toast.makeText(context, "Downloading tracks...", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }, modifier = Modifier.size(48.dp)) { Icon(if (isFullyDownloaded) Icons.Default.DownloadDone else Icons.Default.Download, contentDescription = "Download", tint = if (isFullyDownloaded) accentColor else Color.White) }
-                                IconButton(onClick = {
-                                    val set = plPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                    val songPrefs = context.getSharedPreferences("$prefix$ytPlaylistName", Context.MODE_PRIVATE)
-                                    val coverPrefs = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE)
-                                    val timePrefs = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE)
-                                    if (isSaved) {
-                                        set.remove(ytPlaylistName)
-                                        songPrefs.edit().clear().apply()
-                                        coverPrefs.edit().remove(ytPlaylistName).apply()
-                                        timePrefs.edit().remove(ytPlaylistName).apply()
-                                        Toast.makeText(context, "Removed from $ytPlaylistType", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        set.add(ytPlaylistName)
-                                        val editor = songPrefs.edit()
-                                        detailsList.forEach { track ->
-                                            val obj = org.json.JSONObject()
-                                            obj.put("id", track.id); obj.put("title", track.title); obj.put("name", track.title); obj.put("artist", track.artist); obj.put("imageUrl", track.thumbnailUrl); obj.put("downloadUrl", "")
-                                            editor.putString(track.id, obj.toString())
-                                        }
-                                        editor.apply()
-                                        coverPrefs.edit().putString(ytPlaylistName, displayImage).apply()
-                                        timePrefs.edit().putLong(ytPlaylistName, System.currentTimeMillis()).apply()
-                                        Toast.makeText(context, "Saved to $ytPlaylistType", Toast.LENGTH_SHORT).show()
-                                    }
-                                    plPrefs.edit().putStringSet("names", set).apply()
-                                    isSaved = !isSaved
-                                }, modifier = Modifier.size(48.dp)) { Icon(if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, contentDescription = "Save", tint = Color.White) }
-                                Box(modifier = Modifier.size(72.dp).clip(CircleShape).background(Color.White).clickable {
-                                    if (filteredYtSongs.isNotEmpty()) {
-                                        val firstTrack = filteredYtSongs.first()
-                                        val cleanArtist = firstTrack.artist.substringBefore(" • ").substringBefore(" \u2022 ").trim()
-                                        val lytrixSong = com.musicplayer.lytrix.LytrixSongItem(videoId = firstTrack.id, title = firstTrack.title, artist = cleanArtist, duration = "", thumbnailUrl = firstTrack.thumbnailUrl)
-                                        viewModel.playLytrixSongWithAd(lytrixSong, context)
-                                    }
-                                }, contentAlignment = Alignment.Center) { Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = Color.Black, modifier = Modifier.size(36.dp)) }
-                                IconButton(onClick = {
-                                    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(android.content.Intent.EXTRA_TEXT, "https://music.youtube.com/search?q=${java.net.URLEncoder.encode(ytPlaylistName, "UTF-8")}")
-                                    }
-                                    context.startActivity(android.content.Intent.createChooser(intent, "Share"))
-                                }, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White) }
-                                IconButton(onClick = {
-                                    if (filteredYtSongs.isNotEmpty()) {
-                                        val randomTrack = filteredYtSongs.random()
-                                        val cleanArtist = viewModel.cleanArtistDisplayName(randomTrack.artist)
-                                        val lytrixSong = com.musicplayer.lytrix.LytrixSongItem(videoId = randomTrack.id, title = randomTrack.title, artist = cleanArtist, duration = "", thumbnailUrl = randomTrack.thumbnailUrl)
-                                        viewModel.playLytrixSongWithAd(lytrixSong, context)
-                                    }
-                                }, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Shuffle, contentDescription = "Shuffle", tint = Color.White) }
-                            }
-                            Spacer(modifier = Modifier.height(24.dp))
-                        }
-                    }
-                    itemsIndexed(filteredYtSongs) { index, track ->
-                        val cleanArtist = viewModel.cleanArtistDisplayName(track.artist)
-                        val tempJioSong = com.musicplayer.lytrix.model.JioSaavnSong(track.id, track.title, cleanArtist, track.thumbnailUrl, if (ytPlaylistType == "Podcast") "Podcast" else if (ytPlaylistType == "Audiobook") "Audiobook" else "")
-                        val currentSong by viewModel.currentSong.collectAsState()
-                        val isCurrent = currentSong?.originalId == track.id || currentSong?.id?.toString() == track.id
-                        val isPlaying by viewModel.isPlaying.collectAsState()
-
-                        if (ytPlaylistType == "Album") {
-                            AlbumTrackRow(
-                                trackNumber = index + 1,
-                                title = track.title,
-                                artist = cleanArtist,
-                                isCurrent = isCurrent,
-                                isPlaying = isCurrent && isPlaying,
-                                accentColor = accentColor,
-                                onClick = { val origIndex = detailsList.indexOf(track); viewModel.playLytrixPlaylistWithAd(detailsList, origIndex, context) },
-                                onMoreClick = { selectedBottomSong = tempJioSong; showBottomSheet = true }
-                            )
-                        } else {
-                            PremiumOnlineSongItem(
-                                song = tempJioSong, onBgColor = onBgColor, cardBgColor = cardBgColor,
-                                onClick = { val origIndex = detailsList.indexOf(track); viewModel.playLytrixPlaylistWithAd(detailsList, origIndex, context) },
-                                onMoreClick = { selectedBottomSong = tempJioSong; showBottomSheet = true }
-                            )
-                        }
-                    }
-                }
-            }
         }
 
         // Bottom Sheet (available for Album, Playlist, and Podcast)
         if (showBottomSheet && selectedBottomSong != null) {
-                val isDownloadedLocally = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "${selectedBottomSong!!.name.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()}.mp3").exists()
+                val selectedSong = selectedBottomSong!!
+                val isDownloadedLocally = com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(
+                    context,
+                    selectedSong.id,
+                    selectedSong.name
+                )
 
                 val isPodcastOverlay = ytPlaylistType == "Podcast" || selectedBottomSong?.albumName == "Podcast"
                 val isAudiobookOverlay = ytPlaylistType == "Audiobook" || selectedBottomSong?.albumName == "Audiobook"
@@ -8523,8 +8367,8 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                             AsyncImage(model = selectedBottomSong!!.imageUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)))
                             Spacer(modifier = Modifier.width(16.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(text = selectedBottomSong!!.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                Text(text = selectedBottomSong!!.artist, color = Color.Gray, fontSize = 14.sp, maxLines = 1)
+                                Text(text = selectedBottomSong!!.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(text = selectedBottomSong!!.artist, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, maxLines = 1)
                             }
 
                             // 🔥 ম্যাজিক ২: ডানপাশে লাইক বাটন এবং বাগ-ফ্রি সেভ লজিক
@@ -8536,6 +8380,7 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                                     onlineLikedPrefs.edit()
                                         .remove("song_data_$songIdStr")
                                         .remove("podcast_data_$songIdStr")
+                                        .remove("audiobook_data_$songIdStr")
                                         .putStringSet("liked_ids", currentLikedIds)
                                         .apply()
                                     isOnlineLiked = false
@@ -8557,11 +8402,15 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                                     jsonObj.put("imageUrl", selectedBottomSong!!.imageUrl)
                                     jsonObj.put("url", selectedBottomSong!!.downloadUrl ?: "")
                                     jsonObj.put("downloadUrl", selectedBottomSong!!.downloadUrl ?: "")
-                                    onlineLikedPrefs.edit()
+                                    val editor = onlineLikedPrefs.edit()
                                         .putString("song_data_$songIdStr", jsonObj.toString())
-                                        .putString("podcast_data_$songIdStr", jsonObj.toString())
                                         .putStringSet("liked_ids", currentLikedIds)
-                                        .apply()
+                                    if (isAudiobookOverlay) {
+                                        editor.putString("audiobook_data_$songIdStr", jsonObj.toString())
+                                    } else {
+                                        editor.putString("podcast_data_$songIdStr", jsonObj.toString())
+                                    }
+                                    editor.apply()
                                     isOnlineLiked = true
                                     Toast.makeText(context, if (isShowOverlay) "Saved to Liked Shows" else "Saved to Cloud Likes", Toast.LENGTH_SHORT).show()
                                 }
@@ -8576,12 +8425,12 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                                 Icon(
                                     imageVector = if (isOnlineLiked) androidx.compose.material.icons.Icons.Default.Favorite else androidx.compose.material.icons.Icons.Default.FavoriteBorder,
                                     contentDescription = "Like",
-                                    tint = if (isOnlineLiked) Color.Red else Color.White
+                                    tint = if (isOnlineLiked) Color.Red else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
                         Spacer(modifier = Modifier.height(16.dp))
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         Spacer(modifier = Modifier.height(16.dp))
                         if (isShowOverlay) {
                             val epSong = selectedBottomSong!!
@@ -8776,9 +8625,7 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                             },
                             onDownloadToggle = {
                                 if (isDownloadedLocally) {
-                                    val file = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "${selectedBottomSong!!.name.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()}.mp3")
-                                    if (file.exists()) file.delete()
-                                    com.musicplayer.lytrix.playback.OkHttpDownloader.deleteSongFiles(context, selectedBottomSong!!.name)
+                                    com.musicplayer.lytrix.playback.DownloadFileHelper.deleteSongFiles(context, selectedBottomSong!!.id, selectedBottomSong!!.name)
                                     context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE).edit().remove("song_${selectedBottomSong!!.id}").apply()
                                     Toast.makeText(context, "Removed from device", Toast.LENGTH_SHORT).show()
                                 } else {
@@ -8786,7 +8633,10 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                                 }
                                 showBottomSheet = false
                             },
-                            onStartRadio = { showBottomSheet = false },
+                            onStartRadio = {
+                                selectedBottomSong?.let { viewModel.startSongRadio(context, it) }
+                                showBottomSheet = false
+                            },
                             onGoToArtist = {
                                 val cleanArtist = viewModel.cleanArtistDisplayName(selectedBottomSong!!.artist)
                                 val parsedArtists = cleanArtist.split(",", " & ").map { it.trim() }.filter { it.isNotBlank() }
@@ -9088,6 +8938,9 @@ fun SearchScreen(
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(
                         onSearch = {
                             if (searchQuery.trim().isNotEmpty()) {
+                                if (globalSearchSource == "YouTube Music" && searchQuery.trim().length > 2) {
+                                    viewModel.prepareInnerTubeSearch()
+                                }
                                 viewModel.saveSearchQuery(context, searchQuery.trim())
                                 keyboardController?.hide()
                                 currentSearchTab = "SEARCH_RESULTS"
@@ -9134,6 +8987,9 @@ fun SearchScreen(
                             item { Text("Search history", color = Color.Gray, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp, top = 8.dp)) }
                             items(filteredHistory) { text ->
                                 Row(modifier = Modifier.fillMaxWidth().clickable {
+                                    if (globalSearchSource == "YouTube Music" && text.trim().length > 2) {
+                                        viewModel.prepareInnerTubeSearch()
+                                    }
                                     searchQuery = text; viewModel.saveSearchQuery(context, text); keyboardController?.hide(); currentSearchTab = "SEARCH_RESULTS"
                                 }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.History, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(20.dp))
@@ -9147,6 +9003,9 @@ fun SearchScreen(
                             item { Text("Suggestions", color = Color.Gray, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp, top = 8.dp)) }
                             items(suggestions) { text ->
                                 Row(modifier = Modifier.fillMaxWidth().clickable {
+                                    if (globalSearchSource == "YouTube Music" && text.trim().length > 2) {
+                                        viewModel.prepareInnerTubeSearch()
+                                    }
                                     searchQuery = text; viewModel.saveSearchQuery(context, text); keyboardController?.hide(); currentSearchTab = "SEARCH_RESULTS"
                                 }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.Search, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(20.dp))
@@ -9161,18 +9020,38 @@ fun SearchScreen(
                     var localJioResults by remember { mutableStateOf<List<JioSaavnSong>>(emptyList()) }
                     var localPodcastResults by remember { mutableStateOf<List<com.musicplayer.lytrix.PodcastEpisode>>(emptyList()) }
                     var isLocalSearching by remember { mutableStateOf(false) }
+                    var lastCompletedLocalKey by remember { mutableStateOf("") }
                     val innerTubeResults by viewModel.innerTubeSearchResults.collectAsState()
+                    val isSearchingInnerTube by viewModel.isSearchingInnerTube.collectAsState()
+                    val lastCompletedYtKey by viewModel.lastCompletedInnerTubeSearchKey.collectAsState()
+                    var previousYtQuery by remember { mutableStateOf("") }
+                    val trimmedYtQuery = searchQuery.trim()
+                    val currentYtSearchKey = "$trimmedYtQuery|$searchFilterContext"
+                    val currentLocalSearchKey = "$trimmedYtQuery|$globalSearchSource"
+                    val isYtPendingRender = globalSearchSource == "YouTube Music" &&
+                        trimmedYtQuery.length > 2 &&
+                        (isSearchingInnerTube || lastCompletedYtKey != currentYtSearchKey)
+                    val isLocalPendingRender = globalSearchSource != "YouTube Music" &&
+                        trimmedYtQuery.length > 2 &&
+                        (isLocalSearching || lastCompletedLocalKey != currentLocalSearchKey)
                     LaunchedEffect(searchQuery, globalSearchSource, searchFilterContext) {
-                        if (searchQuery.trim().length > 2) {
+                        val trimmed = searchQuery.trim()
+                        if (trimmed.length > 2) {
                             if (globalSearchSource == "YouTube Music") {
-                                kotlinx.coroutines.delay(500)
-                                viewModel.searchInnerTube(searchQuery.trim(), searchFilterContext)
+                                val debounceMs = if (trimmed != previousYtQuery && previousYtQuery.isNotEmpty()) 400L else 0L
+                                previousYtQuery = trimmed
+                                viewModel.searchInnerTube(trimmed, searchFilterContext, debounceMs = debounceMs)
                             } else {
-                                isLocalSearching = true; kotlinx.coroutines.delay(800)
-                                if (globalSearchSource == "JioSaavn") localJioResults = fetchSongs(searchQuery.trim(), 30)
-                                else if (globalSearchSource == "Podcasts") localPodcastResults = fetchPodcastsSafely(searchQuery.trim())
-                                else if (globalSearchSource == "Audiobooks") localPodcastResults = fetchPodcastsSafely(searchQuery.trim() + " audiobook")
-                                isLocalSearching = false
+                                isLocalSearching = true
+                                try {
+                                    kotlinx.coroutines.delay(500)
+                                    if (globalSearchSource == "JioSaavn") localJioResults = fetchSongs(trimmed, 30)
+                                    else if (globalSearchSource == "Podcasts") localPodcastResults = fetchPodcastsSafely(trimmed)
+                                    else if (globalSearchSource == "Audiobooks") localPodcastResults = fetchPodcastsSafely("$trimmed audiobook")
+                                } finally {
+                                    lastCompletedLocalKey = "$trimmed|$globalSearchSource"
+                                    isLocalSearching = false
+                                }
                             }
                         }
                     }
@@ -9201,12 +9080,33 @@ fun SearchScreen(
                                 }
                                 Box(modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(chipBg)
                                     .then(chipBorderModifier)
-                                    .clickable { searchFilterContext = chip }.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    .clickable {
+                                        if (!isSelected) {
+                                            if (searchQuery.trim().length > 2) {
+                                                viewModel.prepareInnerTubeSearch()
+                                            }
+                                            searchFilterContext = chip
+                                        }
+                                    }.padding(horizontal = 16.dp, vertical = 8.dp)
                                 ) { Text(text = chip, color = chipTextColor, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
                             }
                         }
-                        if (innerTubeResults.isEmpty()) {
+                        if (isYtPendingRender) {
                             LytrixSongListShimmer()
+                        } else if (innerTubeResults.all { it.tracks.isEmpty() }) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 24.dp, vertical = 48.dp),
+                                contentAlignment = Alignment.TopCenter
+                            ) {
+                                Text(
+                                    text = if (searchQuery.trim().length <= 2) "Type more characters to search"
+                                    else "No results found for \"${searchQuery.trim()}\"",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 15.sp
+                                )
+                            }
                         } else {
                             val allSearchQueue = remember(innerTubeResults) {
                                 filterQueueableYtSongs(innerTubeResults.flatMap { it.tracks })
@@ -9229,7 +9129,15 @@ fun SearchScreen(
                                                     val isArtist = kind == YtTrackKind.ARTIST_OR_PROFILE
                                                     val isContainer = kind == YtTrackKind.ALBUM || kind == YtTrackKind.PLAYLIST || kind == YtTrackKind.PODCAST
                                                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                                        SearchSongListItem(title = track.title, artist = track.artist, playCount = track.playCount, thumbnailUrl = track.thumbnailUrl ?: "", isCircleShape = isArtist, trackId = track.id, viewModel = viewModel,
+                                                        SearchSongListItem(
+                                                            title = track.title,
+                                                            artist = track.artist,
+                                                            playCount = track.playCount,
+                                                            thumbnailUrl = track.thumbnailUrl ?: "",
+                                                            isCircleShape = isArtist,
+                                                            trackId = track.id,
+                                                            showMoreButton = !isContainer && !isArtist,
+                                                            viewModel = viewModel,
                                                             onClick = {
                                                                 handleSearchYtTrackClick(
                                                                     track = track,
@@ -9243,8 +9151,16 @@ fun SearchScreen(
                                                                 if (isContainer) onPlaylistMoreClick(track)
                                                                 else {
                                                                     val isEp = kind == YtTrackKind.EPISODE || searchFilterContext == "Episodes" || section.title.equals("Episodes", ignoreCase = true)
-                                                                    val albumTag = if (isEp) "Podcast" else ""
-                                                                    onSongMoreClick(JioSaavnSong(track.id, track.title, track.artist, track.thumbnailUrl ?: "", albumTag))
+                                                                    val albumTag = if (isEp) "Podcast" else null
+                                                                    onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl ?: "", downloadUrl = "", albumName = albumTag))
+                                                                }
+                                                            },
+                                                            onLongClick = {
+                                                                if (isContainer) onPlaylistMoreClick(track)
+                                                                else if (!isArtist) {
+                                                                    val isEp = kind == YtTrackKind.EPISODE || searchFilterContext == "Episodes" || section.title.equals("Episodes", ignoreCase = true)
+                                                                    val albumTag = if (isEp) "Podcast" else null
+                                                                    onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl ?: "", downloadUrl = "", albumName = albumTag))
                                                                 }
                                                             }
                                                         )
@@ -9263,7 +9179,15 @@ fun SearchScreen(
                                         val kind = classifyYtTrack(track)
                                         val isArtist = kind == YtTrackKind.ARTIST_OR_PROFILE
                                         val isContainer = kind == YtTrackKind.ALBUM || kind == YtTrackKind.PLAYLIST || kind == YtTrackKind.PODCAST
-                                        SearchSongListItem(title = track.title, artist = track.artist, playCount = track.playCount, thumbnailUrl = track.thumbnailUrl ?: "", isCircleShape = isArtist, trackId = track.id, viewModel = viewModel,
+                                        SearchSongListItem(
+                                            title = track.title,
+                                            artist = track.artist,
+                                            playCount = track.playCount,
+                                            thumbnailUrl = track.thumbnailUrl ?: "",
+                                            isCircleShape = isArtist,
+                                            trackId = track.id,
+                                            showMoreButton = !isContainer && !isArtist,
+                                            viewModel = viewModel,
                                             onClick = {
                                                 handleSearchYtTrackClick(
                                                     track = track,
@@ -9277,8 +9201,16 @@ fun SearchScreen(
                                                 if (isContainer) onPlaylistMoreClick(track)
                                                 else {
                                                     val isEp = kind == YtTrackKind.EPISODE || searchFilterContext == "Episodes"
-                                                    val albumTag = if (isEp) "Podcast" else ""
-                                                    onSongMoreClick(JioSaavnSong(track.id, track.title, track.artist, track.thumbnailUrl ?: "", albumTag))
+                                                    val albumTag = if (isEp) "Podcast" else null
+                                                    onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl ?: "", downloadUrl = "", albumName = albumTag))
+                                                }
+                                            },
+                                            onLongClick = {
+                                                if (isContainer) onPlaylistMoreClick(track)
+                                                else if (!isArtist) {
+                                                    val isEp = kind == YtTrackKind.EPISODE || searchFilterContext == "Episodes"
+                                                    val albumTag = if (isEp) "Podcast" else null
+                                                    onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl ?: "", downloadUrl = "", albumName = albumTag))
                                                 }
                                             }
                                         )
@@ -9287,7 +9219,7 @@ fun SearchScreen(
                             }
                         }
                     } else {
-                        if (isLocalSearching) {
+                        if (isLocalPendingRender) {
                             LytrixSongListShimmer()
                         } else {
                             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomListPadding)) {
@@ -9298,9 +9230,20 @@ fun SearchScreen(
                                 } else {
                                     itemsWithBanner(localPodcastResults, "search") { ep ->
                                         val isAbSearch = globalSearchSource == "Audiobooks"
+                                        val epId = ep.id.orEmpty()
+                                        var isEpLiked by remember(epId, isAbSearch) {
+                                            mutableStateOf(
+                                                if (epId.isBlank()) false
+                                                else {
+                                                    val pName = if (isAbSearch) "online_liked_audiobooks" else "online_liked_podcasts"
+                                                    context.getSharedPreferences(pName, Context.MODE_PRIVATE)
+                                                        .getStringSet("liked_ids", emptySet())?.contains(epId) == true
+                                                }
+                                            )
+                                        }
                                         PodcastEpisodeItem(
                                             episode = ep,
-                                            isLiked = false,
+                                            isLiked = isEpLiked,
                                             isDownloadedView = false,
                                             onBgColor = onBgColor,
                                             cardBgColor = cardBgColor,
@@ -9308,8 +9251,15 @@ fun SearchScreen(
                                                 if (isAbSearch) viewModel.playAudiobookWithAd(context, ep, localPodcastResults)
                                                 else viewModel.playPodcastWithAd(context, ep, localPodcastResults)
                                             },
-                                            onLikeClick = {},
-                                            onDownloadClick = {}
+                                            onLikeClick = {
+                                                if (isAbSearch) toggleAudiobookFavorite(context, ep)
+                                                else togglePodcastFavorite(context, ep)
+                                                isEpLiked = !isEpLiked
+                                            },
+                                            onDownloadClick = {
+                                                if (isAbSearch) downloadAudiobookSecurely(context, ep)
+                                                else downloadPodcastSecurely(context, ep)
+                                            }
                                         )
                                     }
                                 }
@@ -9391,9 +9341,33 @@ private fun VerticalYtSongListSection(
 
 @Composable
 
-private fun SearchSongListItem(title: String, artist: String, playCount: String, thumbnailUrl: String, isCircleShape: Boolean = false, trackId: String = "", viewModel: PlayerViewModel = androidx.lifecycle.viewmodel.compose.viewModel(), onClick: () -> Unit, onMoreClick: () -> Unit) {
+private fun SearchSongListItem(
+    title: String,
+    artist: String,
+    playCount: String,
+    thumbnailUrl: String,
+    isCircleShape: Boolean = false,
+    trackId: String = "",
+    showMoreButton: Boolean = true,
+    viewModel: PlayerViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
+    onClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     val subtitleText = if (playCount.isNotBlank()) "$artist • $playCount" else artist
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(24.dp)).bouncePress().clickable(onClick = onClick).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .bouncePress()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         val curPlayingSong = viewModel.currentSong.collectAsState().value
         val isCurPlaying = viewModel.isPlaying.collectAsState().value
         val videoIdFromThumb = if (thumbnailUrl.contains("ytimg.com/vi/")) {
@@ -9414,8 +9388,16 @@ private fun SearchSongListItem(title: String, artist: String, playCount: String,
                 curPlayingSong.artist.equals(artist, ignoreCase = true)
             ))
         )
+        val thumbContext = LocalContext.current
+        val thumbRequest = remember(thumbnailUrl) {
+            coil.request.ImageRequest.Builder(thumbContext)
+                .data(thumbnailUrl)
+                .size(226)
+                .crossfade(true)
+                .build()
+        }
         Box(modifier = Modifier.size(52.dp).clip(if (isCircleShape) CircleShape else RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-            AsyncImage(model = thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            AsyncImage(model = thumbRequest, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (isThisSongActive) {
                 Box(
                     modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
@@ -9431,8 +9413,12 @@ private fun SearchSongListItem(title: String, artist: String, playCount: String,
             Spacer(modifier = Modifier.height(2.dp))
             Text(text = subtitleText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        IconButton(onClick = onMoreClick, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.MoreVert, contentDescription = "More", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (showMoreButton) {
+            Spacer(modifier = Modifier.width(8.dp))
+            IconButton(onClick = onMoreClick, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.MoreVert, contentDescription = "More", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
@@ -9542,16 +9528,33 @@ private fun SearchHorizontalSection(
                 )
                 val subtitleText = if (track.playCount.isNotBlank()) "${track.artist} • ${track.playCount}" else track.artist
                 Column(modifier = Modifier.width(135.dp)) {
-                    Box(modifier = Modifier.size(135.dp).clip(if (isArtist) CircleShape else RoundedCornerShape(12.dp)).clickable {
-                        handleSearchYtTrackClick(
-                            track = track,
-                            queueCandidates = sectionQueue,
-                            viewModel = viewModel,
-                            context = context,
-                            onNavigateToArtist = onNavigateToArtist
-                        )
-                    }) {
-                        AsyncImage(model = track.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Box(modifier = Modifier.size(135.dp).clip(if (isArtist) CircleShape else RoundedCornerShape(12.dp)).combinedClickable(
+                        onClick = {
+                            handleSearchYtTrackClick(
+                                track = track,
+                                queueCandidates = sectionQueue,
+                                viewModel = viewModel,
+                                context = context,
+                                onNavigateToArtist = onNavigateToArtist
+                            )
+                        },
+                        onLongClick = {
+                            if (isPlaylistOrAlbum) {
+                                onPlaylistMoreClick(track)
+                            } else if (!isArtist) {
+                                val albumTag = if (kind == YtTrackKind.EPISODE) "Podcast" else null
+                                onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl ?: "", downloadUrl = "", albumName = albumTag))
+                            }
+                        }
+                    )) {
+                        val cardThumbRequest = remember(track.thumbnailUrl) {
+                            coil.request.ImageRequest.Builder(context)
+                                .data(track.thumbnailUrl)
+                                .size(544)
+                                .crossfade(true)
+                                .build()
+                        }
+                        AsyncImage(model = cardThumbRequest, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         if (isThisSongActive) {
                             Box(
                                 modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
@@ -9576,6 +9579,7 @@ private fun MixesSection(items: List<PlayerViewModel.YtMusicTrack>, viewModel: P
     val context = LocalContext.current
     val prefsManager = remember { YoutubePreferencesManager(context) }
     val accountName by prefsManager.accountName.collectAsState(initial = "")
+    val accountAvatarUrl by prefsManager.accountAvatarUrl.collectAsState(initial = "")
     val initial = if (accountName.isNotBlank()) accountName.take(1).uppercase() else "U"
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
@@ -9592,6 +9596,14 @@ private fun MixesSection(items: List<PlayerViewModel.YtMusicTrack>, viewModel: P
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold
                 )
+                if (accountAvatarUrl.isNotBlank()) {
+                    coil.compose.AsyncImage(
+                        model = accountAvatarUrl,
+                        contentDescription = accountName.ifBlank { "Account" },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(CircleShape),
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column {

@@ -23,7 +23,9 @@ class VideoArtworkFallbackInterceptor : Interceptor {
         val result = chain.proceed(chain.request)
         if (result !is ErrorResult) return result
 
-        val url = chain.request.data as? String ?: return result
+        val url = (chain.request.data as? String)
+            ?: (chain.request.data as? android.net.Uri)?.toString()
+            ?: return result
         val fallback = getFallbackUrl(url) ?: return result
 
         val fallbackRequest = chain.request.newBuilder()
@@ -46,15 +48,19 @@ class VideoArtworkFallbackInterceptor : Interceptor {
         return chain.proceed(secondaryRequest)
     }
 
-    private fun getFallbackUrl(url: String): String? {
+    internal fun getFallbackUrl(url: String): String? {
         val host = url.substringAfter("://", "").substringBefore('/').substringBefore(':').lowercase()
         if (host != "i.ytimg.com" && !host.endsWith(".ytimg.com")) return null
         val path = youtubePathRegex.find(url.substringBefore('#').substringBefore('?')) ?: return null
-        if (path.groupValues[2] != "maxresdefault") return null
-        return url.replaceRange(path.range, "${path.groupValues[1]}hqdefault${path.groupValues[3]}")
+        val nextVariant = when (path.groupValues[2]) {
+            "maxresdefault" -> "hq720"
+            "hq720", "sddefault" -> "hqdefault"
+            else -> return null
+        }
+        return url.replaceRange(path.range, "${path.groupValues[1]}$nextVariant${path.groupValues[3]}")
     }
 
-    private fun getSecondaryFallbackUrl(url: String): String? {
+    internal fun getSecondaryFallbackUrl(url: String): String? {
         val host = url.substringAfter("://", "").substringBefore('/').substringBefore(':').lowercase()
         if (host != "i.ytimg.com" && !host.endsWith(".ytimg.com")) return null
         val path = youtubePathRegex.find(url.substringBefore('#').substringBefore('?')) ?: return null

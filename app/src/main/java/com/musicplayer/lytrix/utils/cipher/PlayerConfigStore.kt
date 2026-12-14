@@ -136,9 +136,7 @@ object PlayerConfigStore {
     // Built once on first use (mirrors PlayerJsFetcher's single client) so config refreshes
     // reuse one connection pool/dispatcher instead of allocating a fresh client per fetch.
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .apply { YouTube.proxy?.let { proxy(it) } }
-            .build()
+        YouTube.applyNetworkConfig(OkHttpClient.Builder()).build()
     }
 
     /**

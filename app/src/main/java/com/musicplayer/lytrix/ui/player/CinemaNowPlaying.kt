@@ -327,7 +327,9 @@ fun CinemaNowPlayingFullScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             onClick = { offset ->
-                                if (isAppOnlineSong) {
+                                val isRadio = song.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+                                    song.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
+                                if (isAppOnlineSong && !isRadio) {
                                     val clicked = artistAnnotated
                                         .getStringAnnotations("ARTIST", offset, offset)
                                         .firstOrNull()?.item ?: return@ClickableText
@@ -367,22 +369,24 @@ fun CinemaNowPlayingFullScreen(
                 }
             }
 
+            val isRadioStream = song.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+                song.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
             val timelineBlock: @Composable () -> Unit = {
                 com.musicplayer.lytrix.ui.component.ABRepeatSeekBarBox(
                     pointA = pointA,
                     pointB = pointB,
-                    durationMs = safeDuration,
+                    durationMs = if (isRadioStream) 0L else safeDuration,
                     markerColor = palette.effectiveAccent,
                 ) {
                     Slider(
-                        value = shownPos.toFloat(),
-                        onValueChange = { if (!isGuest) sliderDragMs = it.toLong() },
+                        value = if (isRadioStream) 0f else shownPos.toFloat(),
+                        onValueChange = { if (!isGuest && !isRadioStream) sliderDragMs = it.toLong() },
                         onValueChangeFinished = {
-                            if (!isGuest) sliderDragMs?.let { onSeek(it) }
+                            if (!isGuest && !isRadioStream) sliderDragMs?.let { onSeek(it) }
                             sliderDragMs = null
                         },
                         valueRange = 0f..safeDuration.toFloat(),
-                        enabled = !isGuest && duration > 0L,
+                        enabled = !isGuest && !isRadioStream && duration > 0L,
                         colors = SliderDefaults.colors(
                             thumbColor = Color.White,
                             activeTrackColor = Color.White.copy(alpha = 0.92f),
@@ -396,18 +400,28 @@ fun CinemaNowPlayingFullScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(formatTrackTime(shownPos), color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
-                    Text("-${formatTrackTime((safeDuration - shownPos).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
+                    Text(
+                        text = if (isRadioStream) "LIVE" else formatTrackTime(shownPos),
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = if (isRadioStream) song.album.ifBlank { "RADIO" } else "-${formatTrackTime((safeDuration - shownPos).coerceAtLeast(0L))}",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 11.sp
+                    )
                 }
 
-                com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
-                    pointA = pointA,
-                    pointB = pointB,
-                    accentColor = palette.effectiveAccent,
-                    onSetPointA = { viewModel.setPointA() },
-                    onSetPointB = { viewModel.setPointB() },
-                    onClearAB = { viewModel.clearAB() },
-                )
+                if (!isRadioStream) {
+                    com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
+                        pointA = pointA,
+                        pointB = pointB,
+                        accentColor = palette.effectiveAccent,
+                        onSetPointA = { viewModel.setPointA() },
+                        onSetPointB = { viewModel.setPointB() },
+                        onClearAB = { viewModel.clearAB() },
+                    )
+                }
             }
 
             val transportAndDockBlock: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { playSize ->

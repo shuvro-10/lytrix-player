@@ -125,6 +125,7 @@ class MetroManager(
     // Track sync state
     var bufferingTrackId: String? = null
         private set
+    private var bufferBarrierJob: Job? = null
     private var pendingPlaybackAction: PlaybackActionPayload? = null
     var lastSyncedTrackId: String? = null
         private set
@@ -281,13 +282,7 @@ class MetroManager(
                 p.state?.currentTrack?.let { track ->
                     val state = p.state
                     val correctedPos = client.metroClock.positionAt(state.position, state.lastUpdate, state.isPlaying)
-                    pendingPlaybackAction = PlaybackActionPayload(
-                        action = if (state.isPlaying) PlaybackActions.PLAY else PlaybackActions.PAUSE,
-                        trackId = track.id,
-                        position = correctedPos,
-                        trackInfo = track,
-                        volume = state.volume
-                    )
+                    pendingPlaybackAction = null
                     // Request guest to load track and tune in
                     onRemotePlaybackAction?.invoke(
                         if (state.isPlaying) PlaybackActions.PLAY else PlaybackActions.PAUSE,
@@ -334,13 +329,18 @@ class MetroManager(
 
             MessageTypes.SYNC_PLAYBACK, MessageTypes.PLAYBACK_ACTION -> {
                 val p = payload as? PlaybackActionPayload ?: return
-                val correctedPos = client.metroClock.positionAt(p.position, p.serverTime, p.action == PlaybackActions.PLAY)
+                val updatedIsPlaying = when (p.action) {
+                    PlaybackActions.PLAY -> true
+                    PlaybackActions.PAUSE -> false
+                    else -> _roomState.value?.isPlaying == true
+                }
+                val correctedPos = client.metroClock.positionAt(p.position, p.serverTime, updatedIsPlaying)
 
-                // Update local room state
+                // Update local room state without clobbering isPlaying on SEEK / SET_VOLUME / CHANGE_TRACK
                 _roomState.value?.let { state ->
                     _roomState.value = state.copy(
                         currentTrack = p.trackInfo ?: state.currentTrack,
-                        isPlaying = p.action == PlaybackActions.PLAY,
+                        isPlaying = updatedIsPlaying,
                         position = correctedPos,
                         lastUpdate = p.serverTime,
                         volume = p.volume
@@ -360,6 +360,7 @@ class MetroManager(
                     when (p.action) {
                         PlaybackActions.CHANGE_TRACK -> {
                             if (effectiveTrack != null) {
+                                bufferBarrierJob?.cancel()
                                 bufferingTrackId = effectiveTrack.id
                                 pendingPlaybackAction = p.copy(position = correctedPos, trackId = effectiveTrack.id, trackInfo = effectiveTrack)
                                 onRemotePlaybackAction?.invoke(PlaybackActions.CHANGE_TRACK, effectiveTrack.id, correctedPos, effectiveTrack)
@@ -368,10 +369,12 @@ class MetroManager(
 
                         PlaybackActions.PLAY, PlaybackActions.PAUSE, PlaybackActions.SEEK -> {
                             if (bufferingTrackId != null) {
+                                val expectedTrackId = bufferingTrackId
                                 pendingPlaybackAction = p.copy(position = correctedPos, trackId = effectiveTrackId, trackInfo = effectiveTrack)
-                                launch {
+                                bufferBarrierJob?.cancel()
+                                bufferBarrierJob = launch {
                                     delay(1200)
-                                    if (bufferingTrackId != null) {
+                                    if (bufferingTrackId == expectedTrackId) {
                                         bufferingTrackId = null
                                         pendingPlaybackAction?.let { pending ->
                                             onRemotePlaybackAction?.invoke(pending.action, pending.trackId, pending.position, pending.trackInfo)
@@ -399,17 +402,17 @@ class MetroManager(
                 _waitingForNames.value = names
                 addLog("INFO", "Buffering... waiting for: ${names.joinToString()}")
 
-                // If WE are in waitingFor, answer the buffer barrier so server can unblock everyone
-                if (_selfUserId.value in p.waitingFor) {
-                    val trackId = p.trackId.ifBlank { _roomState.value?.currentTrack?.id ?: "" }
-                    if (trackId.isNotBlank()) {
-                        reportBufferReady(trackId)
-                    }
+                // Wait cleanly for player readiness or BUFFER_COMPLETE (avoid prematurely reporting ready unless buffered)
+                val trackId = p.trackId.ifBlank { _roomState.value?.currentTrack?.id ?: "" }
+                if (_selfUserId.value in p.waitingFor && trackId.isNotBlank() && bufferingTrackId == null) {
+                    bufferingTrackId = trackId
                 }
             }
 
             MessageTypes.BUFFER_COMPLETE -> {
                 val p = payload as? BufferCompletePayload
+                bufferBarrierJob?.cancel()
+                bufferBarrierJob = null
                 _waitingForNames.value = emptyList()
                 addLog("INFO", "All devices ready, playback starting")
 
@@ -471,13 +474,7 @@ class MetroManager(
                     p.state?.currentTrack?.let { track ->
                         val state = p.state
                         val correctedPos = client.metroClock.positionAt(state.position, state.lastUpdate, state.isPlaying)
-                        pendingPlaybackAction = PlaybackActionPayload(
-                            action = if (state.isPlaying) PlaybackActions.PLAY else PlaybackActions.PAUSE,
-                            trackId = track.id,
-                            position = correctedPos,
-                            trackInfo = track,
-                            volume = state.volume
-                        )
+                        pendingPlaybackAction = null
                         onRemotePlaybackAction?.invoke(
                             if (state.isPlaying) PlaybackActions.PLAY else PlaybackActions.PAUSE,
                             track.id,
@@ -917,5 +914,11 @@ class MetroManager(
         _pendingJoinRequests.value = emptyList()
         _suggestions.value = emptyList()
         _waitingForNames.value = emptyList()
+    }
+
+    fun shutdown() {
+        resetRoom()
+        client.shutdown()
+        coroutineContext[Job]?.cancel()
     }
 }

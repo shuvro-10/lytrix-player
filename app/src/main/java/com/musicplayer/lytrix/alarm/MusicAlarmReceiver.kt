@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
@@ -33,12 +34,14 @@ class MusicAlarmReceiver : BroadcastReceiver() {
             }
 
             MusicAlarmScheduler.ACTION_ALARM_DISMISS -> {
+                MusicAlarmService.stop(context)
                 stopFallbackRingtone()
                 dismissNotification(context, alarmId)
                 PlaybackService.pauseIfPlaying()
             }
 
             MusicAlarmScheduler.ACTION_ALARM_SNOOZE -> {
+                MusicAlarmService.stop(context)
                 stopFallbackRingtone()
                 dismissNotification(context, alarmId)
                 PlaybackService.pauseIfPlaying()
@@ -60,9 +63,21 @@ class MusicAlarmReceiver : BroadcastReceiver() {
                     MusicAlarmScheduler.schedule(context, alarm)
                 }
 
-                showAlarmNotification(context, alarm)
-                triggerMusicPlayback(context, alarm)
+                startAlarmForegroundService(context, alarm)
             }
+        }
+    }
+
+    private fun startAlarmForegroundService(context: Context, alarm: MusicAlarmEntry) {
+        val serviceIntent = Intent(context, MusicAlarmService::class.java).apply {
+            action = MusicAlarmService.ACTION_START_ALARM
+            putExtra(MusicAlarmScheduler.EXTRA_ALARM_ID, alarm.id)
+        }
+        try {
+            androidx.core.content.ContextCompat.startForegroundService(context, serviceIntent)
+        } catch (_: Exception) {
+            showAlarmNotification(context, alarm)
+            triggerMusicPlayback(context, alarm)
         }
     }
 
@@ -91,8 +106,11 @@ class MusicAlarmReceiver : BroadcastReceiver() {
         try {
             context.startActivity(launchIntent)
         } catch (_: Exception) {
-            // Android 10+ background activity restriction: full-screen notification remains clickable,
-            // plus play a gentle fallback alarm tone if needed so user never oversleeps.
+            playFallbackRingtone(context)
+            return
+        }
+        // On Android 10+ BAL silently drops startActivity from a BroadcastReceiver without throwing.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             playFallbackRingtone(context)
         }
     }
@@ -143,7 +161,7 @@ class MusicAlarmReceiver : BroadcastReceiver() {
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_lytrix)
             .setContentTitle("${alarm.label.ifBlank { "Music Alarm" }} • $timeText")
             .setContentText("Playing $sourceText")
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -174,6 +192,8 @@ class MusicAlarmReceiver : BroadcastReceiver() {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Wakes you up with your selected Lytrix music or playlist"
+                // Keep channel silent; fallbackRingtone provides alarm audio when BAL blocks launch,
+                // and MainActivity stops fallbackRingtone once music playback begins.
                 setSound(null, null)
                 enableVibration(true)
             }
@@ -184,9 +204,8 @@ class MusicAlarmReceiver : BroadcastReceiver() {
     private fun acquireBriefWakeLock(context: Context) {
         try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-            @Suppress("DEPRECATION")
             val wl = pm.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                PowerManager.PARTIAL_WAKE_LOCK,
                 "lytrix:MusicAlarmWakeLock"
             )
             wl.acquire(10_000L)

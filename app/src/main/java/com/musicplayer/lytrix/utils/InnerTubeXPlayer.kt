@@ -49,10 +49,21 @@ object InnerTubeXPlayer {
 
     @Synchronized
     fun initialize(context: Context) {
-        if (applicationContext == null) applicationContext = context.applicationContext
+        val ctx = context.applicationContext
+        if (applicationContext == null) applicationContext = ctx
+        runCatching { com.musicplayer.lytrix.utils.cipher.CipherDeobfuscator.initialize(ctx) }
     }
 
-    suspend fun prewarm() = bundle().extractor.prewarm()
+    private fun resolvedContext(): Context =
+        applicationContext
+            ?: com.musicplayer.lytrix.LytrixApplication.instanceOrNull()?.also(::initialize)
+            ?: throw IllegalStateException("InnerTubeXPlayer is not initialized")
+
+    suspend fun prewarm() {
+        val b = bundle()
+        syncSessionToInnerTubeX(b.innerTube)
+        b.extractor.prewarm()
+    }
 
     suspend fun playerResponseForPlayback(
         videoId: String,
@@ -75,9 +86,11 @@ object InnerTubeXPlayer {
                     allowBoundedRange = allowBoundedRange,
                 )
             val excludedClients = failedStreamClients(videoId)
+            val b = bundle()
+            syncSessionToInnerTubeX(b.innerTube)
             val stream =
                 requireNotNull(
-                    bundle().extractor.extract(
+                    b.extractor.extract(
                         videoId = videoId,
                         hints = hints,
                         excludedClients = excludedClients,
@@ -108,6 +121,9 @@ object InnerTubeXPlayer {
         val height: Int?,
         val clientName: String?,
         val audioUrl: String? = null,
+        val headers: Map<String, String> = emptyMap(),
+        val mimeType: String? = null,
+        val videoMimeType: String? = null,
     )
 
     suspend fun extractVideoStream(
@@ -122,12 +138,16 @@ object InnerTubeXPlayer {
                 ).withStreamCapabilities(
                     allowHls = false,
                     allowSabr = false,
-                    allowBoundedRange = false,
+                    allowBoundedRange = true,
+                    allowProgressive = true,
+                    allowWebmVideo = true,
                 )
             val excludedClients = failedStreamClients(videoId)
+            val b = bundle()
+            syncSessionToInnerTubeX(b.innerTube)
             val stream =
                 requireNotNull(
-                    bundle().extractor.extract(
+                    b.extractor.extract(
                         videoId = videoId,
                         hints = hints,
                         excludedClients = excludedClients,
@@ -136,8 +156,16 @@ object InnerTubeXPlayer {
                     ),
                 ) { "InnerTubeX returned no playable stream" }
             val videoUrl = stream.videoUrl ?: stream.audioUrl
-            val audioUrl = stream.audioUrl.takeIf { stream.videoUrl != null }
             requireNotNull(videoUrl) { "No video url found in extracted stream" }
+            val isHls =
+                stream.mimeType?.contains("mpegurl", ignoreCase = true) == true ||
+                    videoUrl.contains(".m3u8", ignoreCase = true)
+            val audioUrl =
+                if (isHls) {
+                    null
+                } else {
+                    stream.audioUrl.takeIf { stream.videoUrl != null && stream.audioUrl != stream.videoUrl }
+                }
             Result.success(
                 VideoStreamData(
                     url = videoUrl,
@@ -145,6 +173,9 @@ object InnerTubeXPlayer {
                     height = stream.videoHeight,
                     clientName = stream.clientName,
                     audioUrl = audioUrl,
+                    headers = stream.headers,
+                    mimeType = stream.mimeType,
+                    videoMimeType = stream.videoMimeType,
                 )
             )
         } catch (error: CancellationException) {
@@ -184,15 +215,84 @@ object InnerTubeXPlayer {
         return failures.clientNames
     }
 
-        private val httpClient = io.ktor.client.HttpClient(io.ktor.client.engine.okhttp.OkHttp) {
+    private val logger =
+        InnerTubeLogger { event ->
+            val details = event.details.entries.joinToString(prefix = " [", postfix = "]") { "${it.key}=${it.value}" }
+            val message = event.message + details.takeUnless { event.details.isEmpty() }.orEmpty()
+            when (event.level) {
+                InnerTubeLogLevel.DEBUG -> Timber.tag(event.tag).d(message)
+                InnerTubeLogLevel.INFO -> Timber.tag(event.tag).i(message)
+                InnerTubeLogLevel.WARN -> Timber.tag(event.tag).w(message)
+                InnerTubeLogLevel.ERROR -> {
+                    Timber.tag(event.tag).e(message)
+                    applicationContext?.let { ctx ->
+                        com.musicplayer.lytrix.crash.CrashHandler.recordPlaybackError(
+                            context = ctx,
+                            stage = "innertubex_${event.tag}",
+                            detail = message,
+                        )
+                    }
+                }
+            }
+        }
+
+    private val httpClient = io.ktor.client.HttpClient(io.ktor.client.engine.okhttp.OkHttp) {
         expectSuccess = false
         install(io.ktor.client.plugins.contentnegotiation.ContentNegotiation) {
             json(Json { ignoreUnknownKeys = true })
         }
+        engine {
+            config {
+                YouTube.applyNetworkConfig(this)
+            }
+        }
     }
-    private val innerTubeX = com.metrolist.innertubex.InnerTube(httpClient)
+    private val innerTubeX = com.metrolist.innertubex.InnerTube(httpClient, logger = logger)
     private class ExtractionTransport(val innerTube: com.metrolist.innertubex.InnerTube, val httpClient: io.ktor.client.HttpClient, val generation: Long)
     private val transport = ExtractionTransport(innerTubeX, httpClient, 1L)
+
+    private fun syncSessionToInnerTubeX(innerTube: com.metrolist.innertubex.InnerTube) {
+        val state = YouTube.currentPlaybackAuthState()
+        val authUser = state.authUser?.filter { it.isDigit() }?.ifBlank { "0" } ?: "0"
+        innerTube.replaceSession(
+            cookie = state.cookie,
+            visitorData = state.visitorData,
+            dataSyncId = state.dataSyncId,
+            authUser = authUser,
+            useLoginForBrowse = YouTube.useLoginForBrowse,
+        )
+        val ytLocale = YouTube.locale
+        val safeGl = ytLocale.gl.takeIf { it.isNotBlank() } ?: java.util.Locale.getDefault().country.ifBlank { "US" }
+        val safeHl = ytLocale.hl.takeIf { it.isNotBlank() && it != "und" } ?: "en"
+        innerTube.locale =
+            com.metrolist.innertubex.models.YouTubeLocale(
+                gl = safeGl,
+                hl = safeHl,
+            )
+    }
+
+    private fun createPlayerConfigRepository(context: Context): PlayerConfigRepository {
+        val prefs = context.getSharedPreferences("innertubex_player_config", Context.MODE_PRIVATE)
+        val faradayUrl = "https://raw.githubusercontent.com/MetrolistGroup/faraday/master/registry/player_configs.json"
+        return object : PlayerConfigRepository {
+            override val enabled: Boolean = true
+            override val sourceUrl: String = faradayUrl
+            override val defaultSourceUrl: String = faradayUrl
+            override var cachedJson: String
+                get() = prefs.getString("cached_json", "").orEmpty()
+                set(value) { prefs.edit().putString("cached_json", value).apply() }
+            override var cachedAtMs: Long
+                get() = prefs.getLong("cached_at_ms", 0L)
+                set(value) { prefs.edit().putLong("cached_at_ms", value).apply() }
+            override var cachedSourceUrl: String
+                get() = prefs.getString("cached_source_url", "").orEmpty()
+                set(value) { prefs.edit().putString("cached_source_url", value).apply() }
+            override var cachedEtag: String
+                get() = prefs.getString("cached_etag", "").orEmpty()
+                set(value) { prefs.edit().putString("cached_etag", value).apply() }
+        }
+    }
+
     private suspend fun bundle(): ExtractionBundle {
         val transport = transport
         currentBundle?.takeIf { it.transportGeneration == transport.generation }?.let { return it }
@@ -214,7 +314,8 @@ object InnerTubeXPlayer {
                 )
             }
 
-            val remoteStore = RemotePlayerConfigStore(latestTransport.httpClient, PlayerConfigRepository.disabled(), logger)
+            val configRepo = createPlayerConfigRepository(resolvedContext())
+            val remoteStore = RemotePlayerConfigStore(latestTransport.httpClient, configRepo, logger)
             val cipherService = YouTubeCipherService(latestTransport.httpClient, remoteStore, logger)
             val extractor =
                 InnerTubeExtractor(
@@ -231,12 +332,14 @@ object InnerTubeXPlayer {
                     tokenProvider = tokenProvider,
                     logger = logger,
                 )
-            ExtractionBundle(latestTransport.generation, cipherService, extractor).also { currentBundle = it }
+            ExtractionBundle(latestTransport.generation, latestTransport.innerTube, cipherService, extractor).also {
+                currentBundle = it
+            }
         }
     }
 
     private val poTokenGenerator: PoTokenGenerator by lazy {
-        PoTokenGenerator(requireNotNull(applicationContext) { "InnerTubeXPlayer is not initialized" })
+        PoTokenGenerator(resolvedContext())
     }
 
     private val tokenProvider =
@@ -265,18 +368,6 @@ object InnerTubeXPlayer {
             }
         }
 
-    private val logger =
-        InnerTubeLogger { event ->
-            val details = event.details.entries.joinToString(prefix = " [", postfix = "]") { "${it.key}=${it.value}" }
-            val message = event.message + details.takeUnless { event.details.isEmpty() }.orEmpty()
-            when (event.level) {
-                InnerTubeLogLevel.DEBUG -> Timber.tag(event.tag).d(message)
-                InnerTubeLogLevel.INFO -> Timber.tag(event.tag).i(message)
-                InnerTubeLogLevel.WARN -> Timber.tag(event.tag).w(message)
-                InnerTubeLogLevel.ERROR -> Timber.tag(event.tag).e(message)
-            }
-        }
-
     class PlaybackData(
         val audioConfig: PlayerResponse.PlayerConfig.AudioConfig?,
         val videoDetails: PlayerResponse.VideoDetails?,
@@ -293,6 +384,7 @@ object InnerTubeXPlayer {
 
     private data class ExtractionBundle(
         val transportGeneration: Long,
+        val innerTube: com.metrolist.innertubex.InnerTube,
         val cipherService: YouTubeCipherService,
         val extractor: InnerTubeExtractor,
     )

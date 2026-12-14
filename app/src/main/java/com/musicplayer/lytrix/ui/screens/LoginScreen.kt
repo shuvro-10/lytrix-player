@@ -144,11 +144,11 @@ fun LoginScreen(
         )
 
         try {
-            // Need to figure out the account info... we don't have accountInfo() in this YouTube object
-            // Let's just use the selected account if present, or leave it blank
-            val name = selectedAccount?.name ?: ""
-            val channelHandle = selectedAccount?.channelHandle ?: ""
-            val email = "" // Not retrieved in this version
+            val info = YouTube.accountInfo().getOrNull()
+            val name = selectedAccount?.name?.takeIf { it.isNotBlank() } ?: info?.name.orEmpty()
+            val channelHandle = selectedAccount?.channelHandle?.takeIf { it.isNotBlank() } ?: info?.channelHandle.orEmpty()
+            val email = info?.email.orEmpty()
+            val avatarUrl = selectedAccount?.thumbnailUrl?.takeIf { it.isNotBlank() } ?: info?.thumbnailUrl.orEmpty()
 
             withContext(Dispatchers.IO) {
                 prefManager.saveAuthData(
@@ -158,7 +158,8 @@ fun LoginScreen(
                     authUser = authData.authUser,
                     accountName = name,
                     accountEmail = email,
-                    accountChannelHandle = channelHandle
+                    accountChannelHandle = channelHandle,
+                    accountAvatarUrl = avatarUrl,
                 )
             }
 

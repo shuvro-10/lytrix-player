@@ -19,22 +19,34 @@ import timber.log.Timber
 object CipherDeobfuscator {
     private const val TAG = "Lytrix_CipherDeobfusc"
 
-    lateinit var appContext: Context
-        private set
+    @Volatile
+    private var initializedContext: Context? = null
 
+    val appContext: Context
+        get() {
+            initializedContext?.let { return it }
+            val fallback = com.musicplayer.lytrix.LytrixApplication.instanceOrNull()
+                ?: error("CipherDeobfuscator is not initialized")
+            initialize(fallback)
+            return fallback
+        }
+
+    @Synchronized
     fun initialize(context: Context) {
+        if (initializedContext != null) return
         Timber.tag(TAG).d("CipherDeobfuscator initializing...")
-        appContext = context.applicationContext
+        val ctx = context.applicationContext
+        initializedContext = ctx
         // Load the player-config table (bundled asset + last-good cached remote overlay) so
         // configs exist before any lookup, then kick a non-blocking TTL-gated refresh against
         // the remote config file. Order is load-bearing: synchronous load first, async refresh after.
         Timber.tag(TAG).d("Initializing PlayerConfigStore (bundled + cached overlay)...")
-        PlayerConfigStore.initialize(appContext)
+        PlayerConfigStore.initialize(ctx)
         Timber.tag(TAG).d("Known config hashes after init: ${PlayerConfigStore.knownHashes().sorted().joinToString()}")
         PlayerConfigStore.scheduleStartupRefresh()
         // Cosmetic "cipher support added" dates for the song-details sheet — pulled purely from a
         // remote file and decoupled from the decipher path (any failure just yields an unknown date).
-        PlayerDatesStore.initialize(appContext)
+        PlayerDatesStore.initialize(ctx)
         Timber.tag(TAG).d("CipherDeobfuscator initialized")
     }
 

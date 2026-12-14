@@ -278,11 +278,11 @@ fun PremiumStoreScreen(
 
     var shopData by remember { mutableStateOf(ShopData()) }
 
-    LaunchedEffect(Unit) {
+    DisposableEffect(Unit) {
         val ref = FirebaseDatabase.getInstance("https://lytrix-player-default-rtdb.asia-southeast1.firebasedatabase.app")
             .reference.child("shop_config")
 
-        ref.addValueEventListener(object : ValueEventListener {
+        val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 if (snapshot.exists()) {
                     val bNum = (snapshot.child("bkash_number").value?.toString() ?: "017XXXXXXXX").replace("\"", "").trim()
@@ -306,7 +306,11 @@ fun PremiumStoreScreen(
                 }
             }
             override fun onCancelled(error: DatabaseError) {}
-        })
+        }
+        ref.addValueEventListener(listener)
+        onDispose {
+            ref.removeEventListener(listener)
+        }
     }
 
     // 🔥 প্রতিটা Pending TrxID এর জন্য Firebase লিসেনার

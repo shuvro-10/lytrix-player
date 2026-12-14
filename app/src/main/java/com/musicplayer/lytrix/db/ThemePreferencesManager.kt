@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 val Context.dataStore by preferencesDataStore(name = "theme_preferences")
@@ -120,6 +121,40 @@ class ThemePreferencesManager(context: Context) {
     suspend fun saveDynamicTheme(enabled: Boolean) {
         appContext.dataStore.edit { preferences ->
             preferences[DYNAMIC_THEME] = enabled
+        }
+    }
+
+    suspend fun exportToJson(): org.json.JSONObject {
+        val prefs = appContext.dataStore.data.first()
+        val obj = org.json.JSONObject()
+        prefs.asMap().forEach { (key, value) ->
+            obj.put(key.name, value.toString())
+        }
+        return obj
+    }
+
+    suspend fun restoreFromJson(obj: org.json.JSONObject) {
+        appContext.dataStore.edit { prefs ->
+            prefs.clear()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optString(k)
+                when (k) {
+                    "app_theme_mode", "accent_color", "custom_bg_uri", "player_theme", "language_code" -> {
+                        prefs[stringPreferencesKey(k)] = v
+                    }
+                    "grid_view_size" -> {
+                        v.toIntOrNull()?.let { prefs[intPreferencesKey(k)] = it }
+                    }
+                    "pure_black", "dynamic_theme" -> {
+                        prefs[booleanPreferencesKey(k)] = v.toBoolean()
+                    }
+                }
+            }
+        }
+        if (obj.has("app_theme_mode")) {
+            setCachedThemeMode(appContext, obj.optString("app_theme_mode", "Dark"))
         }
     }
 }

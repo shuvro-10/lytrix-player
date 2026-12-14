@@ -1,9 +1,13 @@
 package com.musicplayer.lytrix.constants
 
+import com.musicplayer.lytrix.BuildConfig
+
 object LytrixSecurityConstants {
     const val SAAVN_SECRET_HEADER = "X-Lytrix-Auth"
-    const val SAAVN_SECRET_TOKEN = "Lytrix_Saavn_Secure_Token_2026"
+    val SAAVN_SECRET_TOKEN: String
+        get() = BuildConfig.SAAVN_SECRET_TOKEN
 
     const val SYNC_SECRET_HEADER = "X-Lytrix-Sync-Auth"
-    const val SYNC_SECRET_TOKEN = "Lytrix_Sync_2026_Secure"
+    val SYNC_SECRET_TOKEN: String
+        get() = BuildConfig.SYNC_SECRET_TOKEN
 }

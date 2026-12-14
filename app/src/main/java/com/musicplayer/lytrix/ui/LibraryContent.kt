@@ -65,7 +65,8 @@ fun SongsTabContent(
     onAddToPlaylistClick: (Set<Long>) -> Unit = {},
     currentTheme: String = "Solid Default",
     themeFont: androidx.compose.ui.text.font.FontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-    onRefresh: ((onComplete: () -> Unit) -> Unit) = { it() }
+    onRefresh: ((onComplete: () -> Unit) -> Unit) = { it() },
+    headerContent: (@Composable () -> Unit)? = null
 ) {
     // 🔥 ফায়ারবেস অ্যানালিটিক্স - সংস ট্যাব ট্র্যাকিং
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -97,6 +98,20 @@ fun SongsTabContent(
 
     // 🔥 লিস্ট স্টেট অ্যাড করা হলো ফাস্ট স্ক্রলারের জন্য
     val listState = rememberLazyListState()
+    val wrappedEligibleHistory by com.musicplayer.lytrix.ui.stats.WrappedHomeCardPrefs.hasEligibleHistoryFlow.collectAsState()
+    var hasUserScrolledSongs by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is androidx.compose.foundation.interaction.DragInteraction.Start) {
+                hasUserScrolledSongs = true
+            }
+        }
+    }
+    LaunchedEffect(wrappedEligibleHistory) {
+        if (wrappedEligibleHistory == true && !hasUserScrolledSongs) {
+            listState.scrollToItem(0)
+        }
+    }
     var isRefreshing by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -115,7 +130,12 @@ fun SongsTabContent(
             if (isLoading) {
             LytrixSongListShimmer()
         } else if (filteredSongs.isEmpty()) {
-            EmptyStateView()
+            Column(modifier = Modifier.fillMaxSize()) {
+                headerContent?.invoke()
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    EmptyStateView()
+                }
+            }
         } else {
             val gridViewSize = com.musicplayer.lytrix.ui.theme.LocalGridViewSize.current
             if (gridViewSize <= 1) {
@@ -131,6 +151,11 @@ fun SongsTabContent(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 120.dp, top = if (isSelectionMode) 72.dp else 8.dp)
                     ) {
+                        if (headerContent != null) {
+                            item(key = "songs_top_header_card") {
+                                headerContent()
+                            }
+                        }
                         itemsIndexed(items = filteredSongs, key = { _, it -> it.id }) { index, song ->
                             val isCurrent = song.id == currentSong?.id
                             val isSelected = selectedSongs.contains(song.id)
@@ -163,6 +188,11 @@ fun SongsTabContent(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    if (headerContent != null) {
+                        item(key = "songs_top_header_card", span = { GridItemSpan(maxLineSpan) }) {
+                            headerContent()
+                        }
+                    }
                     val beforeAdCount = minOf(adPosition, filteredSongs.size)
                     items(count = beforeAdCount, key = { index -> filteredSongs[index].id }) { index ->
                         val song = filteredSongs[index]

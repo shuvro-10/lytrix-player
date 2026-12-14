@@ -104,15 +104,33 @@ fun UpdatesScreen(
         onDispose { }
     }
 
+    var updateNotifications by remember { mutableStateOf(AppUpdateManager.isNotificationsEnabled(context)) }
+    var permissionRequestedOnce by rememberSaveable { mutableStateOf(false) }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                notificationsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val notificationPermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            permissionRequestedOnce = true
+            updateNotifications = granted
             AppUpdateManager.setNotificationsEnabled(context, granted)
             notificationsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
+            if (!granted) {
+                context.startActivity(appNotificationSettingsIntent(context))
+            }
         }
 
     var autoCheckUpdates by remember { mutableStateOf(AppUpdateManager.isAutoCheckEnabled(context)) }
     var nightlyBuilds by remember { mutableStateOf(AppUpdateManager.isNightlyEnabled(context)) }
-    var updateNotifications by remember { mutableStateOf(AppUpdateManager.isNotificationsEnabled(context)) }
 
     LaunchedEffect(Unit) {
         AppUpdateManager.loadReleaseHistory(context)
@@ -159,9 +177,14 @@ fun UpdatesScreen(
                     wrapTitle = true,
                     checked = updateNotifications && notificationsAllowed,
                     onCheckedChange = { enabled ->
-                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsAllowed) {
+                            if (permissionRequestedOnce) {
+                                context.startActivity(appNotificationSettingsIntent(context))
+                            } else {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
                         } else if (enabled && !notificationsAllowed) {
+                            updateNotifications = true
                             AppUpdateManager.setNotificationsEnabled(context, true)
                             context.startActivity(appNotificationSettingsIntent(context))
                         } else {

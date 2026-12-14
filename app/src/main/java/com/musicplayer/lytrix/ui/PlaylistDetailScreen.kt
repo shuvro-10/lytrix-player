@@ -79,12 +79,57 @@ fun PlaylistDetailScreen(
         }
     }
 
-    val displaySongs = remember(type, songsList, favIds, recentIds, mostPlayedIds, playlistCustomSongs, sortBy, idString) {
+    val onlinePlaylistSongs = remember(type, idString, context) {
+        if (type != "online") {
+            emptyList()
+        } else {
+            val sp = context.getSharedPreferences("online_pl_$idString", android.content.Context.MODE_PRIVATE)
+            sp.all.values.mapNotNull { raw ->
+                runCatching {
+                    val obj = org.json.JSONObject(raw.toString())
+                    val trackId = obj.optString("id").takeIf { it.isNotBlank() } ?: return@runCatching null
+                    val trackTitle = obj.optString("title", obj.optString("name", "Unknown"))
+                    val trackArtist = obj.optString("artist", "Unknown Artist")
+                    val img = obj.optString("imageUrl", "")
+                    val dlUrl = obj.optString("downloadUrl", obj.optString("url", ""))
+                    val localFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(context, trackId, trackTitle)
+                    val isOffline = localFile != null && localFile.exists()
+                    val isSaavn = dlUrl.contains("saavn", ignoreCase = true) || img.contains("saavn", ignoreCase = true)
+                    val resolvedUri = when {
+                        isOffline -> "file://${localFile!!.absolutePath}"
+                        dlUrl.startsWith("http", ignoreCase = true) -> dlUrl
+                        dlUrl.startsWith("yt:") -> "https://www.youtube.com/watch?v=${dlUrl.removePrefix("yt:").trim()}"
+                        else -> "https://www.youtube.com/watch?v=$trackId"
+                    }
+                    Song(
+                        id = trackId.hashCode().toLong(),
+                        title = trackTitle,
+                        artist = trackArtist,
+                        album = idString,
+                        duration = 0L,
+                        uriString = resolvedUri,
+                        filePath = when {
+                            isOffline -> "OFFLINE"
+                            isSaavn && dlUrl.startsWith("http", ignoreCase = true) -> "ONLINE"
+                            else -> "ONLINE_LYTRIX"
+                        },
+                        albumArtUriString = img.ifBlank { null },
+                        isVideo = false,
+                        hasLyrics = false,
+                        originalId = trackId
+                    )
+                }.getOrNull()
+            }.sortedBy { it.title.lowercase() }
+        }
+    }
+
+    val displaySongs = remember(type, songsList, favIds, recentIds, mostPlayedIds, playlistCustomSongs, onlinePlaylistSongs, sortBy, idString) {
         val baseList = when (type) {
             "liked" -> favIds.mapNotNull { id -> songsList.find { it.id == id } }
             "recent" -> recentIds.mapNotNull { id -> songsList.find { it.id == id } }
             "most_played" -> mostPlayedIds.mapNotNull { id -> songsList.find { it.id == id } }
             "custom" -> playlistCustomSongs.mapNotNull { id -> songsList.find { it.id == id } }
+            "online" -> onlinePlaylistSongs
             "artist" -> songsList.filter { if (idString == "Unknown Artist" || idString.isBlank()) (it.artist.isBlank() || it.artist.equals("Unknown Artist", ignoreCase = true) || it.artist == "<unknown>") else (it.artist.equals(idString, ignoreCase = true) || (idString == "<unknown>" && it.artist.isBlank())) }
             "album" -> songsList.filter { if (idString == "Unknown Album" || idString.isBlank()) (it.album.isBlank() || it.album.equals("Unknown Album", ignoreCase = true) || it.album == "<unknown>") else (it.album.equals(idString, ignoreCase = true) || (idString == "<unknown>" && it.album.isBlank())) }
             else -> emptyList()
@@ -130,6 +175,7 @@ fun PlaylistDetailScreen(
         "liked" -> "Liked Songs"
         "recent" -> "Recently Played"
         "most_played" -> "Most Played"
+        "online" -> idString.ifBlank { "Playlist" }
         "artist" -> idString
         "album" -> idString
         else -> viewModel.playlists.value.find { it.id == playlistId }?.name ?: "Playlist"

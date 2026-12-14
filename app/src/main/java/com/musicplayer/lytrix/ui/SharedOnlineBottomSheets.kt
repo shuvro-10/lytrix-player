@@ -40,7 +40,7 @@ fun SharedSongBottomSheet(
     onNavigateToArtist: (String) -> Unit
 ) {
     val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    val isDownloadedLocally = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "${song.name.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()}.mp3").exists()
+    val isDownloadedLocally = com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, song.id, song.name)
     
     val isAudiobookItem = song.albumName == "Audiobook" || viewModel.currentMediaCategory.value == "AUDIOBOOK" || song.id.startsWith("ab:")
     val isPodcastItem = song.albumName == "Podcast" || (!isAudiobookItem && viewModel.currentMediaCategory.value == "PODCAST") || song.id.startsWith("pod:")
@@ -293,8 +293,8 @@ fun SharedSongBottomSheet(
                     val dlTitle = if (isAudiobookItem) "Download Audiobook" else if (isPodcastItem) "Download Episode" else (if (isDownloadedLocally) "Remove from device" else "Download")
                     Row(modifier = Modifier.fillMaxWidth().clickable {
                         if (isDownloadedLocally && !isShowItem) {
-                            val file = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "${song.name.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()}.mp3")
-                            if (file.exists()) file.delete()
+                            com.musicplayer.lytrix.playback.DownloadFileHelper.deleteSongFiles(context, song.id, song.name)
+                            context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE).edit().remove("song_${song.id}").apply()
                             Toast.makeText(context, "Removed from device", Toast.LENGTH_SHORT).show()
                         } else {
                             requestDownloadWithAd(context, song.name, isPlaylist = false) {
@@ -344,12 +344,16 @@ fun SharedSongBottomSheet(
             } else {
                 item {
                     Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                        Row(modifier = Modifier.fillMaxWidth().clickable {
-                            onDismiss()
-                        }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Radio, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text("Start radio", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp)
+                        val isJioSaavnItem = song.downloadUrl.isNotBlank() || song.imageUrl.contains("saavn", ignoreCase = true)
+                        if (!isJioSaavnItem) {
+                            Row(modifier = Modifier.fillMaxWidth().clickable {
+                                viewModel.startSongRadio(context, song)
+                                onDismiss()
+                            }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Radio, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Text("Start radio", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp)
+                            }
                         }
                         
                         Row(modifier = Modifier.fillMaxWidth().clickable {
@@ -364,7 +368,6 @@ fun SharedSongBottomSheet(
                             Text("Go to Artist", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp)
                         }
 
-                        val isJioSaavnItem = song.downloadUrl.isNotBlank() || song.imageUrl.contains("saavn", ignoreCase = true)
                         if (!isJioSaavnItem) {
                             Row(modifier = Modifier.fillMaxWidth().clickable {
                                 onDismiss()

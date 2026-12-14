@@ -15,7 +15,17 @@ class DownloadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        ensureForeground()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureForeground()
+        return START_NOT_STICKY
+    }
+
+    private fun ensureForeground() {
         val channelId = "lytrix_download_service"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -38,6 +48,5 @@ class DownloadService : Service() {
         } else {
             startForeground(7001, notification)
         }
-        return START_NOT_STICKY
     }
 }

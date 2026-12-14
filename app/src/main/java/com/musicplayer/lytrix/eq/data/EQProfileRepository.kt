@@ -100,33 +100,37 @@ class EQProfileRepository private constructor(context: Context) {
     }
 
     suspend fun saveProfiles(newProfiles: List<SavedEQProfile>) = withContext(Dispatchers.IO) {
-        val updated = _profiles.value.toMutableList()
-        val activeId = _activeProfile.value?.id
+        synchronized(this@EQProfileRepository) {
+            val updated = _profiles.value.toMutableList()
+            val activeId = _activeProfile.value?.id
 
-        newProfiles.forEach { incoming ->
-            val idx = updated.indexOfFirst { it.id == incoming.id }
-            if (idx >= 0) updated[idx] = incoming else updated.add(incoming)
-            if (incoming.id == activeId) _activeProfile.value = incoming
+            newProfiles.forEach { incoming ->
+                val idx = updated.indexOfFirst { it.id == incoming.id }
+                if (idx >= 0) updated[idx] = incoming else updated.add(incoming)
+                if (incoming.id == activeId) _activeProfile.value = incoming
+            }
+
+            val sorted = updated.sortedByDescending { it.addedTimestamp }
+            prefs.edit().putString(KEY_PROFILES, json.encodeToString(sorted)).apply()
+            _profiles.value = sorted
         }
-
-        val sorted = updated.sortedByDescending { it.addedTimestamp }
-        prefs.edit().putString(KEY_PROFILES, json.encodeToString(sorted)).apply()
-        _profiles.value = sorted
     }
 
     suspend fun deleteProfile(profileId: String) = withContext(Dispatchers.IO) {
-        val updated = _profiles.value.filterNot { it.id == profileId }
-        val editor = prefs.edit().putString(KEY_PROFILES, json.encodeToString(updated))
-        if (_activeProfile.value?.id == profileId) {
-            _activeProfile.value = null
-            editor.remove(KEY_ACTIVE_PROFILE_ID)
-            if (_eqMode.value == EqMode.PROFILE) {
-                _eqMode.value = EqMode.GRAPHIC
-                editor.putString(KEY_EQ_MODE, EqMode.GRAPHIC.name)
+        synchronized(this@EQProfileRepository) {
+            val updated = _profiles.value.filterNot { it.id == profileId }
+            val editor = prefs.edit().putString(KEY_PROFILES, json.encodeToString(updated))
+            if (_activeProfile.value?.id == profileId) {
+                _activeProfile.value = null
+                editor.remove(KEY_ACTIVE_PROFILE_ID)
+                if (_eqMode.value == EqMode.PROFILE) {
+                    _eqMode.value = EqMode.GRAPHIC
+                    editor.putString(KEY_EQ_MODE, EqMode.GRAPHIC.name)
+                }
             }
+            editor.apply()
+            _profiles.value = updated
         }
-        editor.apply()
-        _profiles.value = updated
     }
 
     @Synchronized
@@ -146,6 +150,12 @@ class EQProfileRepository private constructor(context: Context) {
                 prefs.edit()
                     .putString(KEY_ACTIVE_PROFILE_ID, profileId)
                     .putString(KEY_EQ_MODE, EqMode.PROFILE.name)
+                    .apply()
+            } else {
+                _eqMode.value = EqMode.GRAPHIC
+                prefs.edit()
+                    .remove(KEY_ACTIVE_PROFILE_ID)
+                    .putString(KEY_EQ_MODE, EqMode.GRAPHIC.name)
                     .apply()
             }
         }

@@ -45,10 +45,6 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.MyApplication">
 
-        <meta-data
-            android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713"/>
-
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -133,13 +129,19 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
 
-            <!-- Home Screen Widget & Alarm Deep Link Actions -->
+            <!-- Home Screen Widget, Shortcut & Alarm Deep Link Actions -->
             <intent-filter>
                 <action android:name="com.musicplayer.lytrix.action.OPEN_INSIGHTS" />
                 <action android:name="com.musicplayer.lytrix.action.OPEN_PLAYLIST" />
                 <action android:name="com.musicplayer.lytrix.action.TRIGGER_MUSIC_ALARM" />
+                <action android:name="com.musicplayer.lytrix.action.SEARCH" />
+                <action android:name="com.musicplayer.lytrix.action.LIBRARY" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
 
         </activity>
 
@@ -147,6 +149,24 @@
         <activity-alias
             android:name="com.musicplayer.lytrix.launcher.DefaultIconAlias"
             android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_winter"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_winter"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.musicplayer.lytrix.launcher.ClassicIconAlias"
+            android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name"
@@ -157,66 +177,27 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
-            android:name="com.musicplayer.lytrix.launcher.NeonIconAlias"
+            android:name="com.musicplayer.lytrix.launcher.ChristmasIconAlias"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_neon"
+            android:icon="@mipmap/ic_launcher_christmas"
             android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_neon"
+            android:roundIcon="@mipmap/ic_launcher_christmas"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-        </activity-alias>
-
-        <activity-alias
-            android:name="com.musicplayer.lytrix.launcher.MonoIconAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_mono"
-            android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_mono"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity-alias>
-
-        <activity-alias
-            android:name="com.musicplayer.lytrix.launcher.VinylIconAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_vinyl"
-            android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_vinyl"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity-alias>
-
-        <activity-alias
-            android:name="com.musicplayer.lytrix.launcher.SakuraIconAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_sakura"
-            android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_sakura"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <service
@@ -244,6 +225,11 @@
             android:name=".playback.DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".alarm.MusicAlarmService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <service
             android:name=".shazam.MusicRecognizerTileService"
@@ -328,37 +314,47 @@
         </receiver>
 
         <receiver
-            android:name=".alarm.MusicAlarmReceiver"
+            android:name=".receiver.BootCompletedReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="com.musicplayer.lytrix.action.MUSIC_ALARM_TRIGGER" />
-                <action android:name="com.musicplayer.lytrix.action.MUSIC_ALARM_SNOOZE" />
-                <action android:name="com.musicplayer.lytrix.action.MUSIC_ALARM_DISMISS" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".alarm.MusicAlarmReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".backup.ScheduledBackupReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="com.musicplayer.lytrix.action.RUN_AUTO_BACKUP" />
-            </intent-filter>
-        </receiver>
+            android:exported="false" />
 
         <receiver
             android:name=".sync.NewReleaseReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="com.musicplayer.lytrix.action.CHECK_NEW_RELEASES" />
-            </intent-filter>
-        </receiver>
+            android:exported="false" />
 
         <receiver
             android:name=".update.UpdateInstallReceiver"
             android:exported="false" />
+
+        <activity
+            android:name=".ui.crash.CrashActivity"
+            android:exported="false"
+            android:process=":crash"
+            android:theme="@style/Theme.MyApplication" />
+
+        <activity
+            android:name=".ui.crash.CrashLogsActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:process=":crash"
+            android:taskAffinity=""
+            android:theme="@style/Theme.MyApplication">
+            <intent-filter>
+                <action android:name="com.musicplayer.lytrix.action.CRASH_LOGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <provider
             android:name="androidx.core.content.FileProvider"

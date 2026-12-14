@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import com.musicplayer.lytrix.eq.data.FilterType
 import com.musicplayer.lytrix.eq.data.ParametricEQ
 import com.musicplayer.lytrix.eq.data.ParametricEQBand
 import timber.log.Timber
@@ -25,7 +26,10 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
         val filters: Array<BiquadFilter>
     )
 
+    @Volatile
     private var sampleRate = 0
+
+    @Volatile
     private var channelCount = 0
     private var pendingProfile: ParametricEQ? = null
     private var activeParametricEq: ParametricEQ? = null
@@ -60,7 +64,14 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
     private fun buildFilters(bands: List<ParametricEQBand>, rate: Int): Array<BiquadFilter> {
         return bands
             .asSequence()
-            .filter { it.enabled && it.frequency > 0.0 && it.frequency < rate / 2.0 && abs(it.gain) > 0.001 }
+            .filter { band ->
+                band.enabled &&
+                    band.frequency > 0.0 &&
+                    band.frequency < rate / 2.0 &&
+                    (band.filterType == FilterType.LPQ ||
+                        band.filterType == FilterType.HPQ ||
+                        abs(band.gain) > 0.001)
+            }
             .map { band ->
                 BiquadFilter(
                     sampleRate = rate,
@@ -74,6 +85,7 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
             .toTypedArray()
     }
 
+    @Synchronized
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         // Bypass cleanly rather than throwing on unsupported encodings or multi-channel layouts
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 1..2) {
@@ -98,28 +110,30 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
         return inputAudioFormat
     }
 
+    @Synchronized
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
 
         val snapshot = state
+        val ch = channelCount
         val output = replaceOutputBuffer(inputBuffer.remaining())
         inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
         output.order(ByteOrder.LITTLE_ENDIAN)
 
-        if (!snapshot.enabled || snapshot.filters.isEmpty()) {
+        if (!snapshot.enabled || snapshot.filters.isEmpty() || ch !in 1..2) {
             output.put(inputBuffer)
         } else {
-            processAudioBuffer(inputBuffer, output, snapshot)
+            processAudioBuffer(inputBuffer, output, snapshot, ch)
         }
         output.flip()
     }
 
-    private fun processAudioBuffer(input: ByteBuffer, output: ByteBuffer, snapshot: FilterState) {
+    private fun processAudioBuffer(input: ByteBuffer, output: ByteBuffer, snapshot: FilterState, ch: Int) {
         val filters = snapshot.filters
         val preampGain = snapshot.preampGain
-        val frameCount = input.remaining() / (2 * channelCount)
+        val frameCount = input.remaining() / (2 * ch)
 
-        when (channelCount) {
+        when (ch) {
             1 -> {
                 repeat(frameCount) {
                     var sample = input.getShort().toDouble() / 32768.0
@@ -162,6 +176,7 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
         state.filters.forEach { it.reset() }
     }
 
+    @Synchronized
     override fun onReset() {
         sampleRate = 0
         channelCount = 0

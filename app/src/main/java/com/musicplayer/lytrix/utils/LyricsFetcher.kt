@@ -6,15 +6,21 @@ import com.musicplayer.lytrix.model.Song
 import com.musicplayer.lytrix.lyrics.betterlyrics.BetterLyrics
 import com.musicplayer.lytrix.lyrics.kugou.KuGou
 import com.musicplayer.lytrix.lyrics.lrclib.LrcLib
+import com.musicplayer.lytrix.lyrics.lrcred.LrcredLyrics
 import com.musicplayer.lytrix.lyrics.paxsenix.PaxsenixLyrics
 import com.musicplayer.lytrix.lyrics.simpmusic.SimpMusicLyrics
 import com.musicplayer.lytrix.lyrics.unison.Unison
 import com.musicplayer.lytrix.lyrics.youlyplus.YouLyPlus
 import com.musicplayer.lytrix.lyrics.youtube.YouTubeLyrics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.File
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 object LyricsFetcher {
 
     private val lrcCache = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
@@ -74,11 +80,30 @@ object LyricsFetcher {
     val PROVIDER_NAMES = listOf(
         "YouLyPlus",
         "BetterLyrics",
+        "lrc.red",
+        "Unison",
         "SimpMusic",
+        "Paxsenix",
         "YouTube Music",
         "KuGou",
         "LrcLib"
     )
+
+    private fun String.isValidYouTubeVideoId(): Boolean =
+        length == 11 && all { ch -> ch.isLetterOrDigit() || ch == '_' || ch == '-' }
+
+    private fun extractYouTubeVideoId(uriString: String): String {
+        val raw = uriString.trim()
+        if (!raw.contains("youtube.com", ignoreCase = true) && !raw.contains("youtu.be", ignoreCase = true)) {
+            return ""
+        }
+        val candidate = when {
+            raw.contains("v=") -> raw.substringAfter("v=").substringBefore("&").substringBefore("#")
+            raw.contains("youtu.be/") -> raw.substringAfter("youtu.be/").substringBefore("?").substringBefore("#")
+            else -> ""
+        }.trim()
+        return candidate.takeIf { it.isValidYouTubeVideoId() }.orEmpty()
+    }
 
     fun getProviderNames(context: Context): List<String> {
         val list = mutableListOf<String>()
@@ -96,27 +121,32 @@ object LyricsFetcher {
         val providerIndex: Int
     )
 
-    // আমাদের নতুন Dynamic Premium API Engine (Spotify Synced + 6-Layer Fallback)
+    // Dynamic API Engine (Spotify + YouLyPlus + BetterLyrics + lrc.red + Unison + SimpMusic + Paxsenix + YT + KuGou + LrcLib)
     suspend fun fetchLyricsWithResult(context: Context, song: Song, providerIndex: Int = -1): LyricsResult? {
         return withContext(Dispatchers.IO) {
             val title = song.title.trim()
             val artist = song.artist.trim()
             val album = song.album.trim().takeIf { it.isNotBlank() }
             val durationSec = (song.duration / 1000).toInt()
-            val videoId = song.originalId ?: song.uriString.substringAfter("v=").substringBefore("&")
+            val videoId = song.originalId
+                ?.takeIf { !it.startsWith("saavn:", ignoreCase = true) && it.isValidYouTubeVideoId() }
+                ?: extractYouTubeVideoId(song.uriString)
 
             if (title.isBlank()) return@withContext null
 
             val providers = getProviderNames(context)
 
             suspend fun fetchFromIndex(index: Int): String? {
-                try {
+                return try {
                     val providerName = providers.getOrNull(index) ?: return null
                     val result = when (providerName) {
                         "Spotify" -> com.musicplayer.lytrix.spotify.lyrics.SpotifyLyrics.getLyrics(context, song)
-                        "YouLyPlus" -> YouLyPlus.getLyrics(title = title, artist = artist, durationSeconds = durationSec).getOrNull()
-                        "BetterLyrics" -> BetterLyrics.getLyrics(title = title, artist = artist, durationSeconds = durationSec).getOrNull()
-                        "SimpMusic" -> if (videoId.isNotBlank() && videoId.length == 11) SimpMusicLyrics.getLyrics(videoId, durationSec).getOrNull() else null
+                        "YouLyPlus" -> YouLyPlus.getLyrics(title = title, artist = artist, album = album, durationSeconds = durationSec).getOrNull()
+                        "BetterLyrics" -> BetterLyrics.getLyrics(title = title, artist = artist, album = album, durationSeconds = durationSec).getOrNull()
+                        "lrc.red" -> LrcredLyrics.getLyrics(title = title, artist = artist, durationSeconds = durationSec, album = album).getOrNull()
+                        "Unison" -> Unison.getLyrics(videoId = videoId.ifBlank { null }, title = title, artist = artist, album = album, durationSeconds = durationSec).getOrNull()
+                        "SimpMusic" -> if (videoId.isNotBlank()) SimpMusicLyrics.getLyrics(videoId, durationSec).getOrNull() else null
+                        "Paxsenix" -> PaxsenixLyrics.getLyrics(title = title, artist = artist, durationSeconds = durationSec, album = album).getOrNull()
                         "YouTube Music" -> if (videoId.isNotBlank()) YouTubeLyrics.getLyrics(videoId).getOrNull() else null
                         "KuGou" -> KuGou.getLyrics(title = title, artist = artist, duration = durationSec).getOrNull()
                         "LrcLib" -> LrcLib.getLyrics(title = title, artist = artist, duration = if (durationSec > 0) durationSec else -1).getOrNull()
@@ -127,10 +157,12 @@ object LyricsFetcher {
                             Log.d("LYRICS_DEBUG", "[$index-$i] $chunk")
                         }
                     }
-                    return result
+                    result
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    e.printStackTrace()
-                    return null
+                    Log.w("LyricsFetcher", "Provider index=$index failed: ${e.message}")
+                    null
                 }
             }
 
@@ -141,18 +173,58 @@ object LyricsFetcher {
                     LyricsResult(r, providers[providerIndex], providerIndex)
                 } else null
             } else {
-                // 🔥 সব provider সমান্তরালে (parallel) শুরু হবে — priority অনুযায়ী প্রথম যেটা সফল হয় সেটাই নেওয়া হবে
-                val deferreds = (0 until providers.size).map { i -> async { Pair(i, fetchFromIndex(i)) } }
-                var finalResult: LyricsResult? = null
-                for (d in deferreds) {
-                    val (idx, r) = d.await()
-                    if (!r.isNullOrBlank()) {
-                        finalResult = LyricsResult(r, providers[idx], idx)
-                        break
+                // Priority-aware parallel execution with fast fallback window
+                coroutineScope {
+                    val channel = Channel<Pair<Int, String?>>(providers.size)
+                    val jobs = providers.indices.map { i ->
+                        launch {
+                            val res = withTimeoutOrNull(8_000L) { fetchFromIndex(i) }
+                            channel.trySend(i to res)
+                        }
                     }
+
+                    val completed = BooleanArray(providers.size)
+                    val results = arrayOfNulls<String>(providers.size)
+                    var bestIdx = -1
+                    var remaining = providers.size
+                    val graceChannel = Channel<Unit>(1)
+                    var graceLaunched = false
+
+                    try {
+                        while (remaining > 0) {
+                            val shouldBreak = kotlinx.coroutines.selects.select<Boolean> {
+                                channel.onReceive { (idx, res) ->
+                                    completed[idx] = true
+                                    results[idx] = res?.takeIf { it.isNotBlank() }
+                                    remaining--
+                                    bestIdx = results.indexOfFirst { it != null }
+                                    if (bestIdx != -1) {
+                                        val allHigherDone = (0 until bestIdx).all { completed[it] }
+                                        if (allHigherDone) return@onReceive true
+                                        if (!graceLaunched) {
+                                            graceLaunched = true
+                                            launch {
+                                                kotlinx.coroutines.delay(1_500L)
+                                                graceChannel.trySend(Unit)
+                                            }
+                                        }
+                                    }
+                                    false
+                                }
+                                if (graceLaunched) {
+                                    graceChannel.onReceive { true }
+                                }
+                            }
+                            if (shouldBreak) break
+                        }
+                    } finally {
+                        jobs.forEach { it.cancel() }
+                    }
+
+                    if (bestIdx != -1) {
+                        LyricsResult(results[bestIdx]!!, providers[bestIdx], bestIdx)
+                    } else null
                 }
-                deferreds.forEach { it.cancel() }
-                return@withContext finalResult
             }
         }
     }

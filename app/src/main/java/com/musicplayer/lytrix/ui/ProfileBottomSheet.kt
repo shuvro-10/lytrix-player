@@ -36,20 +36,35 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 // ==========================================
-// 🔥 Premium Profile Bottom Sheet v3
+// 🔥 Premium Profile Bottom Sheet v3 (Light + Dark Adaptive)
 // ==========================================
-private val PfBg          = Color(0xFF0F0C22)
-private val PfCard        = Color(0xFF1A1640)
-private val PfCardAlt     = Color(0xFF16122E)
-private val PfBorder      = Color.White.copy(alpha = 0.07f)
-private val PfPurple      = Color(0xFF7C5BF0)
-private val PfPurpleLight = Color(0xFFAA88FF)
-private val PfPink        = Color(0xFFE040FB)
-private val PfGold        = Color(0xFFFFB300)
-private val PfBlue        = Color(0xFF3D5AFE)
-private val PfTeal        = Color(0xFF26C6DA)
-private val PfText        = Color.White
-private val PfSub         = Color.White.copy(alpha = 0.45f)
+private val PfCardDark        = Color(0xFF1A1640)
+private val PfCardAltDark     = Color(0xFF16122E)
+private val PfBorderDark      = Color.White.copy(alpha = 0.07f)
+private val PfPurple          = Color(0xFF7C5BF0)
+private val PfPurpleLightDark = Color(0xFFAA88FF)
+private val PfPink            = Color(0xFFE040FB)
+private val PfGold            = Color(0xFFFFB300)
+private val PfBlue            = Color(0xFF3D5AFE)
+private val PfTeal            = Color(0xFF26C6DA)
+
+private val PfCard: Color
+    @Composable get() = if (com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current) PfCardDark else MaterialTheme.colorScheme.surfaceContainerHigh
+
+private val PfCardAlt: Color
+    @Composable get() = if (com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current) PfCardAltDark else MaterialTheme.colorScheme.surfaceContainer
+
+private val PfBorder: Color
+    @Composable get() = if (com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current) PfBorderDark else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+
+private val PfText: Color
+    @Composable get() = MaterialTheme.colorScheme.onSurface
+
+private val PfSub: Color
+    @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+
+private val PfPurpleLight: Color
+    @Composable get() = if (com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current) PfPurpleLightDark else MaterialTheme.colorScheme.primary
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -236,6 +251,7 @@ private fun ProfileHeaderCard(
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val avatarInnerBg = if (com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current) Color(0xFF1E1A3A) else MaterialTheme.colorScheme.primaryContainer
         // Avatar with sweep-gradient ring
         Box(
             modifier = Modifier
@@ -247,7 +263,7 @@ private fun ProfileHeaderCard(
                 )
                 .padding(3.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF1E1A3A)),
+                .background(avatarInnerBg),
             contentAlignment = Alignment.Center
         ) {
             if (!photoUrl.isNullOrBlank()) {
@@ -462,17 +478,17 @@ private fun PfWaveFooter() {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(36.dp).height(1.dp).background(Color.White.copy(alpha = 0.12f)))
+            Spacer(Modifier.width(36.dp).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)))
             Spacer(Modifier.width(10.dp))
             Text(
                 "LOVE MUSIC  •  SUPPORT US",
-                color = Color.White.copy(alpha = 0.28f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.8.sp
             )
             Spacer(Modifier.width(10.dp))
-            Spacer(Modifier.width(36.dp).height(1.dp).background(Color.White.copy(alpha = 0.12f)))
+            Spacer(Modifier.width(36.dp).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)))
         }
         Spacer(Modifier.height(8.dp))
         Text("❤️", fontSize = 14.sp)

@@ -2,7 +2,10 @@ package com.musicplayer.lytrix.eq.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -18,10 +21,14 @@ import java.util.concurrent.TimeUnit
  */
 class GitHubAutoEqSearch(context: Context) {
 
-    private val entries = mutableListOf<AutoEqEntry>()
+    @Volatile
+    private var entries: List<AutoEqEntry> = emptyList()
+
+    @Volatile
     private var isIndexed = false
 
-    private val rigLookupCache = mutableMapOf<String, Map<String, String>>()
+    private val rigLookupCache = ConcurrentHashMap<String, Map<String, String>>()
+    private val indexMutex = Mutex()
     private val cacheDir = File(context.applicationContext.filesDir, "autoeq_cache")
     private val treeFile = File(cacheDir, "tree.json")
     private val treeTimestampFile = File(cacheDir, "tree_timestamp")
@@ -67,35 +74,39 @@ class GitHubAutoEqSearch(context: Context) {
         if (isIndexed && entries.isNotEmpty() && !forceRefresh) {
             return@withContext true
         }
-        try {
-            cacheDir.mkdirs()
-
-            val treeJson = getCachedOrFetchTree(forceRefresh) ?: return@withContext false
-            val treeResponse = json.decodeFromString<GitHubTreeResponse>(treeJson)
-
-            if (treeResponse.truncated) {
-                Timber.tag(TAG).w("GitHub tree response truncated; partial index loaded")
+        indexMutex.withLock {
+            if (isIndexed && entries.isNotEmpty() && !forceRefresh) {
+                return@withLock true
             }
+            try {
+                cacheDir.mkdirs()
 
-            val eqNodes = treeResponse.tree.filter { node ->
-                node.type == "blob" &&
-                    node.path.startsWith("results/") &&
-                    node.path.endsWith(" ParametricEQ.txt")
+                val treeJson = getCachedOrFetchTree(forceRefresh) ?: return@withLock false
+                val treeResponse = json.decodeFromString<GitHubTreeResponse>(treeJson)
+
+                if (treeResponse.truncated) {
+                    Timber.tag(TAG).w("GitHub tree response truncated; partial index loaded")
+                }
+
+                val eqNodes = treeResponse.tree.filter { node ->
+                    node.type == "blob" &&
+                        node.path.startsWith("results/") &&
+                        node.path.endsWith(" ParametricEQ.txt")
+                }
+
+                val parsed = ArrayList<AutoEqEntry>(eqNodes.size)
+                for (node in eqNodes) {
+                    parseEntryFromPath(node.path)?.let { parsed.add(it) }
+                }
+
+                entries = parsed
+                isIndexed = true
+                Timber.tag(TAG).d("Indexed ${parsed.size} AutoEq entries")
+                parsed.isNotEmpty()
+            } catch (e: Exception) {
+                Timber.tag(TAG).e(e, "Failed to build AutoEq index")
+                false
             }
-
-            val parsed = ArrayList<AutoEqEntry>(eqNodes.size)
-            for (node in eqNodes) {
-                parseEntryFromPath(node.path)?.let { parsed.add(it) }
-            }
-
-            entries.clear()
-            entries.addAll(parsed)
-            isIndexed = true
-            Timber.tag(TAG).d("Indexed ${entries.size} AutoEq entries")
-            entries.isNotEmpty()
-        } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "Failed to build AutoEq index")
-            false
         }
     }
 

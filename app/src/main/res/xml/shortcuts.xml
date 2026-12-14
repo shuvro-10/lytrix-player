@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/shortcut_search"
+        android:shortcutId="search"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="com.musicplayer.lytrix.action.SEARCH"
+            android:targetPackage="com.musicplayer.lytrix"
+            android:targetClass="com.musicplayer.lytrix.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/shortcut_library"
+        android:shortcutId="library"
+        android:shortcutShortLabel="@string/shortcut_library">
+        <intent
+            android:action="com.musicplayer.lytrix.action.LIBRARY"
+            android:targetPackage="com.musicplayer.lytrix"
+            android:targetClass="com.musicplayer.lytrix.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/shortcut_statistics"
+        android:shortcutId="statistics"
+        android:shortcutShortLabel="@string/shortcut_statistics">
+        <intent
+            android:action="com.musicplayer.lytrix.action.OPEN_INSIGHTS"
+            android:targetPackage="com.musicplayer.lytrix"
+            android:targetClass="com.musicplayer.lytrix.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/shortcut_crash_logs"
+        android:shortcutId="crash_logs"
+        android:shortcutShortLabel="@string/shortcut_crash_logs">
+        <intent
+            android:action="com.musicplayer.lytrix.action.CRASH_LOGS"
+            android:targetPackage="com.musicplayer.lytrix"
+            android:targetClass="com.musicplayer.lytrix.ui.crash.CrashLogsActivity" />
+    </shortcut>
+</shortcuts>

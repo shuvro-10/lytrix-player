@@ -199,7 +199,6 @@ fun MeldNowPlayingFullScreen(
     var isLyricsExpanded by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
-    var showArtOptionsDialog by remember { mutableStateOf(false) }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderDragPosition by remember { mutableFloatStateOf(0f) }
     var dragAmountAccumulator by remember { mutableFloatStateOf(0f) }
@@ -241,14 +240,6 @@ fun MeldNowPlayingFullScreen(
     }
     val isYtSong = remember(song.filePath, song.albumArtUriString, song.uriString) {
         com.musicplayer.lytrix.ui.player.isYouTubeSong(song)
-    }
-
-    val albumArtPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.saveCustomAlbumArt(context, song.id, uri)
-        }
     }
 
     val scrollState = rememberScrollState()
@@ -918,7 +909,7 @@ fun MeldNowPlayingFullScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             onClick = { offset ->
-                                if (isAppOnlineSong) {
+                                if (isAppOnlineSong && song.filePath != "ONLINE_RADIO" && song.mediaType != "RADIO") {
                                     val clickedArtist = annotatedArtistString.getStringAnnotations(tag = "ARTIST", start = offset, end = offset).firstOrNull()?.item ?: cleanArtistDisplayName(song.artist)
                                     onClose()
                                     val isAb = song.mediaType == "AUDIOBOOK" || song.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
@@ -952,30 +943,33 @@ fun MeldNowPlayingFullScreen(
                     )
 
                     // Progress Slider & Timestamps
+                    val isRadioTimeline = song.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+                        song.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
                     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                        val effectivePosition = if (isDraggingSlider) sliderDragPosition.toLong() else (draggingPosition ?: currentPosition)
-                        val progressFraction = if (duration > 0) (effectivePosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+                        val effectivePosition = if (isRadioTimeline) 0L else if (isDraggingSlider) sliderDragPosition.toLong() else (draggingPosition ?: currentPosition)
+                        val progressFraction = if (!isRadioTimeline && duration > 0) (effectivePosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
 
                         com.musicplayer.lytrix.ui.component.ABRepeatSeekBarBox(
                             pointA = pointA,
                             pointB = pointB,
-                            durationMs = duration,
+                            durationMs = if (isRadioTimeline) 0L else duration,
                             markerColor = effectiveAccent,
                         ) {
                             Slider(
                                 value = progressFraction,
                                 onValueChange = { frac ->
-                                    if (!isGuest) {
+                                    if (!isGuest && !isRadioTimeline && duration > 0L) {
                                         isDraggingSlider = true
                                         sliderDragPosition = frac * duration
                                     }
                                 },
                                 onValueChangeFinished = {
-                                    if (!isGuest) {
+                                    if (!isGuest && !isRadioTimeline && duration > 0L) {
                                         isDraggingSlider = false
                                         onSeek(sliderDragPosition.toLong())
                                     }
                                 },
+                                enabled = !isGuest && !isRadioTimeline && duration > 0L,
                                 colors = SliderDefaults.colors(
                                     thumbColor = effectiveAccent,
                                     activeTrackColor = effectiveAccent,
@@ -989,18 +983,20 @@ fun MeldNowPlayingFullScreen(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(text = formatMillisToTime(effectivePosition), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.65f))
-                            Text(text = formatMillisToTime(duration), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.65f))
+                            Text(text = if (isRadioTimeline) "LIVE" else formatMillisToTime(effectivePosition), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.65f))
+                            Text(text = if (isRadioTimeline) "RADIO" else formatMillisToTime(duration), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.65f))
                         }
 
-                        com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
-                            pointA = pointA,
-                            pointB = pointB,
-                            accentColor = effectiveAccent,
-                            onSetPointA = { viewModel.setPointA() },
-                            onSetPointB = { viewModel.setPointB() },
-                            onClearAB = { viewModel.clearAB() },
-                        )
+                        if (!isRadioTimeline) {
+                            com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
+                                pointA = pointA,
+                                pointB = pointB,
+                                accentColor = effectiveAccent,
+                                onSetPointA = { viewModel.setPointA() },
+                                onSetPointB = { viewModel.setPointB() },
+                                onClearAB = { viewModel.clearAB() },
+                            )
+                        }
                     }
 
                     // Controls Row (Previous, Play/Pause with text, Next, More options circle)
@@ -1761,7 +1757,7 @@ fun MeldNowPlayingFullScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         onClick = { offset ->
-                            if (isAppOnlineSong) {
+                            if (isAppOnlineSong && song.filePath != "ONLINE_RADIO" && song.mediaType != "RADIO") {
                                 val clickedArtist = annotatedArtistString.getStringAnnotations(tag = "ARTIST", start = offset, end = offset)
                                     .firstOrNull()?.item ?: cleanArtistDisplayName(song.artist)
                                 onClose()
@@ -1840,26 +1836,29 @@ fun MeldNowPlayingFullScreen(
                 val effectivePosition = if (isDraggingSlider) sliderDragPosition.toLong() else (draggingPosition ?: currentPosition)
                 val progressFraction = if (duration > 0) (effectivePosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
 
+                val isRadioTimeline = song.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+                    song.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
                 com.musicplayer.lytrix.ui.component.ABRepeatSeekBarBox(
                     pointA = pointA,
                     pointB = pointB,
-                    durationMs = duration,
+                    durationMs = if (isRadioTimeline) 0L else duration,
                     markerColor = effectiveAccent,
                 ) {
                     Slider(
-                        value = progressFraction,
+                        value = if (isRadioTimeline) 0f else progressFraction,
                         onValueChange = { frac ->
-                            if (!isGuest) {
+                            if (!isGuest && !isRadioTimeline && duration > 0L) {
                                 isDraggingSlider = true
                                 sliderDragPosition = frac * duration
                             }
                         },
                         onValueChangeFinished = {
-                            if (!isGuest) {
+                            if (!isGuest && !isRadioTimeline && duration > 0L) {
                                 isDraggingSlider = false
                                 onSeek(sliderDragPosition.toLong())
                             }
                         },
+                        enabled = !isGuest && !isRadioTimeline && duration > 0L,
                         colors = SliderDefaults.colors(
                             thumbColor = effectiveAccent,
                             activeTrackColor = effectiveAccent,
@@ -1874,27 +1873,29 @@ fun MeldNowPlayingFullScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = formatMillisToTime(effectivePosition),
+                        text = if (isRadioTimeline) "LIVE" else formatMillisToTime(effectivePosition),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color.White.copy(alpha = 0.65f)
                     )
                     Text(
-                        text = formatMillisToTime(duration),
+                        text = if (isRadioTimeline) "RADIO" else formatMillisToTime(duration),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color.White.copy(alpha = 0.65f)
                     )
                 }
 
-                com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
-                    pointA = pointA,
-                    pointB = pointB,
-                    accentColor = effectiveAccent,
-                    onSetPointA = { viewModel.setPointA() },
-                    onSetPointB = { viewModel.setPointB() },
-                    onClearAB = { viewModel.clearAB() },
-                )
+                if (!isRadioTimeline) {
+                    com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
+                        pointA = pointA,
+                        pointB = pointB,
+                        accentColor = effectiveAccent,
+                        onSetPointA = { viewModel.setPointA() },
+                        onSetPointB = { viewModel.setPointB() },
+                        onClearAB = { viewModel.clearAB() },
+                    )
+                }
             }
 
             // ==========================================
@@ -2168,101 +2169,6 @@ fun MeldNowPlayingFullScreen(
     }
     }
 
-    }
-
-    if (showArtOptionsDialog && isLocalSong) {
-        val prefs = context.getSharedPreferences("custom_album_arts", Context.MODE_PRIVATE)
-        val hasCustomArt = prefs.contains(song.id.toString())
-
-        Dialog(onDismissRequest = { showArtOptionsDialog = false }) {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                elevation = CardDefaults.cardElevation(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Album Art Options",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 24.dp)
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(effectiveAccent.copy(alpha = 0.16f))
-                            .clickable {
-                                showArtOptionsDialog = false
-                                albumArtPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            }
-                            .padding(16.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Image,
-                            contentDescription = "Change",
-                            tint = effectiveAccent
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Text(
-                            text = "Change Image",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = effectiveAccent
-                        )
-                    }
-
-                    if (hasCustomArt) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.Red.copy(alpha = 0.12f))
-                                .clickable {
-                                    showArtOptionsDialog = false
-                                    viewModel.removeCustomAlbumArt(context, song.id)
-                                }
-                                .padding(16.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Delete,
-                                contentDescription = "Remove",
-                                tint = Color.Red
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text(
-                                text = "Remove Custom Image",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.Red
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(24.dp))
-                    TextButton(
-                        onClick = { showArtOptionsDialog = false },
-                        modifier = Modifier.align(Alignment.End)
-                    ) {
-                        Text(
-                            text = "Cancel",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
     }
 
     val currentLyricsProviderName by viewModel.currentLyricsProviderName.collectAsState()
@@ -2572,6 +2478,7 @@ fun MeldNowPlayingBelowTheFold(
                             AsyncImage(
                                 model = ImageRequest.Builder(context)
                                     .data(imageModel)
+                                    .size(1080)
                                     .crossfade(true)
                                     .build(),
                                 contentDescription = artistName,
@@ -2742,6 +2649,7 @@ fun MeldNowPlayingBelowTheFold(
                                 AsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(track.thumbnailUrl)
+                                        .size(544)
                                         .crossfade(true)
                                         .build(),
                                     contentDescription = track.title,
@@ -2816,6 +2724,7 @@ fun MeldNowPlayingBelowTheFold(
                                 AsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(track.thumbnailUrl)
+                                        .size(226)
                                         .crossfade(true)
                                         .build(),
                                     contentDescription = track.title,

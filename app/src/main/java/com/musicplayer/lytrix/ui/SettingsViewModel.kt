@@ -366,17 +366,26 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (uid == null) { onError("You must be signed in to sync to cloud!"); return }
         val json = backupData.toString()
         if (json.length > 9_000_000) { onError("Backup too large (${json.length / 1_000_000}MB). Delete some history."); return }
-        val liked = backupData.optJSONObject("online_liked_songs")?.optJSONArray("liked_ids")?.length() ?: 0
-        val pls = backupData.optJSONObject("online_playlists_meta")?.optJSONArray("names")?.length() ?: 0
-        val dl = backupData.optJSONObject("downloaded_meta")?.length() ?: 0
-        if (liked == 0 && pls == 0 && dl == 0) { onError("No data to backup! Save some songs first."); return }
+        val app = getApplication<Application>()
+        val hasAnyBackupContent = hasLocalCloudSyncData(app) ||
+            backupData.has("music_alarm_prefs_json") ||
+            backupData.has("artist_separators_json") ||
+            (backupData.optJSONObject("theme_datastore_prefs")?.length() ?: 0) > 0 ||
+            (backupData.optJSONObject("online_liked_podcasts")?.optJSONArray("liked_ids")?.length() ?: 0) > 0 ||
+            (backupData.optJSONObject("online_liked_audiobooks")?.optJSONArray("liked_ids")?.length() ?: 0) > 0 ||
+            (backupData.optJSONObject("subscribed_podcast_channels_prefs")?.optJSONArray("subscribed_ids")?.length() ?: 0) > 0 ||
+            (backupData.optJSONObject("subscribed_audiobook_authors_prefs")?.optJSONArray("subscribed_ids")?.length() ?: 0) > 0
+        if (!hasAnyBackupContent) {
+            onError("No data to backup! Save some songs or preferences first.")
+            return
+        }
         viewModelScope.launch {
             try {
                 val ref = databaseRef.child("users").child(uid)
-                val old = ref.child("backup_data").get().await().value as? String
-                if (old != null) ref.child("backup_data_prev").setValue(old).await()
-                ref.child("backup_data").setValue(json).await()
-                onSuccess()
+                val ok = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    uploadBackupJsonToCloud(app, ref, backupData, forceUpload = true)
+                }
+                if (ok) onSuccess() else onError("Failed to upload data to cloud.")
             } catch (e: Exception) { onError(e.message ?: "Failed to upload data to cloud.") }
         }
     }
@@ -479,9 +488,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun sendWebhookToMakeCom(plan: String, price: Int, method: String, trxId: String, name: String, email: String) {
+        val webhookUrl = com.musicplayer.lytrix.BuildConfig.MAKE_PAYMENT_WEBHOOK_URL.trim()
+        if (webhookUrl.isEmpty()) return
         Thread {
             try {
-                val url = java.net.URL("https://hook.us2.make.com/h8sp05krctn8dsfvz5a9c4wthy7lq9wi")
+                val url = java.net.URL(webhookUrl)
                 val conn = url.openConnection() as java.net.HttpURLConnection
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")

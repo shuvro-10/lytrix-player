@@ -930,12 +930,12 @@ class PlayerViewModel : ViewModel() {
             if (f != null && f.exists() && f.length() > 0L) return f
         }
         if (song.filePath == "OFFLINE") {
-            val safeName = song.title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-            val coverFile = java.io.File(
-                context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC),
-                "${safeName}_cover.jpg"
+            val coverFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveCoverFile(
+                context,
+                song.originalId ?: song.id.toString(),
+                song.title
             )
-            if (coverFile.exists() && coverFile.length() > 0L) return coverFile
+            if (coverFile != null && coverFile.exists() && coverFile.length() > 0L) return coverFile
         }
         val hash = song.uriString.hashCode()
         if (song.isVideo) {
@@ -1014,6 +1014,7 @@ class PlayerViewModel : ViewModel() {
             .setTitle(song.title)
             .setArtist(song.artist)
             .setAlbumTitle(song.album)
+            .setExtras(com.musicplayer.lytrix.service.NotificationLikeHelper.buildMetadataExtras(song))
         val raw = song.albumArtUriString
         if (!raw.isNullOrBlank() && !raw.startsWith("file://")) {
             builder.setArtworkUri(android.net.Uri.parse(raw))
@@ -1030,6 +1031,7 @@ class PlayerViewModel : ViewModel() {
             .setTitle(song.title)
             .setArtist(song.artist)
             .setAlbumTitle(song.album)
+            .setExtras(com.musicplayer.lytrix.service.NotificationLikeHelper.buildMetadataExtras(song))
         val safeUri = getSafeArtworkUri(song)
         if (safeUri != null) {
             builder.setArtworkUri(safeUri)
@@ -1435,6 +1437,40 @@ class PlayerViewModel : ViewModel() {
         )
         controllerFuture = MediaController.Builder(applicationContext, sessionToken).buildAsync()
         val future = controllerFuture ?: return
+        com.musicplayer.lytrix.service.PlaybackService.onExternalVideoPlayPause = { play ->
+            viewModelScope.launch(Dispatchers.Main.immediate) {
+                if (_isVideoModeActive.value) {
+                    setVideoPlayIntent(play)
+                }
+            }
+        }
+        com.musicplayer.lytrix.service.PlaybackService.onExternalVideoSeek = { posMs ->
+            viewModelScope.launch(Dispatchers.Main.immediate) {
+                if (_isVideoModeActive.value) {
+                    _currentPosition.value = posMs.coerceAtLeast(0L)
+                }
+            }
+        }
+        com.musicplayer.lytrix.service.PlaybackService.onExternalVideoSkip = { forward ->
+            viewModelScope.launch(Dispatchers.Main.immediate) {
+                skipInQueue(forward = forward)
+            }
+        }
+        com.musicplayer.lytrix.service.PlaybackService.onExternalVideoExitToAudio = { index, posMs ->
+            viewModelScope.launch(Dispatchers.Main.immediate) {
+                com.musicplayer.lytrix.service.PlaybackService.exit1to1VideoAudioMode()
+                com.musicplayer.lytrix.service.PlaybackService.updateServiceVideoMetadata(false, null)
+                com.musicplayer.lytrix.service.PlaybackService.serviceVideoTrackDisabledInBackground = false
+                isVideoTrackDisabledInBackground = false
+                releaseVideoPlayer()
+                _currentPosition.value = posMs.coerceAtLeast(0L)
+                mediaController?.let { c ->
+                    c.seekTo(index, posMs.coerceAtLeast(0L))
+                    c.play()
+                    _isPlaying.value = true
+                }
+            }
+        }
         future.addListener({
             try {
                 val controller = future.get()
@@ -1458,11 +1494,7 @@ class PlayerViewModel : ViewModel() {
                             val current = _currentSong.value
                             val is16x9 = current != null && isSong16by9(current)
                             if (!is16x9) {
-                                // শুধুমাত্র ১:১ ভিডিও মোডে যেখানে ভিডিও প্লেয়ার সাউন্ড প্লে করছে
-                                if (isPlaying) {
-                                    controller.pause()
-                                    setVideoPlayIntent(true)
-                                }
+                                // 1:1 video mode: PlaybackService handles mainPlayer pause & MediaSession bridge directly
                                 return
                             }
                         }
@@ -1483,10 +1515,25 @@ class PlayerViewModel : ViewModel() {
                             metroSleepTimer.onEndOfMediaItem()
                         }
                         lastCountedSongId = null
+                        val was1to1VideoPlaying = _isVideoModeActive.value &&
+                            (_isPlaying.value || videoPlayer?.playWhenReady == true) &&
+                            (_currentSong.value?.let { !isSong16by9(it) } == true)
+                        com.musicplayer.lytrix.service.PlaybackService.exit1to1VideoAudioMode()
+                        com.musicplayer.lytrix.service.PlaybackService.updateServiceVideoMetadata(false, null)
+                        com.musicplayer.lytrix.service.PlaybackService.serviceVideoTrackDisabledInBackground = false
+                        isVideoTrackDisabledInBackground = false
                         _isVideoModeActive.value = false
                         _isVideoHandoffPending.value = false
                         cancelVideoHandoff()
                         releaseVideoPlayer()
+                        _currentPosition.value = controller.currentPosition.coerceAtLeast(0L)
+                        _duration.value = controller.duration.takeIf {
+                            it != androidx.media3.common.C.TIME_UNSET && it > 0L
+                        } ?: 0L
+                        if (was1to1VideoPlaying && !controller.playWhenReady) {
+                            controller.play()
+                            _isPlaying.value = true
+                        }
                         syncCurrentMediaItem(controller)
                         if (!isRemoteApplyActive()) {
                             forceSyncToMetro(PlaybackActions.CHANGE_TRACK)
@@ -1549,6 +1596,8 @@ class PlayerViewModel : ViewModel() {
                     }
 
                     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                        val cur = _currentSong.value
+                        if (_isVideoModeActive.value && cur != null && !isSong16by9(cur)) return
                         if (!isRemoteApplyActive() && reason == Player.DISCONTINUITY_REASON_SEEK) {
                             forceSyncToMetro(PlaybackActions.SEEK)
                         }
@@ -1754,28 +1803,85 @@ class PlayerViewModel : ViewModel() {
 
         val currentMediaId = controller.currentMediaItem?.mediaId
         val previousSongId = _currentSong.value?.id
+        val currentMediaItem = controller.currentMediaItem
+        val currentExtras = currentMediaItem?.mediaMetadata?.extras
+        val isActiveMediaRadio = currentExtras?.getString(com.musicplayer.lytrix.service.NotificationLikeHelper.EXTRA_MEDIA_TYPE) ==
+            com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE ||
+            currentExtras?.getString(com.musicplayer.lytrix.service.NotificationLikeHelper.EXTRA_FILE_PATH) ==
+            com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH
         val song = _currentQueueList.value.find { it.id.toString() == currentMediaId }
-            ?: _songsList.value.find { it.id.toString() == currentMediaId }
+            ?: if (isActiveMediaRadio && currentMediaItem != null) {
+                buildSongFromRadioMediaItem(currentMediaItem)
+            } else if (isActiveMediaRadio) {
+                null
+            } else {
+                _songsList.value.find { it.id.toString() == currentMediaId }
+            }
+        val isColdReattachToServiceVideo = previousSongId == null &&
+            song != null &&
+            com.musicplayer.lytrix.service.PlaybackService.canReattachActiveVideoForSong(song.id)
+
         if (song?.id != previousSongId) {
             clearAB()
             lastAudioDurationBeforeVideoMs = 0L
             clearNowPlayingRecommendations()
-            if (_isVideoModeActive.value) {
-                _isVideoModeActive.value = false
+            if (isColdReattachToServiceVideo && song != null) {
+                val ctx = appContext
+                val vp = ctx?.let { getOrCreateVideoPlayer(it) }
+                    ?: com.musicplayer.lytrix.service.PlaybackService.activeVideoPlayerRef
+                videoPlayer = vp
+                preWarmedSongId = song.id
+                preWarmedQuality = _videoQualityPref.value
+                isVideoTrackDisabledInBackground =
+                    com.musicplayer.lytrix.service.PlaybackService.serviceVideoTrackDisabledInBackground
+                _isVideoModeActive.value = true
+                userPreferredVideoMode = true
+                _isVideoPlayerReady.value = vp?.playbackState == androidx.media3.common.Player.STATE_READY
+                if (vp != null && !isSong16by9(song)) {
+                    pendingVideoPlayWhenReady = vp.playWhenReady
+                    _isPlaying.value = vp.playWhenReady &&
+                        vp.playbackState != androidx.media3.common.Player.STATE_ENDED
+                    _currentPosition.value = vp.currentPosition.coerceAtLeast(0L)
+                    if (vp.duration > 0L) _duration.value = vp.duration
+                } else {
+                    _currentPosition.value = controller.currentPosition.coerceAtLeast(0L)
+                    _isPlaying.value = controller.isPlaying || controller.playWhenReady
+                }
+                updateCurrentSongAlbumState(song)
+            } else {
+                isVideoTrackDisabledInBackground = false
+                com.musicplayer.lytrix.service.PlaybackService.serviceVideoTrackDisabledInBackground = false
+                com.musicplayer.lytrix.service.PlaybackService.updateServiceVideoMetadata(false, null)
+                if (_isVideoModeActive.value) {
+                    _isVideoModeActive.value = false
+                }
+                _isVideoPlayerReady.value = false
+                preWarmedSongId = null
+                preWarmedQuality = null
+                pendingVideoSeekMs = null
+                pendingVideoPlayWhenReady = null
+                preWarmJob?.cancel()
+                videoPlayer?.stop()
+                videoPlayer?.clearMediaItems()
+                _currentPosition.value = controller.currentPosition.coerceAtLeast(0L)
+                _isPlaying.value = controller.isPlaying || controller.playWhenReady
+                updateCurrentSongAlbumState(song)
             }
-            _isVideoPlayerReady.value = false
-            preWarmedSongId = null
-            preWarmedQuality = null
-            pendingVideoSeekMs = null
-            pendingVideoPlayWhenReady = null
-            preWarmJob?.cancel()
-            videoPlayer?.stop()
-            videoPlayer?.clearMediaItems()
-            updateCurrentSongAlbumState(song)
+        }
+        if (song != null && (song.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+                song.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true))
+        ) {
+            ensureLiveRadioObserversStarted()
+            val uuid = song.originalId?.takeIf { it.isNotBlank() }
+            if (song.id != previousSongId || _currentLiveRadioStation.value?.uuid != uuid) {
+                onLiveRadioQueueItemActivated(song)
+            }
         }
         _currentSong.value = song
         updateAudioQualityFromController(controller)
-        _duration.value = controller.duration.coerceAtLeast(0)
+        if (!isColdReattachToServiceVideo || (song != null && isSong16by9(song))) {
+            _duration.value = controller.duration.coerceAtLeast(0)
+        }
         val context = appContext ?: return
         currentMediaId?.let { mediaId ->
             val prefs = context.getSharedPreferences("playback_prefs", Context.MODE_PRIVATE)
@@ -1789,7 +1895,10 @@ class PlayerViewModel : ViewModel() {
         song?.let { songItem ->
             extractColorsAndAccent(context, songItem)
             checkAndIncrementPlayCount(controller)
-            preWarmVideoIfEligible(context, songItem) // 🔥 নতুন লাইন
+            if (!isColdReattachToServiceVideo) {
+                preWarmVideoIfEligible(context, songItem) // 🔥 নতুন লাইন
+                maybeAutoContinueVideoMode(context, songItem)
+            }
             if (songItem.isVideo || songItem.filePath == "OFFLINE" || songItem.albumArtUriString?.startsWith("file://") == true) {
                 viewModelScope.launch(Dispatchers.IO) {
                     if (songItem.isVideo) {
@@ -2034,6 +2143,22 @@ class PlayerViewModel : ViewModel() {
         }
     }
 
+    fun removeQueueItem(songId: Long): Boolean {
+        if (shouldBlockGuestPlayback()) return false
+        val controller = mediaController ?: return false
+        if (songId == _currentSong.value?.id) return false
+        val items = _currentQueueList.value.toMutableList()
+        if (items.size <= 1) return false
+        val idx = items.indexOfFirst { it.id == songId }
+        if (idx !in items.indices) return false
+        items.removeAt(idx)
+        _currentQueueList.value = items
+        if (idx in 0 until controller.mediaItemCount) {
+            controller.removeMediaItem(idx)
+        }
+        return true
+    }
+
     private var lastSentQueueList: List<Song> = emptyList()
 
     fun playSong(song: Song, contextList: List<Song>? = null, initialPositionMs: Long? = null) {
@@ -2051,6 +2176,13 @@ class PlayerViewModel : ViewModel() {
         }
 
         // 🔥 Reset video states completely on any song change!
+        if (song.filePath != com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH) {
+            liveRadioRecoveryJob?.cancel()
+            _currentLiveRadioStation.value = null
+            _liveRadioNowPlaying.value = ""
+        }
+        com.musicplayer.lytrix.service.PlaybackService.exit1to1VideoAudioMode()
+        isVideoTrackDisabledInBackground = false
         _isVideoModeActive.value = false
         _isVideoHandoffPending.value = false
         cancelVideoHandoff()
@@ -2110,6 +2242,7 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun dismissPlayer() {
+        userPreferredVideoMode = false
         val controller = mediaController
         try {
             controller?.pause()
@@ -2153,43 +2286,51 @@ class PlayerViewModel : ViewModel() {
         forceSyncToFirebase(isAutoPeriodic = false)
     }
 
-    fun skipNext() {
+    /** Tears down any active video session and skips forward or backward cleanly on audio. */
+    private fun skipInQueue(forward: Boolean) {
         if (shouldBlockGuestPlayback()) {
             Toast.makeText(appContext ?: com.musicplayer.lytrix.LytrixApplication.instance, "Only the host can control playback in Listen Together", Toast.LENGTH_SHORT).show()
             return
         }
+        val shouldKeepPlaying = (_isVideoModeActive.value || _isVideoHandoffPending.value) &&
+            (_isPlaying.value || videoPlayer?.playWhenReady == true || mediaController?.playWhenReady == true)
+        com.musicplayer.lytrix.service.PlaybackService.exit1to1VideoAudioMode()
+        isVideoTrackDisabledInBackground = false
         _isVideoModeActive.value = false
         _isVideoHandoffPending.value = false
         cancelVideoHandoff()
         releaseVideoPlayer()
+        _currentPosition.value = 0L
+        _duration.value = 0L
         clearNowPlayingRecommendations()
         val controller = mediaController ?: return
-        if (controller.hasNextMediaItem()) {
-            controller.seekToNext()
+        if (forward) {
+            if (controller.hasNextMediaItem()) {
+                controller.seekToNext()
+            } else {
+                controller.seekTo(0, 0)
+            }
         } else {
-            controller.seekTo(0, 0)
-        }
-    }
-
-    fun skipPrevious() {
-        if (shouldBlockGuestPlayback()) {
-            Toast.makeText(appContext ?: com.musicplayer.lytrix.LytrixApplication.instance, "Only the host can control playback in Listen Together", Toast.LENGTH_SHORT).show()
-            return
-        }
-        _isVideoModeActive.value = false
-        _isVideoHandoffPending.value = false
-        cancelVideoHandoff()
-        releaseVideoPlayer()
-        clearNowPlayingRecommendations()
-        val controller = mediaController ?: return
-        if (controller.hasPreviousMediaItem()) {
-            controller.seekToPrevious()
-        } else {
-            if (controller.mediaItemCount > 0) {
+            if (controller.hasPreviousMediaItem()) {
+                controller.seekToPrevious()
+            } else if (controller.mediaItemCount > 0) {
                 controller.seekTo(controller.mediaItemCount - 1, 0)
             }
         }
+        if (shouldKeepPlaying) {
+            // In 1:1 video mode the audio controller was paused while videoPlayer played sound;
+            // explicitly resume audio playback so the next/previous track never stalls paused.
+            if (controller.volume <= 0.01f && com.musicplayer.lytrix.service.PlaybackService.sleepTimerGain > 0.05f) {
+                controller.volume = com.musicplayer.lytrix.service.PlaybackService.sleepTimerGain
+            }
+            controller.play()
+            _isPlaying.value = true
+        }
     }
+
+    fun skipNext() = skipInQueue(forward = true)
+
+    fun skipPrevious() = skipInQueue(forward = false)
 
     fun seekTo(positionMs: Long) {
         if (shouldBlockGuestPlayback()) {
@@ -2237,14 +2378,19 @@ class PlayerViewModel : ViewModel() {
                 ?.unregisterOnSharedPreferenceChangeListener(listener)
         }
         onlineLikedPrefsListener = null
-        releaseVideoPlayer() // 🔥 নতুন লাইন
+        com.musicplayer.lytrix.service.PlaybackService.clearExternalVideoCallbacks()
+        if (com.musicplayer.lytrix.service.PlaybackService.isServiceKeepingVideoAlive()) {
+            // Preserve background video playback across Activity reclamation (e.g. heavy gaming)
+            detachViewModelVideoListener()
+        } else {
+            releaseVideoPlayer()
+        }
         try {
-            if (metroManager.connectionState.value == com.musicplayer.lytrix.listentogether.metro.MetroConnectionState.CONNECTED) {
-                metroManager.client.disconnect()
-            }
+            metroManager.shutdown()
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        runCatching { metroSleepTimer.onDestroy() }
         try {
             controllerFuture?.let { MediaController.releaseFuture(it) }
         } catch (e: IllegalArgumentException) {
@@ -2678,13 +2824,47 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun syncOnlineLikedState(context: Context) {
-        val prefName = getLikedPrefsNameForSong(_currentSong.value)
+        val current = _currentSong.value
+        val isRadio = current?.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+            _currentMediaCategory.value.equals("RADIO", ignoreCase = true)
+        if (isRadio) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val favIds = runCatching {
+                    liveRadioRepository.favorites().mapTo(hashSetOf()) { it.uuid }
+                }.getOrDefault(emptySet())
+                withContext(Dispatchers.Main) {
+                    _onlineLikedIds.value = favIds
+                }
+            }
+            return
+        }
+        val prefName = getLikedPrefsNameForSong(current)
         val prefs = context.applicationContext.getSharedPreferences(prefName, Context.MODE_PRIVATE)
         _onlineLikedIds.value = prefs.getStringSet("liked_ids", emptySet())?.toSet() ?: emptySet()
     }
 
+    private var radioFavoritesObserverStarted = false
+
     private fun initOnlineLikedObserver(context: Context) {
         syncOnlineLikedState(context)
+        if (!radioFavoritesObserverStarted) {
+            radioFavoritesObserverStarted = true
+            viewModelScope.launch {
+                liveRadioRepository.observeFavorites().collect { favorites ->
+                    val current = _currentSong.value
+                    val isRadio = current?.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+                        current?.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true) ||
+                        _currentMediaCategory.value.equals("RADIO", ignoreCase = true)
+                    if (isRadio) {
+                        _onlineLikedIds.value = favorites.mapTo(hashSetOf()) { it.uuid }
+                        com.musicplayer.lytrix.service.PlaybackService.notifyFavoriteStateChanged()
+                        appContext?.let { ctx ->
+                            com.musicplayer.lytrix.widget.LytrixWidgetUpdater.scheduleUpdate(ctx, immediate = true)
+                        }
+                    }
+                }
+            }
+        }
         if (onlineLikedPrefsListener == null) {
             val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
                 if (key == "liked_ids") {
@@ -2706,6 +2886,51 @@ class PlayerViewModel : ViewModel() {
         val currentSongPlay = _currentSong.value?.takeIf { it.id == songId } ?: _songsList.value.find { it.id == songId } ?: _currentSong.value ?: return
         val isCloudSong = isSongOnline(currentSongPlay)
         if (isCloudSong) {
+            val isRadio = currentSongPlay.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+                currentSongPlay.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
+            if (isRadio) {
+                val uuid = currentSongPlay.originalId?.ifBlank { null } ?: onlineLikeKey(currentSongPlay)
+                val safeRemoteArt = currentSongPlay.albumArtUriString
+                    ?.takeUnless { it.startsWith("file://", ignoreCase = true) || it.startsWith("content://", ignoreCase = true) }
+                    ?.takeIf(com.musicplayer.lytrix.feature.radio.RadioUrlPolicy::isAllowed)
+                    .orEmpty()
+                val cachedStation = _currentLiveRadioStation.value?.takeIf { it.uuid.equals(uuid, ignoreCase = true) }
+                    ?: liveRadioQueueStations[uuid]
+                viewModelScope.launch {
+                    val existingSaved = withContext(Dispatchers.IO) {
+                        liveRadioRepository.favorites().firstOrNull { it.uuid.equals(uuid, ignoreCase = true) }
+                            ?: liveRadioRepository.recent().firstOrNull { it.uuid.equals(uuid, ignoreCase = true) }
+                    }
+                    val station = cachedStation ?: existingSaved ?: com.musicplayer.lytrix.feature.radio.RadioStation(
+                        uuid = uuid,
+                        name = currentSongPlay.title,
+                        streamUrl = currentSongPlay.uriString,
+                        resolvedStreamUrl = currentSongPlay.uriString,
+                        faviconUrl = safeRemoteArt,
+                        homepageUrl = "",
+                        country = currentSongPlay.artist,
+                        countryCode = currentSongPlay.channelId.orEmpty(),
+                        language = "",
+                        tags = emptyList(),
+                        codec = "",
+                        bitrateKbps = 0,
+                        votes = 0,
+                        clickCount = 0,
+                        lastCheckOk = true,
+                    )
+                    val isCurrentlyFav = _onlineLikedIds.value.any { it.equals(uuid, ignoreCase = true) }
+                    val updated = liveRadioRepository.setFavorite(station, !isCurrentlyFav)
+                    _onlineLikedIds.value = updated.mapTo(hashSetOf()) { it.uuid }
+                    com.musicplayer.lytrix.service.PlaybackService.notifyFavoriteStateChanged()
+                    com.musicplayer.lytrix.widget.LytrixWidgetUpdater.scheduleUpdate(context, immediate = true)
+                    Toast.makeText(
+                        context,
+                        if (!isCurrentlyFav) "Saved to Favorite Stations" else "Removed from Favorite Stations",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return
+            }
             val targetPref = getLikedPrefsNameForSong(currentSongPlay)
             val prefs = context.getSharedPreferences(targetPref, Context.MODE_PRIVATE)
             val oldSet = prefs.getStringSet("liked_ids", emptySet()) ?: emptySet()
@@ -2757,6 +2982,7 @@ class PlayerViewModel : ViewModel() {
             Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
             performSilentSync(context)
             com.musicplayer.lytrix.widget.LytrixWidgetUpdater.scheduleUpdate(context, immediate = true)
+            com.musicplayer.lytrix.service.PlaybackService.notifyFavoriteStateChanged()
         } else {
             // যদি লোকাল গান হয়, তবে আগের মতোই লোকাল ডাটাবেসে সেভ হবে
             viewModelScope.launch(Dispatchers.IO) {
@@ -2773,6 +2999,9 @@ class PlayerViewModel : ViewModel() {
                     )
                 }
                 com.musicplayer.lytrix.widget.LytrixWidgetUpdater.scheduleUpdate(context, immediate = true)
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    com.musicplayer.lytrix.service.PlaybackService.notifyFavoriteStateChanged()
+                }
             }
         }
     }
@@ -3313,13 +3542,12 @@ class PlayerViewModel : ViewModel() {
         var finalUri = this.downloadUrl
         var isOffline = false
         if (context != null) {
-            // 🔥 Magic Fix: Use safeName to detect offline playback!
-            val safeName = this.name.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-            val localFile = java.io.File(
-                context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC),
-                "$safeName.mp3"
+            val localFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(
+                context,
+                this.id,
+                this.name
             )
-            if (localFile.exists()) {
+            if (localFile != null && localFile.exists()) {
                 finalUri = "file://" + localFile.absolutePath
                 isOffline = true
             }
@@ -3584,7 +3812,7 @@ class PlayerViewModel : ViewModel() {
         )
     }
 
-    private fun saveToContinueListening(ep: com.musicplayer.lytrix.PodcastEpisode, isAudiobook: Boolean) {
+    fun saveToContinueListening(ep: com.musicplayer.lytrix.PodcastEpisode, isAudiobook: Boolean) {
         val ctx = appContext ?: return
         try {
             val prefName = if (isAudiobook) "online_ab_Continue Listening" else "online_podcast_Continue Listening"
@@ -3603,6 +3831,324 @@ class PlayerViewModel : ViewModel() {
             }
             prefs.edit().putString(ep.id, json.toString()).apply()
         } catch (_: Exception) {}
+    }
+
+    private val liveRadioRepository by lazy {
+        com.musicplayer.lytrix.feature.radio.RadioRepository(
+            appContext ?: com.musicplayer.lytrix.LytrixApplication.instance
+        )
+    }
+    private val _currentLiveRadioStation = MutableStateFlow<com.musicplayer.lytrix.feature.radio.RadioStation?>(null)
+    val currentLiveRadioStation: StateFlow<com.musicplayer.lytrix.feature.radio.RadioStation?> = _currentLiveRadioStation.asStateFlow()
+    private val _liveRadioNowPlaying = MutableStateFlow("")
+    val liveRadioNowPlaying: StateFlow<String> = _liveRadioNowPlaying.asStateFlow()
+
+    private var liveRadioRecoveryJob: Job? = null
+    private var liveRadioArtworkJob: Job? = null
+    private var liveRadioStationLookupJob: Job? = null
+    private var liveRadioMetadataCollectorStarted = false
+    private var liveRadioRecoveryAttempt = 0
+    private var liveRadioSessionRecoveries = 0
+    private var liveRadioUsingSiblings = false
+    private var liveRadioTriedStreams: Set<String> = emptySet()
+    private var liveRadioSiblingStreams: List<String>? = null
+    private val liveRadioQueueStations = mutableMapOf<String, com.musicplayer.lytrix.feature.radio.RadioStation>()
+
+    private fun ensureLiveRadioObserversStarted() {
+        if (liveRadioMetadataCollectorStarted) return
+        liveRadioMetadataCollectorStarted = true
+        viewModelScope.launch {
+            com.musicplayer.lytrix.service.PlaybackService.liveRadioMetadataFlow.collect { metadata ->
+                val station = _currentLiveRadioStation.value
+                val text = if (station == null) {
+                    ""
+                } else {
+                    com.musicplayer.lytrix.feature.radio.liveRadioNowPlaying(
+                        metadata = metadata,
+                        stationName = station.name
+                    )
+                }
+                _liveRadioNowPlaying.value = text
+                if (station != null && text.isNotBlank() && _currentSong.value?.originalId == station.uuid) {
+                    _currentSong.value = _currentSong.value?.copy(artist = text)
+                }
+            }
+        }
+        com.musicplayer.lytrix.service.PlaybackService.onRadioPlaybackError = { mediaId, failedUrl, errMsg ->
+            handleLiveRadioPlaybackError(mediaId, failedUrl, errMsg)
+        }
+    }
+
+    fun playLiveRadioStation(
+        station: com.musicplayer.lytrix.feature.radio.RadioStation,
+        queueStations: List<com.musicplayer.lytrix.feature.radio.RadioStation> = emptyList()
+    ) {
+        ensureLiveRadioObserversStarted()
+        val stream = station.preferredStreamUrl
+        if (stream.isBlank()) {
+            appContext?.let { Toast.makeText(it, "No valid stream URL for ${station.name}", Toast.LENGTH_SHORT).show() }
+            return
+        }
+        liveRadioRecoveryJob?.cancel()
+        liveRadioArtworkJob?.cancel()
+        liveRadioStationLookupJob?.cancel()
+        liveRadioRecoveryAttempt = 0
+        liveRadioSessionRecoveries = 0
+        liveRadioUsingSiblings = false
+        liveRadioTriedStreams = setOfNotNull(
+            station.preferredStreamUrl.takeIf { it.isNotBlank() },
+            station.alternateStreamUrl.takeIf { it.isNotBlank() }
+        )
+        liveRadioSiblingStreams = null
+        _currentLiveRadioStation.value = station
+        _liveRadioNowPlaying.value = ""
+        setMediaCategory("RADIO")
+
+        val orderedStations = (listOf(station) + queueStations.filter { it.uuid != station.uuid && it.preferredStreamUrl.isNotBlank() })
+            .distinctBy { it.uuid }
+            .take(30)
+        liveRadioQueueStations.clear()
+        orderedStations.forEach { st -> liveRadioQueueStations[st.uuid] = st }
+        val appSongs = orderedStations.map { st ->
+            val cachedArt = com.musicplayer.lytrix.feature.radio.LiveRadioArtworkResolver.cachedArtworkFor(st).orEmpty()
+            st.toLytrixSong(artwork = cachedArt)
+        }
+        val songToPlay = appSongs.first()
+        // Force fresh queue so stale queues can never match hash/count
+        lastSentQueueList = emptyList()
+        playSong(songToPlay, appSongs)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { liveRadioRepository.recordRecent(station) }
+            if (!station.isCustom) {
+                runCatching { liveRadioRepository.recordClick(station.uuid) }
+            }
+        }
+        resolveAndApplyRadioArtwork(station, songToPlay.id)
+    }
+
+    private fun buildSongFromRadioMediaItem(item: androidx.media3.common.MediaItem): Song {
+        val extras = item.mediaMetadata.extras
+        val id = extras?.getLong(com.musicplayer.lytrix.service.NotificationLikeHelper.EXTRA_SONG_ID, 0L)
+            ?.takeIf { it != 0L }
+            ?: item.mediaId.toLongOrNull()
+            ?: com.musicplayer.lytrix.feature.radio.radioStationSongId(item.mediaId)
+        val uri = extras?.getString(com.musicplayer.lytrix.service.NotificationLikeHelper.EXTRA_URI)
+            ?: item.localConfiguration?.uri?.toString().orEmpty()
+        val art = extras?.getString(com.musicplayer.lytrix.service.NotificationLikeHelper.EXTRA_ARTWORK)
+            ?: item.mediaMetadata.artworkUri?.toString()
+        val originalId = extras?.getString(com.musicplayer.lytrix.service.NotificationLikeHelper.EXTRA_ORIGINAL_ID)
+            ?.takeIf { it.isNotBlank() }
+        val channelId = extras?.getString(com.musicplayer.lytrix.service.NotificationLikeHelper.EXTRA_CHANNEL_ID)
+            ?.takeIf { it.isNotBlank() }
+        return Song(
+            id = id,
+            title = item.mediaMetadata.title?.toString()?.ifBlank { "Live Radio" } ?: "Live Radio",
+            artist = item.mediaMetadata.artist?.toString().orEmpty().ifBlank { com.musicplayer.lytrix.feature.radio.LIVE_RADIO_SOURCE },
+            album = extras?.getString(com.musicplayer.lytrix.service.NotificationLikeHelper.EXTRA_ALBUM)
+                ?: item.mediaMetadata.albumTitle?.toString()
+                ?: com.musicplayer.lytrix.feature.radio.LIVE_RADIO_SOURCE,
+            duration = 0L,
+            uriString = uri,
+            filePath = com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH,
+            albumArtUriString = art,
+            isVideo = false,
+            hasLyrics = false,
+            originalId = originalId,
+            channelId = channelId,
+            mediaType = com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE
+        )
+    }
+
+    private fun synthesizeRadioStationFromSong(song: Song): com.musicplayer.lytrix.feature.radio.RadioStation {
+        val safeRemoteArt = song.albumArtUriString
+            ?.takeUnless { it.startsWith("file://", ignoreCase = true) || it.startsWith("content://", ignoreCase = true) }
+            ?.takeIf(com.musicplayer.lytrix.feature.radio.RadioUrlPolicy::isAllowed)
+            .orEmpty()
+        return com.musicplayer.lytrix.feature.radio.RadioStation(
+            uuid = song.originalId?.ifBlank { null } ?: song.id.toString(),
+            name = song.title.ifBlank { "Live Radio" },
+            streamUrl = song.uriString,
+            resolvedStreamUrl = song.uriString,
+            faviconUrl = safeRemoteArt,
+            homepageUrl = "",
+            country = song.artist,
+            countryCode = song.channelId.orEmpty(),
+            language = "",
+            tags = emptyList(),
+            codec = "",
+            bitrateKbps = 0,
+            votes = 0,
+            clickCount = 0,
+            lastCheckOk = true
+        )
+    }
+
+    private fun onLiveRadioQueueItemActivated(song: Song) {
+        val uuid = song.originalId?.takeIf { it.isNotBlank() } ?: song.id.toString()
+        val cached = liveRadioQueueStations[uuid]
+        val station = cached ?: synthesizeRadioStationFromSong(song)
+        val sameStation = _currentLiveRadioStation.value?.uuid == station.uuid
+        if (sameStation) return
+
+        liveRadioRecoveryJob?.cancel()
+        liveRadioArtworkJob?.cancel()
+        liveRadioStationLookupJob?.cancel()
+        liveRadioRecoveryAttempt = 0
+        liveRadioSessionRecoveries = 0
+        liveRadioUsingSiblings = false
+        liveRadioSiblingStreams = null
+        liveRadioTriedStreams = setOfNotNull(
+            station.preferredStreamUrl.takeIf { it.isNotBlank() },
+            station.alternateStreamUrl.takeIf { it.isNotBlank() },
+            song.uriString.takeIf { it.isNotBlank() }
+        )
+        _currentLiveRadioStation.value = station
+        _liveRadioNowPlaying.value = ""
+        setMediaCategory("RADIO")
+
+        if (cached == null) {
+            liveRadioStationLookupJob = viewModelScope.launch(Dispatchers.IO) {
+                val persisted = liveRadioRepository.favorites().firstOrNull { it.uuid.equals(uuid, ignoreCase = true) }
+                    ?: liveRadioRepository.recent().firstOrNull { it.uuid.equals(uuid, ignoreCase = true) }
+                if (persisted != null && isActive) {
+                    withContext(Dispatchers.Main) {
+                        if (_currentLiveRadioStation.value?.uuid == uuid) {
+                            liveRadioQueueStations[uuid] = persisted
+                            _currentLiveRadioStation.value = persisted
+                            resolveAndApplyRadioArtwork(persisted, song.id)
+                        }
+                    }
+                }
+            }
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { liveRadioRepository.recordRecent(cached) }
+            }
+        }
+
+        if (song.albumArtUriString.isNullOrBlank() || !song.albumArtUriString.startsWith("file://", ignoreCase = true)) {
+            resolveAndApplyRadioArtwork(station, song.id)
+        }
+    }
+
+    private fun resolveAndApplyRadioArtwork(
+        station: com.musicplayer.lytrix.feature.radio.RadioStation,
+        expectedSongId: Long
+    ) {
+        val ctx = appContext ?: return
+        liveRadioArtworkJob?.cancel()
+        liveRadioArtworkJob = viewModelScope.launch(Dispatchers.IO) {
+            val localArt = com.musicplayer.lytrix.feature.radio.LiveRadioArtworkResolver.playerArtwork(ctx, station)
+                ?: return@launch
+            val artBytes = runCatching {
+                android.net.Uri.parse(localArt).path?.let { java.io.File(it) }
+                    ?.takeIf { it.exists() && it.length() in 1L..1_048_576L }
+                    ?.readBytes()
+            }.getOrNull()
+            withContext(Dispatchers.Main) {
+                if (_currentLiveRadioStation.value?.uuid == station.uuid && _currentSong.value?.id == expectedSongId) {
+                    _currentSong.value = _currentSong.value?.copy(albumArtUriString = localArt)
+                    _currentQueueList.value = _currentQueueList.value.map { item ->
+                        if (item.id == expectedSongId) item.copy(albumArtUriString = localArt) else item
+                    }
+                    mediaController?.let { controller ->
+                        val idx = controller.currentMediaItemIndex
+                        if (idx >= 0 && idx < controller.mediaItemCount) {
+                            val cur = controller.getMediaItemAt(idx)
+                            if (cur.mediaId == expectedSongId.toString()) {
+                                val metaBuilder = cur.mediaMetadata.buildUpon()
+                                    .setArtworkUri(android.net.Uri.parse(localArt))
+                                if (artBytes != null && artBytes.isNotEmpty()) {
+                                    metaBuilder.setArtworkData(
+                                        artBytes,
+                                        androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER
+                                    )
+                                }
+                                controller.replaceMediaItem(
+                                    idx,
+                                    cur.buildUpon().setMediaMetadata(metaBuilder.build()).build()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleLiveRadioPlaybackError(mediaId: String, failedUrl: String, errMsg: String): Boolean {
+        val station = _currentLiveRadioStation.value ?: return false
+        val expectedId = com.musicplayer.lytrix.feature.radio.radioStationSongId(station.uuid).toString()
+        if (mediaId != expectedId) return false
+        liveRadioSessionRecoveries++
+        val attempt = liveRadioRecoveryAttempt + 1
+        val plan = if (!liveRadioUsingSiblings && liveRadioSessionRecoveries <= 8) {
+            com.musicplayer.lytrix.feature.radio.liveRadioRetryPlan(station, failedUrl, attempt)
+        } else {
+            null
+        }
+
+        liveRadioRecoveryJob?.cancel()
+        liveRadioRecoveryJob = viewModelScope.launch {
+            if (plan != null) {
+                liveRadioRecoveryAttempt = attempt
+                liveRadioTriedStreams = liveRadioTriedStreams + plan.streamUrl
+                delay(plan.delayMs)
+                if (!isActive || _currentLiveRadioStation.value?.uuid != station.uuid) return@launch
+                swapActiveRadioStream(station, plan.streamUrl)
+                return@launch
+            }
+            liveRadioUsingSiblings = true
+            val siblings = liveRadioSiblingStreams ?: kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                runCatching { liveRadioRepository.siblingStreams(station) }.getOrDefault(emptyList())
+            }.orEmpty().also { liveRadioSiblingStreams = it }
+            if (!isActive || _currentLiveRadioStation.value?.uuid != station.uuid) return@launch
+            val nextStream = if (liveRadioSessionRecoveries <= 8) {
+                siblings.firstOrNull { it !in liveRadioTriedStreams }
+            } else {
+                null
+            }
+            if (nextStream != null) {
+                liveRadioTriedStreams = liveRadioTriedStreams + nextStream
+                swapActiveRadioStream(station, nextStream)
+            } else {
+                com.musicplayer.lytrix.service.PlaybackService.reportExternalRadioError(
+                    title = station.name,
+                    artist = station.country.ifBlank { "Live Radio" },
+                    source = "RADIO",
+                    message = errMsg
+                )
+            }
+        }
+        return true
+    }
+
+    private fun swapActiveRadioStream(
+        station: com.musicplayer.lytrix.feature.radio.RadioStation,
+        nextStreamUrl: String
+    ) {
+        val controller = mediaController ?: return
+        val idx = controller.currentMediaItemIndex
+        if (idx < 0 || idx >= controller.mediaItemCount) return
+        val existingArt = _currentSong.value
+            ?.takeIf { it.id == com.musicplayer.lytrix.feature.radio.radioStationSongId(station.uuid) }
+            ?.albumArtUriString
+            ?.takeIf { it.isNotBlank() }
+            ?: com.musicplayer.lytrix.feature.radio.LiveRadioArtworkResolver.cachedArtworkFor(station).orEmpty()
+        val updatedSong = station.toLytrixSong(stream = nextStreamUrl, artwork = existingArt)
+        val item = androidx.media3.common.MediaItem.Builder()
+            .setMediaId(updatedSong.id.toString())
+            .setUri(updatedSong.uriString)
+            .setMediaMetadata(buildQueueMediaMetadata(updatedSong))
+            .build()
+        _currentQueueList.value = _currentQueueList.value.map { if (it.id == updatedSong.id) updatedSong else it }
+        if (_currentSong.value?.id == updatedSong.id) {
+            _currentSong.value = updatedSong
+        }
+        controller.replaceMediaItem(idx, item)
+        controller.prepare()
+        controller.play()
     }
 
     fun playPodcast(
@@ -4144,6 +4690,17 @@ class PlayerViewModel : ViewModel() {
     val searchSuggestions = _searchSuggestions.asStateFlow()
     private val _innerTubeSearchResults = kotlinx.coroutines.flow.MutableStateFlow<List<YtMusicSection>>(emptyList())
     val innerTubeSearchResults = _innerTubeSearchResults.asStateFlow()
+    private val _isSearchingInnerTube = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val isSearchingInnerTube = _isSearchingInnerTube.asStateFlow()
+    private val _lastCompletedInnerTubeSearchKey = kotlinx.coroutines.flow.MutableStateFlow("")
+    val lastCompletedInnerTubeSearchKey = _lastCompletedInnerTubeSearchKey.asStateFlow()
+    private var innerTubeSearchJob: Job? = null
+
+    fun prepareInnerTubeSearch() {
+        innerTubeSearchJob?.cancel()
+        _isSearchingInnerTube.value = true
+        _innerTubeSearchResults.value = emptyList()
+    }
 
     fun fetchSearchSuggestions(query: String) {
         if (query.isBlank()) {
@@ -4161,13 +4718,19 @@ class PlayerViewModel : ViewModel() {
         }
     }
 
-    fun searchInnerTube(query: String, filterContext: String) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            _innerTubeSearchResults.value = emptyList()
+    fun searchInnerTube(query: String, filterContext: String, debounceMs: Long = 0L) {
+        innerTubeSearchJob?.cancel()
+        _isSearchingInnerTube.value = true
+        _innerTubeSearchResults.value = emptyList()
+        var launchedJob: kotlinx.coroutines.Job? = null
+        launchedJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
+                if (debounceMs > 0L) {
+                    kotlinx.coroutines.delay(debounceMs)
+                }
                 if (filterContext == "All") {
                     val result = com.musicplayer.lytrix.innertube.YouTube.searchSummary(query, useAccountContext = false).getOrNull()
-                    val sections = result?.summaries?.map { summary ->
+                    val sections = result?.summaries?.mapNotNull { summary ->
                         val isEpisodeSummary = summary.title.equals("Episodes", ignoreCase = true)
                         val isProfileSummary = summary.title.equals("Profiles", ignoreCase = true)
                         val tracks = summary.items.mapNotNull { item ->
@@ -4218,9 +4781,10 @@ class PlayerViewModel : ViewModel() {
                             }
                         }
 
-                        YtMusicSection(summary.title, tracks)
+                        if (tracks.isEmpty()) null else YtMusicSection(summary.title, tracks)
                     } ?: emptyList()
                     _innerTubeSearchResults.value = sections
+                    _lastCompletedInnerTubeSearchKey.value = "$query|$filterContext"
                 } else {
                     val ytFilter = when(filterContext) {
                         "Songs" -> com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_SONG
@@ -4284,13 +4848,24 @@ class PlayerViewModel : ViewModel() {
                         }
 
                     } ?: emptyList()
-                    _innerTubeSearchResults.value = listOf(YtMusicSection(filterContext, tracks))
+                    _innerTubeSearchResults.value = if (tracks.isEmpty()) emptyList() else listOf(YtMusicSection(filterContext, tracks))
+                    _lastCompletedInnerTubeSearchKey.value = "$query|$filterContext"
                 }
 
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                _innerTubeSearchResults.value = emptyList()
+                if (launchedJob === innerTubeSearchJob) {
+                    _innerTubeSearchResults.value = emptyList()
+                    _lastCompletedInnerTubeSearchKey.value = "$query|$filterContext"
+                }
+            } finally {
+                if (launchedJob === innerTubeSearchJob && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    _isSearchingInnerTube.value = false
+                }
             }
         }
+        innerTubeSearchJob = launchedJob
     }
 
     fun cleanArtistDisplayName(raw: String): String = com.musicplayer.lytrix.ui.cleanArtistDisplayName(raw)
@@ -4375,9 +4950,12 @@ class PlayerViewModel : ViewModel() {
             }
 
             // 🔥 Offline Playback Check
-            val safeName = songItem.title?.replace(Regex("[^a-zA-Z0-9 ]"), "_")?.take(50)?.trim() ?: ""
-            val localFile = java.io.File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "$safeName.mp3")
-            if (localFile.exists()) {
+            val localFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(
+                context,
+                songItem.videoId,
+                songItem.title ?: ""
+            )
+            if (localFile != null && localFile.exists()) {
                 val appSong = Song(
                     id = songItem.videoId?.hashCode()?.toLong() ?: 0L, title = songItem.title ?: "Unknown Title", artist = cleanArtist,
                     album = if (mediaType == "PODCAST") "Offline Podcast" else if (mediaType == "AUDIOBOOK") "Offline Audiobook" else "Offline Downloaded",
@@ -5011,21 +5589,32 @@ class PlayerViewModel : ViewModel() {
                     cachedArtistItem = artistInfoCache[targetArtistName.lowercase()]
                 }
 
-                // Fetch related recommendations
-                val relatedResult = com.musicplayer.lytrix.innertube.YouTube.nowPlayingRelated(
-                    endpoint = relatedEndpoint,
-                    targetArtistName = targetArtistName
-                ).getOrNull()
+                // Fetch related recommendations and known artist metadata in parallel
+                val initialArtistId = artistBrowseId?.takeIf { it.startsWith("UC") || it.startsWith("FE") }
+                var resolvedArtistItem = cachedArtistItem
+                val (relatedResult, prefetchedArtist) = kotlinx.coroutines.coroutineScope {
+                    val relatedDeferred = async {
+                        com.musicplayer.lytrix.innertube.YouTube.nowPlayingRelated(
+                            endpoint = relatedEndpoint,
+                            targetArtistName = targetArtistName
+                        ).getOrNull()
+                    }
+                    val artistDeferred = if (cachedArtistItem == null && initialArtistId != null) {
+                        async {
+                            com.musicplayer.lytrix.innertube.YouTube.artist(initialArtistId).getOrNull()?.artist
+                        }
+                    } else null
+                    relatedDeferred.await() to artistDeferred?.await()
+                }
+                if (resolvedArtistItem == null) {
+                    resolvedArtistItem = prefetchedArtist
+                }
                 if (artistBrowseId.isNullOrBlank()) {
                     artistBrowseId = relatedResult?.moreFromArtist?.firstOrNull()?.artists?.firstOrNull { it.id != null }?.id
                 }
-
-                // Resolve artist profile
-                var resolvedArtistItem = if (cachedArtistItem != null) {
-                    cachedArtistItem
-                } else if (!artistBrowseId.isNullOrBlank() && (artistBrowseId!!.startsWith("UC") || artistBrowseId!!.startsWith("FE"))) {
-                    com.musicplayer.lytrix.innertube.YouTube.artist(artistBrowseId!!).getOrNull()?.artist
-                } else null
+                if (resolvedArtistItem == null && !artistBrowseId.isNullOrBlank() && artistBrowseId != initialArtistId && (artistBrowseId!!.startsWith("UC") || artistBrowseId!!.startsWith("FE"))) {
+                    resolvedArtistItem = com.musicplayer.lytrix.innertube.YouTube.artist(artistBrowseId!!).getOrNull()?.artist
+                }
                 // If still null, check if relatedResult found a matching artist (not from similar shelf)
                 if (resolvedArtistItem == null && relatedResult?.artist != null) {
                     val rArtist = relatedResult.artist
@@ -5804,6 +6393,9 @@ class PlayerViewModel : ViewModel() {
 
                 } else if (type == "Podcast" || id.startsWith("MPSP")) {
                     val podcastPage = com.musicplayer.lytrix.innertube.YouTube.podcast(id).getOrNull()
+                    if (podcastPage != null && podcastPage.podcast.title.isNotBlank()) {
+                        _ytPlaylistName.value = podcastPage.podcast.title
+                    }
                     var epList = podcastPage?.episodes?.mapNotNull { ep ->
                         val rawArtist = ep.author?.name ?: podcastPage.podcast.author?.name ?: title
                         val artistName = cleanArtistDisplayName(rawArtist)
@@ -5812,10 +6404,14 @@ class PlayerViewModel : ViewModel() {
                         YtMusicTrack(ep.id, ep.title, artistName, ep.thumbnail, meta, itemType = "Episode")
                     }
 
+                    var plResult: com.musicplayer.lytrix.innertube.pages.PlaylistPage? = null
                     if (epList.isNullOrEmpty()) {
                         val cleanId = if (id.startsWith("MPSP")) id.removePrefix("MPSP") else id.removePrefix("VL")
                         val targetId = if (cleanId.startsWith("VL")) cleanId else "VL$cleanId"
-                        val plResult = com.musicplayer.lytrix.innertube.YouTube.playlist(targetId).getOrNull()
+                        plResult = com.musicplayer.lytrix.innertube.YouTube.playlist(targetId).getOrNull()
+                        if (plResult != null && plResult.playlist.title.isNotBlank()) {
+                            _ytPlaylistName.value = plResult.playlist.title
+                        }
                         epList = plResult?.songs?.mapNotNull { ytItem ->
                             val cleanArtists = ytItem.artists?.filterNot {
                                 val n = it.name.lowercase()
@@ -5824,12 +6420,65 @@ class PlayerViewModel : ViewModel() {
 
                             val rawArtist = cleanArtists?.joinToString(", ") { a -> a.name }?.ifBlank { null }
                                 ?: ytItem.artists?.firstOrNull()?.name
+                                ?: podcastPage?.podcast?.author?.name
                                 ?: title
                             val artistName = cleanArtistDisplayName(rawArtist)
                             val dur = ytItem.duration?.let { android.text.format.DateUtils.formatElapsedTime(it.toLong()) } ?: ""
                             val meta = listOfNotNull(ytItem.viewCountText, dur.takeIf { it.isNotBlank() }).joinToString(" • ")
                             YtMusicTrack(ytItem.id, ytItem.title, artistName, ytItem.thumbnail ?: "", meta, itemType = "Episode")
                         }
+                    }
+
+                    if (epList.isNullOrEmpty()) {
+                        val playEndpoint = podcastPage?.podcast?.playEndpoint
+                        val watchPlId = playEndpoint?.playlistId?.takeIf { it.isNotBlank() }
+                        val nextEp = playEndpoint ?: watchPlId?.let {
+                            com.musicplayer.lytrix.innertube.models.WatchEndpoint(playlistId = it)
+                        }
+                        if (nextEp != null) {
+                            val nextRes = com.musicplayer.lytrix.innertube.YouTube.next(nextEp).getOrNull()
+                            epList = nextRes?.items?.map { ytItem ->
+                                val rawArtist = ytItem.artists?.joinToString(", ") { a -> a.name }
+                                    ?: podcastPage?.podcast?.author?.name
+                                    ?: title
+                                val dur = ytItem.duration?.let { android.text.format.DateUtils.formatElapsedTime(it.toLong()) } ?: ""
+                                YtMusicTrack(ytItem.id, ytItem.title, cleanArtistDisplayName(rawArtist), ytItem.thumbnail ?: "", dur, itemType = "Episode")
+                            }
+                        }
+                    }
+
+                    ytPlaylistPageDetails.value = when {
+                        plResult != null && plResult.songs.isNotEmpty() -> plResult
+                        podcastPage != null -> {
+                            val p = podcastPage.podcast
+                            val mappedSongs = podcastPage.episodes.map { ep ->
+                                com.musicplayer.lytrix.innertube.models.SongItem(
+                                    id = ep.id,
+                                    title = ep.title,
+                                    artists = listOfNotNull(ep.author ?: p.author),
+                                    album = ep.podcast,
+                                    duration = ep.duration,
+                                    thumbnail = ep.thumbnail,
+                                    endpoint = ep.endpoint,
+                                )
+                            }
+                            com.musicplayer.lytrix.innertube.pages.PlaylistPage(
+                                playlist = com.musicplayer.lytrix.innertube.models.PlaylistItem(
+                                    id = p.id,
+                                    title = p.title.ifBlank { _ytPlaylistName.value },
+                                    author = p.author,
+                                    songCountText = p.episodeCountText ?: epList?.size?.takeIf { it > 0 }?.let { "$it episodes" },
+                                    thumbnail = p.thumbnail,
+                                    playEndpoint = p.playEndpoint,
+                                    shuffleEndpoint = p.shuffleEndpoint,
+                                    radioEndpoint = null,
+                                ),
+                                songs = mappedSongs,
+                                songsContinuation = null,
+                                continuation = null,
+                            )
+                        }
+                        else -> null
                     }
 
                     epList
@@ -6027,9 +6676,7 @@ class PlayerViewModel : ViewModel() {
             // ৩. প্রতিটা গানের ডাউনলোড শুরু করা
             var startedCount = 0
             tracksToDownload.forEach { track ->
-                val safeName = track.title.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-                val file = java.io.File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "$safeName.mp3")
-                if (!file.exists()) {
+                if (!com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, track.id, track.title)) {
                     com.musicplayer.lytrix.playback.OkHttpDownloader.startDownload(
                         context, track.id, track.title, track.artist, track.thumbnailUrl ?: "", ""
                     )
@@ -6093,27 +6740,28 @@ class PlayerViewModel : ViewModel() {
             // 🔥 বাগ ফিক্স: ক্লিক করা গানের আগে যে গানগুলো আছে সেগুলোও queue-এ add করো
             // যাতে Previous বাটনে ক্লিক করলে আগের গান play হয়
             val prevTracks = tracks.take(safeStartIndex).takeLast(10) // সর্বোচ্চ ১০টা আগের গান
+            val prevSongs = prevTracks.map { track ->
+                val thumb = track.thumbnailUrl
+                var realId = if (thumb.contains("ytimg.com/vi/")) thumb.substringAfter("vi/").substringBefore("/") else track.id
+                if (realId.startsWith("spotify_")) {
+                    realId = com.musicplayer.lytrix.spotify.SpotifyTrackResolver.resolveToYouTubeId(context, track.title, track.artist, realId)
+                }
+                val cleanPrevArtist = cleanArtistDisplayName(track.artist)
+                Song(
+                    id = realId.hashCode().toLong(), title = track.title, artist = cleanPrevArtist,
+                    album = resolvedAlbum, duration = 0L,
+                    uriString = "https://www.youtube.com/watch?v=$realId",
+                    filePath = "ONLINE_LYTRIX", albumArtUriString = track.thumbnailUrl,
+                    isVideo = false, hasLyrics = false, originalId = track.id
+                )
+            }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 val controller = mediaController ?: return@withContext
-                val prevSongs = prevTracks.map { track ->
-                    val thumb = track.thumbnailUrl
-                    var realId = if (thumb.contains("ytimg.com/vi/")) thumb.substringAfter("vi/").substringBefore("/") else track.id
-                    if (realId.startsWith("spotify_")) {
-                        realId = kotlinx.coroutines.runBlocking {
-                            com.musicplayer.lytrix.spotify.SpotifyTrackResolver.resolveToYouTubeId(context, track.title, track.artist, realId)
-                        }
-                    }
-                    val cleanPrevArtist = cleanArtistDisplayName(track.artist)
-                    Song(
-                        id = realId.hashCode().toLong(), title = track.title, artist = cleanPrevArtist,
-                        album = resolvedAlbum, duration = 0L,
-                        uriString = "https://www.youtube.com/watch?v=$realId",
-                        filePath = "ONLINE_LYTRIX", albumArtUriString = track.thumbnailUrl,
-                        isVideo = false, hasLyrics = false, originalId = track.id
-                    )
-                }
+                // Only prepend previous tracks if user is still on the song we just launched
+                if (controller.currentMediaItem?.mediaId != firstAppSong.id.toString()) return@withContext
 
                 if (prevSongs.isNotEmpty()) {
+                    val resumePosMs = controller.currentPosition.coerceAtLeast(0L)
                     val prevMediaItems = prevSongs.map { song ->
                         androidx.media3.common.MediaItem.Builder()
                             .setMediaId(song.id.toString()).setUri(song.uriString)
@@ -6123,8 +6771,10 @@ class PlayerViewModel : ViewModel() {
 
                     // আগের গানগুলো index 0 এ insert করো (current song index 0 এ আছে, ওগুলো সামনে যাবে)
                     controller.addMediaItems(0, prevMediaItems)
-                    // current song টা এখন prevSongs.size index এ আছে, সেখানে seek করো
-                    controller.seekTo(prevSongs.size, 0L)
+                    // Media3 নিজেই current index-কে prevSongs.size-এ না সরালে তবেই seek করো
+                    if (controller.currentMediaItemIndex != prevSongs.size) {
+                        controller.seekTo(prevSongs.size, resumePosMs)
+                    }
                     val updatedList = _currentQueueList.value.toMutableList()
                     prevSongs.reversed().forEach { updatedList.add(0, it) }
                     _currentQueueList.value = updatedList
@@ -6149,6 +6799,7 @@ class PlayerViewModel : ViewModel() {
                 )
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     val controller = mediaController ?: return@withContext
+                    if (controller.currentMediaItem?.mediaId != firstAppSong.id.toString()) return@withContext
                     val mediaItem = androidx.media3.common.MediaItem.Builder()
                         .setMediaId(nextAppSong.id.toString()).setUri(nextAppSong.uriString)
                         .setMediaMetadata(buildQueueMediaMetadata(nextAppSong))
@@ -6162,14 +6813,204 @@ class PlayerViewModel : ViewModel() {
         }
     }
 
+    fun startSongRadio(context: Context, song: com.musicplayer.lytrix.model.JioSaavnSong) {
+        val rawId = song.id.trim()
+        val isJio = song.downloadUrl.contains("saavn", ignoreCase = true) ||
+            song.imageUrl.contains("saavn", ignoreCase = true)
+        if (rawId.isBlank() || isJio) {
+            Toast.makeText(context, "Radio mix is available for YouTube Music tracks", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(context, "Starting radio for ${song.name}...", Toast.LENGTH_SHORT).show()
+        viewModelScope.launch(Dispatchers.IO) {
+            val nextResult = com.musicplayer.lytrix.innertube.YouTube.next(
+                com.musicplayer.lytrix.innertube.models.WatchEndpoint(
+                    videoId = rawId,
+                    playlistId = "RDAMVM$rawId"
+                )
+            ).getOrNull()
+            val mixTracks = nextResult?.items.orEmpty().map { item ->
+                YtMusicTrack(
+                    id = item.id,
+                    title = item.title,
+                    artist = item.artists?.joinToString(", ") { it.name } ?: "Unknown",
+                    thumbnailUrl = item.thumbnail ?: song.imageUrl,
+                    playCount = "",
+                    itemType = "Song"
+                )
+            }.distinctBy { it.id }
+
+            withContext(Dispatchers.Main) {
+                if (mixTracks.isEmpty()) {
+                    Toast.makeText(context, "Could not start radio for this song", Toast.LENGTH_SHORT).show()
+                } else {
+                    playLytrixPlaylist(mixTracks, 0, context)
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchYtCollectionTracks(id: String, type: String, title: String): List<YtMusicTrack> {
+        return when {
+            type == "Album" -> {
+                com.musicplayer.lytrix.innertube.YouTube.album(id).getOrNull()?.songs?.mapNotNull { ytItem ->
+                    YtMusicTrack(
+                        ytItem.id,
+                        ytItem.title,
+                        ytItem.artists?.joinToString(", ") { it.name } ?: "Unknown",
+                        ytItem.thumbnail ?: ""
+                    )
+                }.orEmpty()
+            }
+            type == "Podcast" || id.startsWith("MPSP") -> {
+                val podcastEps = com.musicplayer.lytrix.innertube.YouTube.podcast(id).getOrNull()?.episodes?.mapNotNull { ep ->
+                    YtMusicTrack(ep.id, ep.title, ep.author?.name ?: title, ep.thumbnail, itemType = "Episode")
+                }.orEmpty()
+                if (podcastEps.isNotEmpty()) podcastEps else {
+                    val cleanId = id.removePrefix("MPSP").removePrefix("VL")
+                    com.musicplayer.lytrix.innertube.YouTube.playlist("VL$cleanId").getOrNull()?.songs?.mapNotNull { ytItem ->
+                        YtMusicTrack(ytItem.id, ytItem.title, ytItem.artists?.joinToString(", ") { it.name } ?: "Unknown", ytItem.thumbnail ?: "", itemType = "Episode")
+                    }.orEmpty()
+                }
+            }
+            else -> {
+                val cleanId = id.removePrefix("VL")
+                com.musicplayer.lytrix.innertube.YouTube.playlist(cleanId).getOrNull()?.songs?.mapNotNull { ytItem ->
+                    YtMusicTrack(ytItem.id, ytItem.title, ytItem.artists?.joinToString(", ") { it.name } ?: "Unknown", ytItem.thumbnail ?: "")
+                }.orEmpty()
+            }
+        }
+    }
+
+    fun playYtPlaylistShuffle(context: Context, id: String, type: String, title: String) {
+        Toast.makeText(context, "Shuffling $title...", Toast.LENGTH_SHORT).show()
+        viewModelScope.launch(Dispatchers.IO) {
+            val fetched = fetchYtCollectionTracks(id, type, title)
+            withContext(Dispatchers.Main) {
+                if (fetched.isEmpty()) {
+                    Toast.makeText(context, "Could not load tracks for $title", Toast.LENGTH_SHORT).show()
+                } else {
+                    val albumArg = if (type == "Album") title else null
+                    playLytrixPlaylist(fetched.shuffled(), 0, context, albumTitle = albumArg)
+                }
+            }
+        }
+    }
+
+    fun playNextYtPlaylist(context: Context, id: String, type: String, title: String) {
+        Toast.makeText(context, "Adding $title to Play Next...", Toast.LENGTH_SHORT).show()
+        viewModelScope.launch(Dispatchers.IO) {
+            val fetched = fetchYtCollectionTracks(id, type, title)
+            if (fetched.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Could not load tracks for $title", Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
+            val albumArg = if (type == "Album") title else ""
+            val songs = fetched.take(30).map { track ->
+                val thumb = track.thumbnailUrl
+                val realId = if (thumb.contains("ytimg.com/vi/")) thumb.substringAfter("vi/").substringBefore("/") else track.id
+                Song(
+                    id = realId.hashCode().toLong(),
+                    title = track.title,
+                    artist = cleanArtistDisplayName(track.artist),
+                    album = albumArg.ifBlank { "Play Next" },
+                    duration = 0L,
+                    uriString = "https://www.youtube.com/watch?v=$realId",
+                    filePath = "ONLINE_LYTRIX",
+                    albumArtUriString = track.thumbnailUrl,
+                    isVideo = false,
+                    hasLyrics = false,
+                    originalId = track.id
+                )
+            }
+            withContext(Dispatchers.Main) {
+                val controller = mediaController
+                if (controller == null || _currentQueueList.value.isEmpty()) {
+                    playSong(songs.first(), songs)
+                    return@withContext
+                }
+                val currentList = _currentQueueList.value.toMutableList()
+                val insertAt = (controller.currentMediaItemIndex + 1).coerceIn(0, currentList.size)
+                val items = songs.map { s ->
+                    androidx.media3.common.MediaItem.Builder()
+                        .setMediaId(s.id.toString())
+                        .setUri(s.uriString)
+                        .setMediaMetadata(buildQueueMediaMetadata(s))
+                        .build()
+                }
+                currentList.addAll(insertAt, songs)
+                _currentQueueList.value = currentList
+                controller.addMediaItems(insertAt, items)
+                Toast.makeText(context, "Added ${songs.size} tracks to Play Next!", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     // ==========================================
     // 🔥 EXACT QUALITY FETCH LOGIC & AUDIO-VIDEO MERGING
     // ==========================================
 
     data class VideoStreamPayload(
         val videoUrl: String,
-        val audioUrl: String? = null
+        val audioUrl: String? = null,
+        val headers: Map<String, String> = emptyMap(),
+        val mimeType: String? = null,
+        val sourceEngine: String = "NEWPIPE",
+        val clientName: String? = null,
     )
+
+    private val videoOkHttpClient by lazy {
+        YouTube.applyNetworkConfig(
+            okhttp3.OkHttpClient.Builder()
+                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .retryOnConnectionFailure(true),
+            respectStreamBypass = true,
+        ).build()
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun buildVideoMediaSource(
+        context: Context,
+        payload: VideoStreamPayload,
+    ): androidx.media3.exoplayer.source.MediaSource {
+        val ua = payload.headers.entries
+            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+            ?.value
+            ?.takeIf { it.isNotBlank() }
+            ?: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+        val httpDataSourceFactory = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(videoOkHttpClient)
+            .setUserAgent(ua)
+            .apply {
+                if (payload.headers.isNotEmpty()) {
+                    setDefaultRequestProperties(payload.headers)
+                }
+            }
+        val upstreamFactory = androidx.media3.datasource.DefaultDataSource.Factory(context.applicationContext, httpDataSourceFactory)
+        val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(upstreamFactory)
+
+        fun buildItem(url: String, mime: String?): androidx.media3.common.MediaItem {
+            val builder = androidx.media3.common.MediaItem.Builder().setUri(url)
+            if (url.contains(".m3u8", ignoreCase = true) || mime?.contains("mpegurl", ignoreCase = true) == true) {
+                builder.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+            }
+            return builder.build()
+        }
+
+        val finalVideoUrl = payload.videoUrl
+        val finalAudioUrl = payload.audioUrl?.takeIf { it.isNotBlank() && it != finalVideoUrl }
+        return if (finalAudioUrl != null) {
+            val videoSource = mediaSourceFactory.createMediaSource(buildItem(finalVideoUrl, payload.mimeType))
+            val audioSource = mediaSourceFactory.createMediaSource(buildItem(finalAudioUrl, null))
+            androidx.media3.exoplayer.source.MergingMediaSource(videoSource, audioSource)
+        } else {
+            mediaSourceFactory.createMediaSource(buildItem(finalVideoUrl, payload.mimeType))
+        }
+    }
 
     suspend fun getYoutubeVideoStreamUrl(videoId: String, qualityPref: String): VideoStreamPayload? {
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -6237,6 +7078,16 @@ class PlayerViewModel : ViewModel() {
     private var preWarmJob: Job? = null
     private var preWarmedSongId: Long? = null
     private var preWarmedQuality: String? = null
+    @Volatile
+    private var activeVideoTargetId: String? = null
+    @Volatile
+    private var activeVideoSourceEngine: String? = null
+    @Volatile
+    private var activeVideoClientName: String? = null
+    @Volatile
+    private var videoFallbackAttempted: Boolean = false
+    @Volatile
+    private var videoRecoveryInFlight: Boolean = false
 
     /**
      * AUDIO-timeline position (ms) the video has to start from.
@@ -6253,6 +7104,59 @@ class PlayerViewModel : ViewModel() {
 
     private val _isVideoModeActive = MutableStateFlow(false)
     val isVideoModeActive: StateFlow<Boolean> = _isVideoModeActive.asStateFlow()
+
+    // True when video decoding (TRACK_TYPE_VIDEO) was temporarily disabled while minimized/screen-off
+    // so the same audio stream continues uninterrupted with zero 0:00 position jumps on minimize/return.
+    private var isVideoTrackDisabledInBackground: Boolean = false
+    private var boundVideoPlayerListener: androidx.media3.common.Player.Listener? = null
+    private var userPreferredVideoMode: Boolean = false
+    private var suppressUnavailableVideoToast: Boolean = false
+
+    fun setStickyVideoModePref(enabled: Boolean) {
+        if (!enabled) {
+            userPreferredVideoMode = false
+        }
+    }
+
+    private fun isStickyVideoModeEnabled(context: Context): Boolean =
+        context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE)
+            .getBoolean("sticky_video_mode", true)
+
+    private fun maybeAutoContinueVideoMode(context: Context, song: Song) {
+        if (!userPreferredVideoMode) return
+        if (!isStickyVideoModeEnabled(context)) {
+            userPreferredVideoMode = false
+            return
+        }
+        if (song.isVideo || _isVideoModeActive.value || _isVideoHandoffPending.value) return
+        if (!isYouTubeTrack(song) || isVideoKnownUnavailable(song)) return
+        if (isInListenTogetherRoom() && !isSong16by9(song)) return
+        switchToVideoMode(song, isAutoContinue = true)
+    }
+
+    private fun detachViewModelVideoListener() {
+        boundVideoPlayerListener?.let { l ->
+            runCatching { videoPlayer?.removeListener(l) }
+        }
+        boundVideoPlayerListener = null
+    }
+
+    private val videoAudioAttributes by lazy {
+        androidx.media3.common.AudioAttributes.Builder()
+            .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC)
+            .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+            .build()
+    }
+
+    private fun setVideoDecoderDisabled(player: androidx.media3.exoplayer.ExoPlayer?, disabled: Boolean) {
+        if (player == null) return
+        val params = player.trackSelectionParameters
+        if (params.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_VIDEO) != disabled) {
+            player.trackSelectionParameters = params.buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, disabled)
+                .build()
+        }
+    }
 
     val videoResizeMode = MutableStateFlow(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT)
     val isLandscapeVideoFullscreen = MutableStateFlow(false)
@@ -6387,8 +7291,30 @@ class PlayerViewModel : ViewModel() {
 
     fun onAppMinimized() {
         val current = _currentSong.value ?: return
-        if (_isVideoModeActive.value || _isVideoHandoffPending.value) {
-            switchToAudioMode(current)
+        if (_isVideoModeActive.value) {
+            isVideoTrackDisabledInBackground = true
+            com.musicplayer.lytrix.service.PlaybackService.serviceVideoTrackDisabledInBackground = true
+            setVideoDecoderDisabled(videoPlayer, true)
+        } else if (_isVideoHandoffPending.value) {
+            cancelVideoHandoff()
+        }
+    }
+
+    fun onAppForegrounded() {
+        if (!isVideoTrackDisabledInBackground) return
+        isVideoTrackDisabledInBackground = false
+        com.musicplayer.lytrix.service.PlaybackService.serviceVideoTrackDisabledInBackground = false
+        val vp = videoPlayer ?: return
+        setVideoDecoderDisabled(vp, false)
+        val current = _currentSong.value
+        if (_isVideoModeActive.value && current != null && isSong16by9(current)) {
+            mediaController?.let { controller ->
+                val targetPos = mapAudioToVideoPosition(current.id.toString(), controller.currentPosition)
+                if (kotlin.math.abs(vp.currentPosition - targetPos) > 400L) {
+                    vp.seekTo(targetPos)
+                }
+                vp.playWhenReady = controller.playWhenReady
+            }
         }
     }
 
@@ -6699,8 +7625,23 @@ class PlayerViewModel : ViewModel() {
 
         suspend fun viaInnerTube(): VideoStreamPayload? = try {
             val r = InnerTubeXPlayer.extractVideoStream(videoId, maxHeight).getOrNull()
-            if (r != null && r.url.isNotBlank() && (r.audioUrl != null || (r.height ?: 0) > 0)) {
-                VideoStreamPayload(r.url, r.audioUrl)
+            val isHls = r?.mimeType?.contains("mpegurl", ignoreCase = true) == true ||
+                r?.url?.contains(".m3u8", ignoreCase = true) == true
+            val isVideo = r != null && r.url.isNotBlank() && (
+                r.audioUrl != null ||
+                    (r.height ?: 0) > 0 ||
+                    r.videoMimeType?.startsWith("video/", ignoreCase = true) == true ||
+                    isHls
+                )
+            if (isVideo && r != null) {
+                VideoStreamPayload(
+                    videoUrl = r.url,
+                    audioUrl = r.audioUrl,
+                    headers = r.headers,
+                    mimeType = r.videoMimeType ?: r.mimeType,
+                    sourceEngine = "INNERTUBEX",
+                    clientName = r.clientName,
+                )
             } else null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -6748,11 +7689,21 @@ class PlayerViewModel : ViewModel() {
         if (!_isVideoModeActive.value && !handoffWasPending) return
 
         val wantPlay = _isPlaying.value
+        val suppressToast = suppressUnavailableVideoToast && message.contains("No music video found", ignoreCase = true)
+        suppressUnavailableVideoToast = false
+        com.musicplayer.lytrix.service.PlaybackService.exit1to1VideoAudioMode()
+        com.musicplayer.lytrix.service.PlaybackService.updateServiceVideoMetadata(false, null)
+        com.musicplayer.lytrix.service.PlaybackService.serviceVideoTrackDisabledInBackground = false
+        isVideoTrackDisabledInBackground = false
         cancelVideoHandoff()
         pendingVideoSeekMs = null
         pendingVideoPlayWhenReady = null
-        videoPlayer?.playWhenReady = false
-        videoPlayer?.volume = 0f
+        videoPlayer?.let { vp ->
+            vp.playWhenReady = false
+            vp.volume = 0f
+            vp.setAudioAttributes(videoAudioAttributes, false)
+            setVideoDecoderDisabled(vp, false)
+        }
 
         if (_isVideoModeActive.value) {
             _isVideoModeActive.value = false
@@ -6765,7 +7716,9 @@ class PlayerViewModel : ViewModel() {
             }
             _isPlaying.value = wantPlay
         }
-        appContext?.let { Toast.makeText(it, message, Toast.LENGTH_SHORT).show() }
+        if (!suppressToast) {
+            appContext?.let { Toast.makeText(it, message, Toast.LENGTH_SHORT).show() }
+        }
     }
 
     /** ONE place that changes the video play/pause state, so UI + player + pending flag never disagree. */
@@ -6785,43 +7738,87 @@ class PlayerViewModel : ViewModel() {
     // ------------------------------------------------------------------------------------------
 
     private fun getOrCreateVideoPlayer(context: android.content.Context): androidx.media3.exoplayer.ExoPlayer {
-        if (videoPlayer == null) {
-            val isWifi = isWifiConnected(context)
-            val maxBufferTime = if (isWifi) 50000 else 15000
-            val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    15000,          // min buffer
-                    maxBufferTime,  // max buffer
-                    800,            // start playback after 800ms buffered
-                    1200            // resume after rebuffer (1.2s instead of 2.5s for fast handoff)
-                )
-                .build()
+        val servicePlayer = com.musicplayer.lytrix.service.PlaybackService.obtainOrCreateServiceVideoPlayer(context)
+        if (videoPlayer === servicePlayer && boundVideoPlayerListener != null) {
+            return servicePlayer
+        }
+        detachViewModelVideoListener()
+        videoPlayer = servicePlayer.apply {
+            playbackParameters = com.musicplayer.lytrix.service.PlaybackService.currentPlaybackParameters
+            val is16x9 = _currentSong.value?.let { isSong16by9(it) } ?: false
+            volume = if (_isVideoModeActive.value && !is16x9) {
+                com.musicplayer.lytrix.service.PlaybackService.sleepTimerGain
+            } else {
+                0f
+            }
+            setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+            val listener = object : androidx.media3.common.Player.Listener {
+                        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                            if (is1to1VideoActiveNow() && (
+                                    reason == androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                                        reason == androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
+                                        reason == androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE
+                                    )
+                            ) {
+                                pendingVideoPlayWhenReady = playWhenReady
+                                _isPlaying.value = playWhenReady
+                            }
+                        }
 
-            val audioAttributes = androidx.media3.common.AudioAttributes.Builder()
-                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC)
-                .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                .build()
-
-            videoPlayer = androidx.media3.exoplayer.ExoPlayer.Builder(context.applicationContext)
-                .setLoadControl(loadControl)
-                .setAudioAttributes(audioAttributes, false)
-                .build().apply {
-                    playbackParameters = com.musicplayer.lytrix.service.PlaybackService.currentPlaybackParameters
-                    val is16x9 = _currentSong.value?.let { isSong16by9(it) } ?: false
-                    volume = if (_isVideoModeActive.value && !is16x9) 1f else 0f
-                    setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
-                    addListener(object : androidx.media3.common.Player.Listener {
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             if (playbackState == androidx.media3.common.Player.STATE_READY) {
                                 _isVideoPlayerReady.value = true
+                                val current = _currentSong.value
+                                val isCurrent16x9 = current != null && isSong16by9(current)
                                 // While the hand-off coroutine is cueing the video it alone decides play / pause
                                 if (!_isVideoHandoffPending.value) {
                                     // Idempotent: pendingVideoPlayWhenReady always equals the user's latest intent
                                     pendingVideoPlayWhenReady?.let { play -> playWhenReady = play }
-                                    if (_isVideoModeActive.value && duration > 0) {
-                                        val isCurrent16x9 = _currentSong.value?.let { isSong16by9(it) } ?: false
+                                    if (_isVideoModeActive.value) {
+                                        volume = if (isCurrent16x9) {
+                                            0f
+                                        } else {
+                                            com.musicplayer.lytrix.service.PlaybackService.sleepTimerGain
+                                        }
+                                        val controller = mediaController
                                         if (!isCurrent16x9) {
-                                            _duration.value = duration
+                                            setAudioAttributes(videoAudioAttributes, true)
+                                            com.musicplayer.lytrix.service.PlaybackService.enter1to1VideoAudioMode(this@apply)
+                                            if (duration > 0) _duration.value = duration
+                                        } else {
+                                            setAudioAttributes(videoAudioAttributes, false)
+                                            com.musicplayer.lytrix.service.PlaybackService.exit1to1VideoAudioMode()
+                                            if (_isPlaying.value && controller != null && !controller.playWhenReady) {
+                                                controller.play()
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                                val current = _currentSong.value
+                                if (_isVideoModeActive.value && current != null && !isSong16by9(current)) {
+                                    if (metroSleepTimer.isStopAfterCurrentSong) {
+                                        pendingVideoPlayWhenReady = false
+                                        playWhenReady = false
+                                        _isPlaying.value = false
+                                        metroSleepTimer.onEndOfMediaItem()
+                                    } else if (_repeatMode.value == androidx.media3.common.Player.REPEAT_MODE_ONE) {
+                                        seekTo(0L)
+                                        pendingVideoPlayWhenReady = true
+                                        playWhenReady = true
+                                        _isPlaying.value = true
+                                    } else {
+                                        val controller = mediaController
+                                        val canAdvance = controller != null && (
+                                            controller.hasNextMediaItem() ||
+                                                (_repeatMode.value == androidx.media3.common.Player.REPEAT_MODE_ALL && controller.mediaItemCount > 0)
+                                            )
+                                        if (canAdvance) {
+                                            skipNext()
+                                        } else {
+                                            pendingVideoPlayWhenReady = false
+                                            playWhenReady = false
+                                            _isPlaying.value = false
                                         }
                                     }
                                 }
@@ -6838,16 +7835,87 @@ class PlayerViewModel : ViewModel() {
 
                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                             timber.log.Timber.w(error, "ExoPlayer video error: ${error.message}")
+                            com.musicplayer.lytrix.crash.CrashHandler.recordPlaybackError(
+                                context = context.applicationContext,
+                                stage = "exo_video_error",
+                                title = _currentSong.value?.title,
+                                trackId = _currentSong.value?.id?.toString(),
+                                source = activeVideoSourceEngine ?: "VIDEO_PLAYER",
+                                detail = "${error.errorCodeName}: ${error.message.orEmpty()}",
+                                error = error,
+                            )
                             _isVideoPlayerReady.value = false
                             videoStreamCache.clear() // expired / rejected url -> re-extract next time
+
+                            val targetVideoId = activeVideoTargetId
+                            val failedEngine = activeVideoSourceEngine
+                            val failedClient = activeVideoClientName
+                            val currentSongSnap = _currentSong.value
+                            if (!videoFallbackAttempted &&
+                                failedEngine == "INNERTUBEX" &&
+                                !targetVideoId.isNullOrBlank() &&
+                                currentSongSnap != null &&
+                                preWarmedSongId == currentSongSnap.id
+                            ) {
+                                videoFallbackAttempted = true
+                                videoRecoveryInFlight = true
+                                if (!failedClient.isNullOrBlank()) {
+                                    InnerTubeXPlayer.markStreamClientFailed(targetVideoId, failedClient)
+                                }
+                                val qualitySnap = preWarmedQuality ?: _videoQualityPref.value
+                                val resumePos = currentPosition.coerceAtLeast(0L)
+                                val wantPlaySnap = _isVideoModeActive.value && (pendingVideoPlayWhenReady ?: _isPlaying.value)
+                                timber.log.Timber.tag("VIDEO_LOAD").w("🔄 Recovering from InnerTubeX video error ($failedClient) via NewPipe for $targetVideoId")
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    val fallback = try {
+                                        getYoutubeVideoStreamUrl(targetVideoId, qualitySnap)?.takeIf { it.videoUrl.isNotBlank() }
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        if (preWarmedSongId != currentSongSnap.id) {
+                                            videoRecoveryInFlight = false
+                                            return@withContext
+                                        }
+                                        if (fallback != null) {
+                                            activeVideoSourceEngine = fallback.sourceEngine
+                                            activeVideoClientName = fallback.clientName
+                                            val p = videoPlayer ?: run {
+                                                videoRecoveryInFlight = false
+                                                return@withContext
+                                            }
+                                            p.setMediaSource(buildVideoMediaSource(context, fallback))
+                                            p.prepare()
+                                            if (resumePos > 0L) p.seekTo(resumePos)
+                                            if (_isVideoModeActive.value) {
+                                                p.volume = if (isSong16by9(currentSongSnap)) 0f else 1f
+                                                p.playWhenReady = wantPlaySnap
+                                            } else {
+                                                p.volume = 0f
+                                                p.playWhenReady = false
+                                            }
+                                            videoRecoveryInFlight = false
+                                        } else {
+                                            videoRecoveryInFlight = false
+                                            abortVideoMode("Video playback failed")
+                                            stop()
+                                            clearMediaItems()
+                                        }
+                                    }
+                                }
+                                return
+                            }
+
+                            videoRecoveryInFlight = false
                             // never leave the user on a black screen / endless spinner
                             abortVideoMode("Video playback failed")
                             // drop the broken source so the next preload starts clean
                             stop()
                             clearMediaItems()
                         }
-                    })
-                }
+                    }
+            boundVideoPlayerListener = listener
+            addListener(listener)
         }
 
         com.musicplayer.lytrix.service.PlaybackService.activeVideoPlayerRef = videoPlayer
@@ -6938,30 +8006,18 @@ class PlayerViewModel : ViewModel() {
                 return@launch
             }
 
-            val finalVideoUrl = payload.videoUrl
-            val finalAudioUrl = payload.audioUrl
-
             withContext(Dispatchers.Main) {
                 // ইতিমধ্যে অন্য গানে চলে গেলে পুরনো রেজাল্ট প্রয়োগ করো না
                 if (preWarmedSongId != song.id) return@withContext
                 val player = getOrCreateVideoPlayer(context)
 
-                val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
-                    .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-                    .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(15000)
-                    .setReadTimeoutMs(15000)
+                activeVideoTargetId = counterpart.targetVideoId
+                activeVideoSourceEngine = payload.sourceEngine
+                activeVideoClientName = payload.clientName
+                videoFallbackAttempted = false
+                videoRecoveryInFlight = false
 
-                val upstreamFactory = androidx.media3.datasource.DefaultDataSource.Factory(context.applicationContext, httpDataSourceFactory)
-                val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(upstreamFactory)
-
-                val mediaSource = if (!finalAudioUrl.isNullOrBlank()) {
-                    val videoSource = mediaSourceFactory.createMediaSource(androidx.media3.common.MediaItem.fromUri(finalVideoUrl))
-                    val audioSource = mediaSourceFactory.createMediaSource(androidx.media3.common.MediaItem.fromUri(finalAudioUrl))
-                    androidx.media3.exoplayer.source.MergingMediaSource(videoSource, audioSource)
-                } else {
-                    mediaSourceFactory.createMediaSource(androidx.media3.common.MediaItem.fromUri(finalVideoUrl))
-                }
+                val mediaSource = buildVideoMediaSource(context, payload)
 
                 player.setMediaSource(mediaSource)
                 player.prepare()
@@ -6989,16 +8045,32 @@ class PlayerViewModel : ViewModel() {
                 }
 
                 player.seekTo(targetPos)
-                player.volume = if (videoModeNow && !is16x9) 1f else 0f
+                player.volume = if (videoModeNow && !is16x9) {
+                    com.musicplayer.lytrix.service.PlaybackService.sleepTimerGain
+                } else {
+                    0f
+                }
                 player.playWhenReady = wantPlay
 
                 if (videoModeNow) {
+                    com.musicplayer.lytrix.service.PlaybackService.updateServiceVideoMetadata(true, song.id)
                     pendingVideoPlayWhenReady = wantPlay   // kept: STATE_READY listener re-applies the latest intent
+                    setVideoDecoderDisabled(player, isVideoTrackDisabledInBackground)
                     if (!is16x9) {
+                        player.setAudioAttributes(videoAudioAttributes, true)
+                        com.musicplayer.lytrix.service.PlaybackService.enter1to1VideoAudioMode(player)
                         _currentPosition.value = targetPos
                         _isPlaying.value = wantPlay
+                    } else {
+                        player.setAudioAttributes(videoAudioAttributes, false)
+                        com.musicplayer.lytrix.service.PlaybackService.exit1to1VideoAudioMode()
+                        if (wantPlay && mediaController?.playWhenReady == false) {
+                            mediaController?.play()
+                        }
                     }
                     startProgressPoll()
+                } else {
+                    setVideoDecoderDisabled(player, false)
                 }
                 pendingVideoSeekMs = null
                 // _isVideoPlayerReady becomes true in the listener, at the real STATE_READY
@@ -7016,48 +8088,65 @@ class PlayerViewModel : ViewModel() {
      * the audio; the moment the audio reaches that point the sound is switched to the video in one step.
      * If anything fails or takes > 30 s, we simply stay on the audio (toast) - the music never stops.
      */
-    fun switchToVideoMode(song: Song) {
+    fun switchToVideoMode(song: Song, isAutoContinue: Boolean = false) {
         if (song.isVideo || _isVideoModeActive.value || _isVideoHandoffPending.value) return
-        if (notifyIfVideoUnavailable(song)) return // no video exists -> stay on artwork, no spinner
-
-        val is16x9 = isSong16by9(song)
-        if (isInListenTogetherRoom() && !is16x9) {
-            appContext?.let { ctx ->
-                Toast.makeText(ctx, "Video mode for album tracks is disabled in Listen Together", Toast.LENGTH_SHORT).show()
+        if (!isAutoContinue) {
+            userPreferredVideoMode = true
+            suppressUnavailableVideoToast = false
+        } else {
+            suppressUnavailableVideoToast = true
+        }
+        if (isVideoKnownUnavailable(song)) {
+            if (!isAutoContinue) {
+                appContext?.let { Toast.makeText(it, "No music video found for this song", Toast.LENGTH_SHORT).show() }
             }
+            suppressUnavailableVideoToast = false
             return
         }
 
-        if (is16x9) {
-            // 🔥 16:9 VIDEO TRACK: 0ms delay, no handoff loop.
-            // Audio ALWAYS keeps playing uninterrupted on mediaController; video runs muted (volume = 0f) in sync.
-            timber.log.Timber.tag("VIDEO_LOAD").d("⚡ [16:9 FAST_PATH] Instant switch (0ms delay) for 16:9 track: '${song.title}' (${song.id})")
+        val is16x9 = isSong16by9(song)
+        if (isInListenTogetherRoom() && !is16x9) {
+            if (!isAutoContinue) {
+                appContext?.let { ctx ->
+                    Toast.makeText(ctx, "Video mode for album tracks is disabled in Listen Together", Toast.LENGTH_SHORT).show()
+                }
+            }
+            suppressUnavailableVideoToast = false
+            return
+        }
+
+        val vp = videoPlayer
+        val fastPathReady = is16x9 &&
+            vp != null &&
+            preWarmedSongId == song.id &&
+            vp.mediaItemCount > 0 &&
+            vp.playbackState == androidx.media3.common.Player.STATE_READY
+
+        if (fastPathReady && vp != null) {
+            // Only instant-switch when videoPlayer is already warmed & STATE_READY;
+            // otherwise run the handoff spinner until video loads so screen never stalls.
+            timber.log.Timber.tag("VIDEO_LOAD").d("⚡ [16:9 FAST_PATH] Instant switch for ready 16:9 track: '${song.title}' (${song.id})")
+            suppressUnavailableVideoToast = false
             _isVideoModeActive.value = true
             _isVideoHandoffPending.value = false
+            com.musicplayer.lytrix.service.PlaybackService.updateServiceVideoMetadata(true, song.id)
             val controller = mediaController
             val currentPos = controller?.currentPosition ?: _currentPosition.value
             val wantPlay = controller?.playWhenReady ?: _isPlaying.value
             pendingVideoPlayWhenReady = wantPlay
-            val vp = videoPlayer
-            if (vp != null && preWarmedSongId == song.id && vp.mediaItemCount > 0) {
-                vp.volume = 0f
-                vp.playbackParameters = com.musicplayer.lytrix.service.PlaybackService.currentPlaybackParameters
-                vp.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
-                vp.seekTo(currentPos)
-                vp.playWhenReady = wantPlay
-            } else {
-                appContext?.let { ctx -> preWarmVideoIfEligible(ctx, song) }
-            }
+            vp.volume = 0f
+            vp.playbackParameters = com.musicplayer.lytrix.service.PlaybackService.currentPlaybackParameters
+            vp.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+            vp.seekTo(currentPos)
+            vp.playWhenReady = wantPlay
             return
         }
 
-        // 🔥 1:1 ALBUM TRACK (Counterpart OMV with intro/dialogue):
-        // Lytrix style: audio keeps playing, spinner on video button, instant swap when STATE_READY!
-        timber.log.Timber.tag("VIDEO_LOAD").d("🎬 [1:1 HANDOFF_START] Initiating handoff for album track: '${song.title}' (${song.id})")
+        // 🔥 Run handoff spinner until videoPlayer actually reaches STATE_READY
+        timber.log.Timber.tag("VIDEO_LOAD").d("🎬 [HANDOFF_START] Initiating handoff for track: '${song.title}' (${song.id})")
         handoffSongId = song.id
         _isVideoHandoffPending.value = true
 
-        val vp = videoPlayer
         val sourceApplied = vp != null && preWarmedSongId == song.id && vp.mediaItemCount > 0
         if (!sourceApplied) {
             appContext?.let { ctx -> preWarmVideoIfEligible(ctx, song) }
@@ -7122,7 +8211,7 @@ class PlayerViewModel : ViewModel() {
                     abortVideoMode("Video is taking too long to buffer")
                     return@launch
                 }
-                if (vp.playbackState == androidx.media3.common.Player.STATE_IDLE) {
+                if (vp.playbackState == androidx.media3.common.Player.STATE_IDLE && !videoRecoveryInFlight) {
                     timber.log.Timber.tag("VIDEO_LOAD").e("❌ [PLAYER_ERROR] Video playback failed in STATE_IDLE")
                     abortVideoMode("Video playback failed")
                     return@launch
@@ -7138,8 +8227,10 @@ class PlayerViewModel : ViewModel() {
             // Keep audio playing on mediaController and run the video silently (volume = 0f) in sync.
             if (isSong16by9(song)) {
                 val wantPlay = controller.playWhenReady
+                suppressUnavailableVideoToast = false
                 _isVideoModeActive.value = true
                 _isVideoHandoffPending.value = false
+                com.musicplayer.lytrix.service.PlaybackService.updateServiceVideoMetadata(true, song.id)
                 handoffJob = null
                 pendingVideoPlayWhenReady = wantPlay
 
@@ -7182,14 +8273,18 @@ class PlayerViewModel : ViewModel() {
             )
 
             val wantPlay = controller.playWhenReady
+            suppressUnavailableVideoToast = false
             _isVideoModeActive.value = true
             _isVideoHandoffPending.value = false
+            com.musicplayer.lytrix.service.PlaybackService.updateServiceVideoMetadata(true, song.id)
             handoffJob = null
 
             vp.volume = com.musicplayer.lytrix.service.PlaybackService.sleepTimerGain
             vp.playbackParameters = com.musicplayer.lytrix.service.PlaybackService.currentPlaybackParameters
+            vp.setAudioAttributes(videoAudioAttributes, true)
+            setVideoDecoderDisabled(vp, isVideoTrackDisabledInBackground)
+            com.musicplayer.lytrix.service.PlaybackService.enter1to1VideoAudioMode(vp)
             vp.playWhenReady = wantPlay
-            controller.pause()
 
             _isPlaying.value = wantPlay
             _currentPosition.value = vp.currentPosition
@@ -7216,6 +8311,11 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun switchToAudioMode(song: Song) {
+        userPreferredVideoMode = false
+        suppressUnavailableVideoToast = false
+        isVideoTrackDisabledInBackground = false
+        com.musicplayer.lytrix.service.PlaybackService.serviceVideoTrackDisabledInBackground = false
+        com.musicplayer.lytrix.service.PlaybackService.updateServiceVideoMetadata(false, null)
         isLandscapeVideoFullscreen.value = false
         if (song.isVideo) return
 
@@ -7233,10 +8333,18 @@ class PlayerViewModel : ViewModel() {
         val is16x9 = isSong16by9(song)
         if (is16x9) {
             // 16:9 track: mediaController was already playing audio (safety-resume if somehow paused)
+            com.musicplayer.lytrix.service.PlaybackService.exit1to1VideoAudioMode()
             _isVideoModeActive.value = false
-            videoPlayer?.playWhenReady = false
-            videoPlayer?.volume = 0f
+            videoPlayer?.let { vp ->
+                vp.playWhenReady = false
+                vp.volume = 0f
+                vp.setAudioAttributes(videoAudioAttributes, false)
+                setVideoDecoderDisabled(vp, false)
+            }
             val controller = mediaController
+            if (controller != null && controller.volume <= 0.01f && com.musicplayer.lytrix.service.PlaybackService.sleepTimerGain > 0.05f) {
+                controller.volume = com.musicplayer.lytrix.service.PlaybackService.sleepTimerGain
+            }
             if (_isPlaying.value && controller != null && !controller.playWhenReady) {
                 controller.play()
             }
@@ -7264,12 +8372,23 @@ class PlayerViewModel : ViewModel() {
             videoDurationMs = videoDurSnapshot,
         )
 
-        vp?.playWhenReady = false
-        vp?.volume = 0f
+        com.musicplayer.lytrix.service.PlaybackService.exit1to1VideoAudioMode(
+            resumeAudioAtMs = targetAudioPos,
+            shouldPlay = wasPlaying
+        )
+        vp?.let { p ->
+            p.playWhenReady = false
+            p.volume = 0f
+            p.setAudioAttributes(videoAudioAttributes, false)
+            setVideoDecoderDisabled(p, false)
+        }
         _isVideoModeActive.value = false
         _isVideoHandoffPending.value = false
 
         if (controller != null) {
+            if (controller.volume <= 0.01f && com.musicplayer.lytrix.service.PlaybackService.sleepTimerGain > 0.05f) {
+                controller.volume = com.musicplayer.lytrix.service.PlaybackService.sleepTimerGain
+            }
             controller.seekTo(targetAudioPos)
             controller.playWhenReady = wasPlaying
             if (wasPlaying) controller.play() else controller.pause()
@@ -7291,17 +8410,27 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun releaseVideoPlayer() {
+        com.musicplayer.lytrix.service.PlaybackService.exit1to1VideoAudioMode()
+        com.musicplayer.lytrix.service.PlaybackService.updateServiceVideoMetadata(false, null)
+        com.musicplayer.lytrix.service.PlaybackService.serviceVideoTrackDisabledInBackground = false
+        isVideoTrackDisabledInBackground = false
+        suppressUnavailableVideoToast = false
         cancelVideoHandoff()
         preWarmJob?.cancel()
         preWarmedSongId = null
         preWarmedQuality = null
+        activeVideoTargetId = null
+        activeVideoSourceEngine = null
+        activeVideoClientName = null
+        videoFallbackAttempted = false
+        videoRecoveryInFlight = false
         pendingVideoSeekMs = null
         pendingVideoPlayWhenReady = null
         _isVideoPlayerReady.value = false
         _isVideoModeActive.value = false
-        com.musicplayer.lytrix.service.PlaybackService.activeVideoPlayerRef = null
-        videoPlayer?.release()
+        detachViewModelVideoListener()
         videoPlayer = null
+        com.musicplayer.lytrix.service.PlaybackService.releaseServiceVideoPlayer()
     }
 
     // ==========================================
@@ -7416,12 +8545,18 @@ class PlayerViewModel : ViewModel() {
     fun playNextOnline(context: Context, jioSong: com.musicplayer.lytrix.model.JioSaavnSong) {
         viewModelScope.launch(Dispatchers.IO) {
             withContext(Dispatchers.Main) { Toast.makeText(context, "Adding to Play Next...", Toast.LENGTH_SHORT).show() }
-            val safeName = jioSong.name.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-            val localFile = java.io.File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "$safeName.mp3")
-            val isOffline = localFile.exists()
+            val localFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(
+                context,
+                jioSong.id,
+                jioSong.name
+            )
+            val isOffline = localFile != null && localFile.exists()
             var finalUri = ""
             if (isOffline) {
-                finalUri = "file://" + localFile.absolutePath
+                finalUri = "file://" + localFile!!.absolutePath
+            } else if (jioSong.downloadUrl.startsWith("yt:")) {
+                val vid = jioSong.downloadUrl.removePrefix("yt:").trim()
+                finalUri = "https://www.youtube.com/watch?v=$vid"
             } else if (jioSong.downloadUrl.isNotBlank()) {
                 finalUri = jioSong.downloadUrl
             } else {
@@ -7430,6 +8565,7 @@ class PlayerViewModel : ViewModel() {
             }
 
             if (finalUri.isNotBlank()) {
+                val isYtUri = finalUri.contains("youtube.com", ignoreCase = true) || finalUri.contains("youtu.be", ignoreCase = true)
                 val appSong = Song(
                     id = jioSong.id.hashCode().toLong(),
                     title = jioSong.name,
@@ -7437,7 +8573,11 @@ class PlayerViewModel : ViewModel() {
                     album = if (isOffline) "Offline Downloaded" else "Play Next",
                     duration = 0L,
                     uriString = finalUri,
-                    filePath = if (isOffline) "OFFLINE" else "ONLINE",
+                    filePath = when {
+                        isOffline -> "OFFLINE"
+                        isYtUri -> "ONLINE_LYTRIX"
+                        else -> "ONLINE"
+                    },
                     albumArtUriString = jioSong.imageUrl,
                     isVideo = false,
                     hasLyrics = false,
@@ -7834,6 +8974,35 @@ class PlayerViewModel : ViewModel() {
 
     fun consumeRecognitionFromTile() {
         _pendingRecognitionLaunch.value = false
+    }
+
+    private val _pendingShortcutDestination = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val pendingShortcutDestination: kotlinx.coroutines.flow.StateFlow<String?> = _pendingShortcutDestination.asStateFlow()
+
+    fun requestShortcutDestination(destination: String) {
+        _pendingShortcutDestination.value = destination
+    }
+
+    fun consumeShortcutDestination() {
+        _pendingShortcutDestination.value = null
+    }
+
+    val playbackErrorEvent: kotlinx.coroutines.flow.StateFlow<com.musicplayer.lytrix.ui.player.PlaybackErrorEvent?> =
+        com.musicplayer.lytrix.service.PlaybackService.playbackErrorFlow
+
+    fun dismissPlaybackError() {
+        com.musicplayer.lytrix.service.PlaybackService.clearPlaybackError()
+    }
+
+    fun retryCurrentTrack() {
+        com.musicplayer.lytrix.service.PlaybackService.clearPlaybackError()
+        val controller = mediaController ?: return
+        if (controller.mediaItemCount > 0) {
+            controller.prepare()
+            controller.play()
+        } else {
+            _currentSong.value?.let { song -> playSong(song) }
+        }
     }
 
     fun startShazamRecognition(context: Context) {
@@ -10176,39 +11345,63 @@ class PlayerViewModel : ViewModel() {
                 (alarm.songId.isNotBlank() || alarm.songUri.isNotBlank())
             ) {
                 if (alarm.songIsOnline) {
-                    val isDirectHttpAudio = alarm.songUri.startsWith("http") &&
-                        !alarm.songUri.contains("youtube.com", ignoreCase = true) &&
-                        !alarm.songUri.contains("youtu.be", ignoreCase = true)
-                    if (isDirectHttpAudio) {
-                        val onlineSong = Song(
-                            id = alarm.songId.hashCode().toLong(),
+                    val ytId = extractYouTubeVideoId(alarm.songUri) ?: alarm.songId
+                    val downloadedFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(
+                        context,
+                        ytId,
+                        alarm.songTitle
+                    )
+                    if (downloadedFile != null && downloadedFile.exists()) {
+                        val localAlarmSong = Song(
+                            id = ytId.hashCode().toLong(),
                             title = alarm.songTitle.ifBlank { "Alarm Song" },
                             artist = alarm.songArtist.ifBlank { "Unknown Artist" },
-                            album = "Music Alarm",
+                            album = "Offline Downloaded",
                             duration = 0L,
-                            uriString = alarm.songUri,
-                            filePath = "ONLINE",
+                            uriString = "file://" + downloadedFile.absolutePath,
+                            filePath = "OFFLINE",
                             albumArtUriString = alarm.songArtUrl.ifBlank { null },
-                            originalId = alarm.songId
+                            originalId = ytId,
                         )
-                        playSong(onlineSong, listOf(onlineSong))
-                    } else {
-                        val ytId = extractYouTubeVideoId(alarm.songUri) ?: alarm.songId
-                        playLytrixPlaylist(
-                            listOf(
-                                YtMusicTrack(
-                                    id = ytId,
-                                    title = alarm.songTitle.ifBlank { "Alarm Song" },
-                                    artist = alarm.songArtist.ifBlank { "" },
-                                    thumbnailUrl = alarm.songArtUrl
-                                )
-                            ),
-                            0,
-                            context
-                        )
+                        playSong(localAlarmSong, listOf(localAlarmSong))
+                        startAlarmFadeIn(alarm.fadeInSeconds)
+                        return@launch
                     }
-                    startAlarmFadeIn(alarm.fadeInSeconds)
-                    return@launch
+                    if (isDeviceOnline(context)) {
+                        val isDirectHttpAudio = alarm.songUri.startsWith("http") &&
+                            !alarm.songUri.contains("youtube.com", ignoreCase = true) &&
+                            !alarm.songUri.contains("youtu.be", ignoreCase = true)
+                        if (isDirectHttpAudio) {
+                            val onlineSong = Song(
+                                id = alarm.songId.hashCode().toLong(),
+                                title = alarm.songTitle.ifBlank { "Alarm Song" },
+                                artist = alarm.songArtist.ifBlank { "Unknown Artist" },
+                                album = "Music Alarm",
+                                duration = 0L,
+                                uriString = alarm.songUri,
+                                filePath = "ONLINE",
+                                albumArtUriString = alarm.songArtUrl.ifBlank { null },
+                                originalId = alarm.songId
+                            )
+                            playSong(onlineSong, listOf(onlineSong))
+                        } else {
+                            playLytrixPlaylist(
+                                listOf(
+                                    YtMusicTrack(
+                                        id = ytId,
+                                        title = alarm.songTitle.ifBlank { "Alarm Song" },
+                                        artist = alarm.songArtist.ifBlank { "" },
+                                        thumbnailUrl = alarm.songArtUrl
+                                    )
+                                ),
+                                0,
+                                context
+                            )
+                        }
+                        startAlarmFadeIn(alarm.fadeInSeconds)
+                        return@launch
+                    }
+                    // Offline & not downloaded -> fall through to local / ringtone fallback below
                 } else {
                     var waitedLocal = 0
                     while (_songsList.value.isEmpty() && waitedLocal < 3000) {
@@ -10253,8 +11446,12 @@ class PlayerViewModel : ViewModel() {
                         }.getOrNull()
                     }
                 }
-                if (onlineTracks.isNotEmpty()) {
-                    val ordered = if (alarm.randomTrack) onlineTracks.shuffled() else onlineTracks
+                val offlineSavedTracks = onlineTracks.filter {
+                    com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, it.id, it.title)
+                }
+                val playableTracks = if (isDeviceOnline(context)) onlineTracks else offlineSavedTracks
+                if (playableTracks.isNotEmpty()) {
+                    val ordered = if (alarm.randomTrack) playableTracks.shuffled() else playableTracks
                     playLytrixPlaylist(ordered, 0, context)
                     startAlarmFadeIn(alarm.fadeInSeconds)
                     return@launch
@@ -10300,6 +11497,14 @@ class PlayerViewModel : ViewModel() {
             startAlarmFadeIn(alarm.fadeInSeconds)
         }
         return true
+    }
+
+    private fun isDeviceOnline(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     private fun startAlarmFadeIn(fadeInSeconds: Int) {

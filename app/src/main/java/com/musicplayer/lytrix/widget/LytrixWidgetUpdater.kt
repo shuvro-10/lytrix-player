@@ -15,7 +15,6 @@ import coil.request.SuccessResult
 import com.musicplayer.lytrix.MainActivity
 import com.musicplayer.lytrix.R
 import com.musicplayer.lytrix.db.AppDatabase
-import com.musicplayer.lytrix.db.SongMetadataEntity
 import com.musicplayer.lytrix.service.PlaybackService
 import com.musicplayer.lytrix.stats.ListeningInsightsData
 import com.musicplayer.lytrix.stats.ListeningInsightsRepository
@@ -50,6 +49,11 @@ object LytrixWidgetUpdater {
     private var defaultRoundedDeckIcon: Bitmap? = null
     private var defaultRoundedCompactIcon: Bitmap? = null
     private val playlistArtCache = object : LruCache<String, Bitmap>(16) {}
+
+    fun invalidateAppIconCache() {
+        defaultRoundedDeckIcon = null
+        defaultRoundedCompactIcon = null
+    }
 
     fun scheduleUpdate(context: Context, immediate: Boolean = false) {
         val appCtx = context.applicationContext
@@ -106,26 +110,9 @@ object LytrixWidgetUpdater {
             return
         }
 
-        val snap = withContext(Dispatchers.Main) { service?.currentDreamSnapshot() } ?: return
-        val mediaId = snap.mediaId.orEmpty()
-        if (mediaId.isBlank()) return
-
-        val numericId = mediaId.toLongOrNull()
-        val isOnline = snap.artworkUri?.startsWith("http", ignoreCase = true) == true || numericId == null || numericId < 0L
-        if (isOnline) {
-            val prefs = context.getSharedPreferences("online_liked_songs", Context.MODE_PRIVATE)
-            val set = prefs.getStringSet("liked_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
-            if (!set.remove(mediaId)) {
-                set.add(mediaId)
-            }
-            prefs.edit().putStringSet("liked_ids", set).apply()
-        } else {
-            val dao = AppDatabase.getDatabase(context).songMetadataDao()
-            val existing = dao.getMetadata(numericId)
-            if (existing != null) {
-                dao.updateFavorite(numericId, !existing.isFavorite)
-            } else {
-                dao.insertOrUpdate(SongMetadataEntity(songId = numericId, isFavorite = true))
+        if (service != null) {
+            withContext(Dispatchers.Main) {
+                PlaybackService.toggleCurrentFavoriteFromWidget()
             }
         }
     }
@@ -273,7 +260,22 @@ object LytrixWidgetUpdater {
             }
         }
         val key = fallbackMediaId?.takeIf { it.isNotBlank() } ?: return false
-        val onlineLiked = context.getSharedPreferences("online_liked_songs", Context.MODE_PRIVATE)
+        val isRadio = currentSong?.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+            currentSong?.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
+        if (isRadio) {
+            return runCatching {
+                com.musicplayer.lytrix.feature.radio.RadioStore(context).favorites()
+                    .any { it.uuid.equals(key, ignoreCase = true) }
+            }.getOrDefault(false)
+        }
+        val prefName = when {
+            currentSong?.mediaType.equals("AUDIOBOOK", ignoreCase = true) ||
+                currentSong?.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK") -> "online_liked_audiobooks"
+            currentSong?.mediaType.equals("PODCAST", ignoreCase = true) ||
+                currentSong?.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST") -> "online_liked_podcasts"
+            else -> "online_liked_songs"
+        }
+        val onlineLiked = context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
             .getStringSet("liked_ids", emptySet()).orEmpty()
         if (key in onlineLiked) return true
         val numId = key.toLongOrNull() ?: return false

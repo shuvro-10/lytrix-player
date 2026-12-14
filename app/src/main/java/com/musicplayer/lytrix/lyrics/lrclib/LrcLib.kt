@@ -86,7 +86,9 @@ object LrcLib {
         album: String? = null,
         callback: (String) -> Unit,
     ) {
-        val tracks = queryLyrics(artist, title, album)
+        val tracks = runCatching { queryLyrics(artist, title, album) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrDefault(emptyList())
         var count = 0
         var emittedPlainLyrics = false
 
@@ -199,18 +201,21 @@ object LrcLib {
         val sentences
             get() =
                 runCatching {
+                    val lineRegex = Regex("""^\[(\d+):(\d{2})(?:[.:](\d{1,3}))?](.*)$""")
                     buildMap {
                         put(0L, "")
-                        text.trim().lines().filter { it.length >= 10 }.forEach {
-                            put(
-                                it[8].digitToInt() * 10L +
-                                    it[7].digitToInt() * 100 +
-                                    it[5].digitToInt() * 1000 +
-                                    it[4].digitToInt() * 10000 +
-                                    it[2].digitToInt() * 60 * 1000 +
-                                    it[1].digitToInt() * 600 * 1000,
-                                it.substring(10),
-                            )
+                        text.trim().lines().forEach { line ->
+                            val match = lineRegex.matchEntire(line.trim()) ?: return@forEach
+                            val mins = match.groupValues[1].toLong()
+                            val secs = match.groupValues[2].toLong()
+                            val fracRaw = match.groupValues[3]
+                            val millis = when (fracRaw.length) {
+                                0 -> 0L
+                                1 -> fracRaw.toLong() * 100L
+                                2 -> fracRaw.toLong() * 10L
+                                else -> fracRaw.take(3).toLong()
+                            }
+                            put((mins * 60_000L) + (secs * 1_000L) + millis, match.groupValues[4].trimStart())
                         }
                     }
                 }.getOrNull()

@@ -16,7 +16,10 @@ import io.ktor.client.request.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import com.musicplayer.lytrix.innertube.models.Context
@@ -43,7 +46,22 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  */
 @OptIn(ExperimentalEncodingApi::class)
 class InnerTube {
+    private val clientLock = Any()
+
+    @Volatile
     private var httpClient = createClient()
+
+    private fun resetHttpClient() {
+        val oldClient: HttpClient
+        synchronized(clientLock) {
+            oldClient = httpClient
+            httpClient = createClient()
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            delay(5_000L)
+            runCatching { oldClient.close() }
+        }
+    }
 
     private companion object {
         const val HTTP_HEADER_ACCEPT_LANGUAGE = "Accept-Language"
@@ -87,36 +105,31 @@ class InnerTube {
     var proxy: Proxy? = null
         set(value) {
             field = value
-            httpClient.close()
-            httpClient = createClient()
+            resetHttpClient()
         }
 
     var proxyUsername: String? = null
         set(value) {
             field = value
-            httpClient.close()
-            httpClient = createClient()
+            resetHttpClient()
         }
 
     var proxyPassword: String? = null
         set(value) {
             field = value
-            httpClient.close()
-            httpClient = createClient()
+            resetHttpClient()
         }
 
     internal var proxySelector: RotatingProxySelector? = null
         set(value) {
             field = value
-            httpClient.close()
-            httpClient = createClient()
+            resetHttpClient()
         }
 
     var dns: Dns = Dns.SYSTEM
         set(value) {
             field = value
-            httpClient.close()
-            httpClient = createClient()
+            resetHttpClient()
         }
 
     var useLoginForBrowse: Boolean = false
@@ -446,9 +459,11 @@ class InnerTube {
         continuation: String? = null,
         setLogin: Boolean = false,
         useEnglishLocale: Boolean = false,
+        forceAnonymous: Boolean = false,
     ) = withRetry {
+        val effectiveLogin = !forceAnonymous && (setLogin || useLoginForBrowse)
         httpClient.post("browse") {
-            ytClient(client, setLogin = setLogin || useLoginForBrowse)
+            ytClient(client, setLogin = effectiveLogin)
             setBody(
                 BrowseBody(
                     context =
@@ -462,7 +477,7 @@ class InnerTube {
                                 locale
                             },
                             visitorData,
-                            if (setLogin || useLoginForBrowse) dataSyncId else null,
+                            if (effectiveLogin) dataSyncId else null,
                         ),
                     browseId = browseId,
                     params = params,
@@ -540,7 +555,7 @@ class InnerTube {
             poToken?.let {
                 parameter("pot", it)
                 parameter("potc", "1")
-                parameter("c", client.clientId)
+                parameter("c", client.clientName)
             }
             ytClient(
                 client = client,
@@ -676,12 +691,13 @@ class InnerTube {
         client: YouTubeClient,
         playlistId: String,
         videoId: String,
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("browse/edit_playlist") {
-            ytClient(client, setLogin = true)
+            ytClient(client, setLogin = true, authState = authState)
             setBody(
                 EditPlaylistBody(
-                    context = client.toContext(locale, visitorData, dataSyncId),
+                    context = client.toContext(locale, authState.visitorData, authState.dataSyncId),
                     playlistId = playlistId.removePrefix("VL"),
                     actions =
                         listOf(
@@ -696,12 +712,13 @@ class InnerTube {
         client: YouTubeClient,
         playlistId: String,
         videoIds: List<String>,
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("browse/edit_playlist") {
-            ytClient(client, setLogin = true)
+            ytClient(client, setLogin = true, authState = authState)
             setBody(
                 EditPlaylistBody(
-                    context = client.toContext(locale, visitorData, dataSyncId),
+                    context = client.toContext(locale, authState.visitorData, authState.dataSyncId),
                     playlistId = playlistId.removePrefix("VL"),
                     actions =
                         videoIds.map { videoId ->
@@ -716,12 +733,13 @@ class InnerTube {
         client: YouTubeClient,
         playlistId: String,
         addPlaylistId: String,
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("browse/edit_playlist") {
-            ytClient(client, setLogin = true)
+            ytClient(client, setLogin = true, authState = authState)
             setBody(
                 EditPlaylistBody(
-                    context = client.toContext(locale, visitorData, dataSyncId),
+                    context = client.toContext(locale, authState.visitorData, authState.dataSyncId),
                     playlistId = playlistId.removePrefix("VL"),
                     actions =
                         listOf(
@@ -737,12 +755,13 @@ class InnerTube {
         playlistId: String,
         videoId: String,
         setVideoId: String,
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("browse/edit_playlist") {
-            ytClient(client, setLogin = true)
+            ytClient(client, setLogin = true, authState = authState)
             setBody(
                 EditPlaylistBody(
-                    context = client.toContext(locale, visitorData, dataSyncId),
+                    context = client.toContext(locale, authState.visitorData, authState.dataSyncId),
                     playlistId = playlistId.removePrefix("VL"),
                     actions =
                         listOf(
@@ -761,13 +780,14 @@ class InnerTube {
         playlistId: String,
         setVideoId: String,
         successorSetVideoId: String?,
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("browse/edit_playlist") {
-            ytClient(client, setLogin = true)
+            ytClient(client, setLogin = true, authState = authState)
             setBody(
                 EditPlaylistBody(
-                    context = client.toContext(locale, visitorData, dataSyncId),
-                    playlistId = playlistId,
+                    context = client.toContext(locale, authState.visitorData, authState.dataSyncId),
+                    playlistId = playlistId.removePrefix("VL"),
                     actions =
                         listOf(
                             Action.MoveVideoAction(
@@ -784,12 +804,13 @@ class InnerTube {
         client: YouTubeClient,
         title: String,
         videoIds: List<String> = emptyList(),
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("playlist/create") {
-            ytClient(client, true)
+            ytClient(client, setLogin = true, authState = authState)
             setBody(
                 CreatePlaylistBody(
-                    context = client.toContext(locale, visitorData, dataSyncId),
+                    context = client.toContext(locale, authState.visitorData, authState.dataSyncId),
                     title = title,
                     videoIds = videoIds,
                 ),
@@ -801,13 +822,14 @@ class InnerTube {
         client: YouTubeClient,
         playlistId: String,
         name: String,
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("browse/edit_playlist") {
-            ytClient(client, setLogin = true)
+            ytClient(client, setLogin = true, authState = authState)
             setBody(
                 EditPlaylistBody(
-                    context = client.toContext(locale, visitorData, dataSyncId),
-                    playlistId = playlistId,
+                    context = client.toContext(locale, authState.visitorData, authState.dataSyncId),
+                    playlistId = playlistId.removePrefix("VL"),
                     actions =
                         listOf(
                             Action.RenamePlaylistAction(
@@ -822,9 +844,10 @@ class InnerTube {
     suspend fun startPlaylistCoverUpload(
         client: YouTubeClient,
         contentLength: Int,
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("https://music.youtube.com/playlist_image_upload/playlist_custom_thumbnail") {
-            ytClient(client, setLogin = true)
+            ytClient(client, setLogin = true, authState = authState)
             headers {
                 append("X-Goog-Upload-Command", "start")
                 append("X-Goog-Upload-Protocol", "resumable")
@@ -837,9 +860,10 @@ class InnerTube {
         client: YouTubeClient,
         uploadId: String,
         image: ByteArray,
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("https://music.youtube.com/playlist_image_upload/playlist_custom_thumbnail") {
-            ytClient(client, setLogin = true)
+            ytClient(client, setLogin = true, authState = authState)
             parameter("upload_id", uploadId)
             parameter("upload_protocol", "resumable")
             headers {
@@ -855,13 +879,14 @@ class InnerTube {
         client: YouTubeClient,
         playlistId: String,
         encryptedBlobId: String,
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("browse/edit_playlist") {
-            ytClient(client, setLogin = true)
+            ytClient(client, setLogin = true, authState = authState)
             setBody(
                 EditPlaylistBody(
-                    context = client.toContext(locale, visitorData, dataSyncId),
-                    playlistId = playlistId,
+                    context = client.toContext(locale, authState.visitorData, authState.dataSyncId),
+                    playlistId = playlistId.removePrefix("VL"),
                     actions =
                         listOf(
                             Action.SetCustomThumbnailAction(
@@ -879,13 +904,14 @@ class InnerTube {
     suspend fun removePlaylistCustomCover(
         client: YouTubeClient,
         playlistId: String,
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("browse/edit_playlist") {
-            ytClient(client, setLogin = true)
+            ytClient(client, setLogin = true, authState = authState)
             setBody(
                 EditPlaylistBody(
-                    context = client.toContext(locale, visitorData, dataSyncId),
-                    playlistId = playlistId,
+                    context = client.toContext(locale, authState.visitorData, authState.dataSyncId),
+                    playlistId = playlistId.removePrefix("VL"),
                     actions = listOf(Action.RemoveCustomThumbnailAction()),
                 ),
             )
@@ -895,14 +921,15 @@ class InnerTube {
     suspend fun deletePlaylist(
         client: YouTubeClient,
         playlistId: String,
+        authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
         httpClient.post("playlist/delete") {
             println("deleting $playlistId")
-            ytClient(client, setLogin = true)
+            ytClient(client, setLogin = true, authState = authState)
             setBody(
                 PlaylistDeleteBody(
-                    context = client.toContext(locale, visitorData, dataSyncId),
-                    playlistId = playlistId,
+                    context = client.toContext(locale, authState.visitorData, authState.dataSyncId),
+                    playlistId = playlistId.removePrefix("VL"),
                 ),
             )
         }

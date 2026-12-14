@@ -270,12 +270,17 @@ fun M3ExpressiveNowPlayingFullScreen(
         }
     }
 
+    val isRadioStream = song.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+        song.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
     val safeDuration = duration.coerceAtLeast(1L)
-    val shownPosMs = scrubbingFraction?.let { (it * safeDuration).toLong() }
-        ?: holdScrubState.draggingPosition
-        ?: currentPosition.coerceIn(0L, safeDuration)
-    val shownFraction = scrubbingFraction
-        ?: (shownPosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val shownPosMs = if (isRadioStream || duration <= 0L) 0L else {
+        scrubbingFraction?.let { (it * safeDuration).toLong() }
+            ?: holdScrubState.draggingPosition
+            ?: currentPosition.coerceIn(0L, safeDuration)
+    }
+    val shownFraction = if (isRadioStream || duration <= 0L) 0f else {
+        scrubbingFraction ?: (shownPosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    }
 
     // Expressive artwork morph: soft pillowed corners & gentle scale when paused vs playing
     val artCorner by animateDpAsState(
@@ -428,7 +433,7 @@ fun M3ExpressiveNowPlayingFullScreen(
                     com.musicplayer.lytrix.ui.component.ABRepeatSeekBarBox(
                         pointA = pointA,
                         pointB = pointB,
-                        durationMs = safeDuration,
+                        durationMs = if (isRadioStream) 0L else safeDuration,
                         markerColor = expressiveScheme.primary,
                     ) {
                         WavySeekBarExpressive(
@@ -438,10 +443,10 @@ fun M3ExpressiveNowPlayingFullScreen(
                             trackColor = expressiveScheme.surfaceContainerHighest,
                             thumbColor = expressiveScheme.primary,
                             onProgressChange = { frac ->
-                                if (!isGuest) scrubbingFraction = frac
+                                if (!isGuest && !isRadioStream && duration > 0L) scrubbingFraction = frac
                             },
                             onProgressChangeFinished = {
-                                if (!isGuest) {
+                                if (!isGuest && !isRadioStream && duration > 0L) {
                                     scrubbingFraction?.let { frac -> onSeek((frac * safeDuration).toLong()) }
                                 }
                                 scrubbingFraction = null
@@ -454,7 +459,7 @@ fun M3ExpressiveNowPlayingFullScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = formatTrackTime(shownPosMs),
+                            text = if (isRadioStream) "LIVE" else formatTrackTime(shownPosMs),
                             color = expressiveScheme.onSurfaceVariant,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
@@ -466,20 +471,22 @@ fun M3ExpressiveNowPlayingFullScreen(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = formatTrackTime(duration),
+                            text = if (isRadioStream) "RADIO" else formatTrackTime(duration),
                             color = expressiveScheme.onSurfaceVariant,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                    com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
-                        pointA = pointA,
-                        pointB = pointB,
-                        accentColor = expressiveScheme.primary,
-                        onSetPointA = { viewModel.setPointA() },
-                        onSetPointB = { viewModel.setPointB() },
-                        onClearAB = { viewModel.clearAB() },
-                    )
+                    if (!isRadioStream) {
+                        com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
+                            pointA = pointA,
+                            pointB = pointB,
+                            accentColor = expressiveScheme.primary,
+                            onSetPointA = { viewModel.setPointA() },
+                            onSetPointB = { viewModel.setPointB() },
+                            onClearAB = { viewModel.clearAB() },
+                        )
+                    }
                 }
 
                 val aodButton: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { btnSize ->
@@ -774,7 +781,7 @@ fun M3ExpressiveNowPlayingFullScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             onClick = { offset ->
-                                                if (isAppOnlineSong) {
+                                                if (isAppOnlineSong && !isRadioStream) {
                                                     val clicked = artistAnnotated
                                                         .getStringAnnotations("ARTIST", offset, offset)
                                                         .firstOrNull()?.item ?: return@ClickableText
@@ -993,7 +1000,7 @@ fun M3ExpressiveNowPlayingFullScreen(
                     com.musicplayer.lytrix.ui.component.ABRepeatSeekBarBox(
                         pointA = pointA,
                         pointB = pointB,
-                        durationMs = safeDuration,
+                        durationMs = if (isRadioStream) 0L else safeDuration,
                         markerColor = expressiveScheme.primary,
                     ) {
                         WavySeekBarExpressive(
@@ -1003,10 +1010,10 @@ fun M3ExpressiveNowPlayingFullScreen(
                             trackColor = expressiveScheme.surfaceContainerHighest,
                             thumbColor = expressiveScheme.primary,
                             onProgressChange = { frac ->
-                                if (!isGuest) scrubbingFraction = frac
+                                if (!isGuest && !isRadioStream && duration > 0L) scrubbingFraction = frac
                             },
                             onProgressChangeFinished = {
-                                if (!isGuest) {
+                                if (!isGuest && !isRadioStream && duration > 0L) {
                                     scrubbingFraction?.let { frac -> onSeek((frac * safeDuration).toLong()) }
                                 }
                                 scrubbingFraction = null
@@ -1019,7 +1026,7 @@ fun M3ExpressiveNowPlayingFullScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = formatTrackTime(shownPosMs),
+                            text = if (isRadioStream) "LIVE" else formatTrackTime(shownPosMs),
                             color = expressiveScheme.onSurfaceVariant,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
@@ -1031,20 +1038,22 @@ fun M3ExpressiveNowPlayingFullScreen(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = formatTrackTime(duration),
+                            text = if (isRadioStream) "RADIO" else formatTrackTime(duration),
                             color = expressiveScheme.onSurfaceVariant,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                    com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
-                        pointA = pointA,
-                        pointB = pointB,
-                        accentColor = expressiveScheme.primary,
-                        onSetPointA = { viewModel.setPointA() },
-                        onSetPointB = { viewModel.setPointB() },
-                        onClearAB = { viewModel.clearAB() },
-                    )
+                    if (!isRadioStream) {
+                        com.musicplayer.lytrix.ui.component.ABRepeatControlPill(
+                            pointA = pointA,
+                            pointB = pointB,
+                            accentColor = expressiveScheme.primary,
+                            onSetPointA = { viewModel.setPointA() },
+                            onSetPointB = { viewModel.setPointB() },
+                            onClearAB = { viewModel.clearAB() },
+                        )
+                    }
                 }
 
                 val aodButton: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { btnSize ->
@@ -1365,7 +1374,7 @@ fun M3ExpressiveNowPlayingFullScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         onClick = { offset ->
-                                            if (isAppOnlineSong) {
+                                            if (isAppOnlineSong && !isRadioStream) {
                                                 val clicked = artistAnnotated
                                                     .getStringAnnotations("ARTIST", offset, offset)
                                                     .firstOrNull()?.item ?: return@ClickableText

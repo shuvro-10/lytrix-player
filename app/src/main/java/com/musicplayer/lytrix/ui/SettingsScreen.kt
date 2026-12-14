@@ -11,6 +11,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.*
@@ -28,13 +32,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
@@ -45,6 +56,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.musicplayer.lytrix.R
+import com.musicplayer.lytrix.ui.screens.settings.ExpressiveSwitch
+import com.musicplayer.lytrix.ui.screens.settings.SettingsSubScreen
+import com.musicplayer.lytrix.ui.screens.settings.SettingsSubScreenGroup
+import com.musicplayer.lytrix.ui.screens.settings.SettingsSubScreenItem
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.luminance
 import kotlinx.coroutines.Dispatchers
@@ -167,7 +182,8 @@ fun SettingsNavGraph(
         }
         composable("settings_about") {
             AboutScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToUpdates = { navController.navigate("settings_updates") }
             )
         }
         composable("settings_feedback") {
@@ -279,110 +295,400 @@ fun SettingsMainScreen(
             "Not Active"
         }
     }
-    val bgColor = MaterialTheme.colorScheme.background
-    val cardBgColor = MaterialTheme.colorScheme.surfaceContainer
+    val bgColor = MaterialTheme.colorScheme.surface
+    val isPremiumUser = isPremiumActive && (expiryTime == Long.MAX_VALUE || expiryTime > System.currentTimeMillis())
+    val adFreeSubtitle = if (isPremiumUser) {
+        "Included 👑"
+    } else if (isAdFreeState) {
+        AdManager.getRemainingAdFreeTime(context).ifEmpty { "Active" }
+    } else {
+        "Watch to unlock"
+    }
 
-    Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        val accentColor = com.musicplayer.lytrix.ui.theme.LocalAccentColor.current
-        com.musicplayer.lytrix.ui.component.AmbientThemeGlow(
-            tint = accentColor,
-            intensity = 0.22f
-        )
+    var searchQuery by remember { mutableStateOf("") }
 
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text("Settings", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp) },
-                    navigationIcon = {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(TablerIcons.ArrowLeft, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
-                )
-            },
-            containerColor = Color.Transparent
-        ) { padding ->
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-            item {
-                SettingsCardGroup(cardBgColor) {
-                    PremiumSettingsItem(icon = TablerIcons.Clock, title = "Playtime", value = "", onClick = { navController.navigate("settings_playtime") })
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-                    PremiumSettingsItem(icon = TablerIcons.CloudUpload, title = "Backup & restore", value = "", onClick = { navController.navigate("settings_backup") })
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-                    PremiumSettingsItem(icon = TablerIcons.BuildingStore, title = "Lytrix Rewards", value = "", onClick = { navController.navigate("settings_shop") })
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-                    PremiumSettingsItem(icon = TablerIcons.Gift, title = "Share For Premium", value = "", onClick = { navController.navigate("settings_referral") })
-                }
-            }
-
-            item {
-                SettingsCardGroup(cardBgColor) {
-                    PremiumSettingsItem(icon = TablerIcons.Palette, title = "Theme", value = themeMode, onClick = { navController.navigate("settings_theme") })
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                    val isPremiumUser = isPremiumActive && (expiryTime == Long.MAX_VALUE || expiryTime > System.currentTimeMillis())
-                    PremiumSettingsItem(icon = TablerIcons.Crown, title = "Premium", value = premiumStatus, isPremium = true, onClick = { showPremiumDialog = true })
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-                    PremiumSettingsItem(
-                        icon = TablerIcons.Ban, 
-                        title = "Ad-free", 
-                        value = if (isPremiumUser) "Included 👑" else if (isAdFreeState) AdManager.getRemainingAdFreeTime(context).ifEmpty { "Active" } else "Watch to unlock", 
-                        isAdFree = true, 
+    val sections = remember(themeMode, premiumStatus, isPremiumUser, isAdFreeState, langDisplay, sleepDisplay) {
+        listOf(
+            MetrolistSettingsSection(
+                title = "Account & Rewards",
+                items = listOf(
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.ChartBar,
+                        title = "Statistics",
+                        subtitle = "Listening time, activity & Wrapped",
+                        keywords = "stats statistics history playtime wrapped listening hours heatmap hourly receiptify",
+                        onClick = { navController.navigate("settings_playtime") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.CloudUpload,
+                        title = "Backup & restore",
+                        subtitle = "Cloud sync & local export",
+                        keywords = "backup restore export import cloud sync json",
+                        onClick = { navController.navigate("settings_backup") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.BuildingStore,
+                        title = "Lytrix Rewards",
+                        subtitle = "Coins & store",
+                        keywords = "coins store rewards shop",
+                        onClick = { navController.navigate("settings_shop") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Gift,
+                        title = "Share For Premium",
+                        subtitle = "Invite friends to unlock",
+                        keywords = "referral invite share friends free premium",
+                        onClick = { navController.navigate("settings_referral") },
+                    ),
+                ),
+            ),
+            MetrolistSettingsSection(
+                title = "Personalization",
+                items = listOf(
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Palette,
+                        title = "Themes & Player Design",
+                        subtitle = "$themeMode • Now Playing, floating & video themes",
+                        keywords = "theme dark light pure black now playing design style apple music cinema expressive floating player widget cartoon ocean wave neon gradient classic accent color custom background",
+                        onClick = { navController.navigate("settings_theme") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Crown,
+                        title = "Premium",
+                        subtitle = premiumStatus,
+                        keywords = "premium subscription pro unlock lossless",
+                        tint = Color(0xFF03A9F4),
+                        onClick = { showPremiumDialog = true },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Ban,
+                        title = "Ad-free",
+                        subtitle = adFreeSubtitle,
+                        keywords = "ads remove ad-free banner watch",
+                        tint = Color(0xFFFFB74D),
                         onClick = {
                             if (isPremiumUser) {
                                 Toast.makeText(context, "👑 You have Premium! Ad-free music is fully included.", Toast.LENGTH_SHORT).show()
                             } else {
                                 showAdFreeDialog = true
                             }
-                        }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-                    PremiumSettingsItem(icon = TablerIcons.EyeOff, title = "Hidden files", value = "", onClick = { navController.navigate("settings_hidden") })
-                }
-            }
-
-            item {
-                SettingsCardGroup(cardBgColor) {
-                    PremiumSettingsItem(
+                        },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.EyeOff,
+                        title = "Hidden files",
+                        subtitle = "Manage hidden tracks & folders",
+                        keywords = "hidden files folders hide unhide",
+                        onClick = { navController.navigate("settings_hidden") },
+                    ),
+                ),
+            ),
+            MetrolistSettingsSection(
+                title = "General",
+                items = listOf(
+                    MetrolistSettingsEntry(
                         icon = TablerIcons.Cloud,
                         title = "YouTube & Online Settings",
-                        value = "",
-                        onClick = onNavigateToOnlineSettings
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-                    PremiumSettingsItem(icon = TablerIcons.AdjustmentsHorizontal, title = "Preferences", value = "", onClick = { navController.navigate("settings_preference") })
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-                    PremiumSettingsItem(icon = TablerIcons.Trash, title = "Recently deleted", value = "", onClick = { navController.navigate("settings_trash") })
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-                    PremiumSettingsItem(icon = TablerIcons.Language, title = "Language", value = langDisplay, onClick = { navController.navigate("settings_language") })
-                }
-            }
-
-            item {
-                SettingsCardGroup(cardBgColor) {
-                    PremiumSettingsItem(icon = TablerIcons.Message, title = "Feedback", value = "", onClick = { navController.navigate("settings_feedback") })
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-                    PremiumSettingsItem(
+                        subtitle = "Audio quality, streaming, cache & SponsorBlock",
+                        keywords = "youtube spotify online quality cache canvas lyrics sponsorblock preloader download",
+                        onClick = onNavigateToOnlineSettings,
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.AdjustmentsHorizontal,
+                        title = "Preferences",
+                        subtitle = "Playback, equalizer, AOD & gestures",
+                        keywords = "preferences equalizer crossfade gapless normalization skip silence aod sleep timer gestures",
+                        onClick = { navController.navigate("settings_preference") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Trash,
+                        title = "Recently deleted",
+                        subtitle = "Restore deleted songs",
+                        keywords = "trash deleted restore",
+                        onClick = { navController.navigate("settings_trash") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Language,
+                        title = "Language",
+                        subtitle = langDisplay,
+                        keywords = "language english bengali hindi bangla",
+                        onClick = { navController.navigate("settings_language") },
+                    ),
+                ),
+            ),
+            MetrolistSettingsSection(
+                title = "About",
+                items = listOf(
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Message,
+                        title = "Feedback",
+                        subtitle = "Report bugs or request features",
+                        keywords = "feedback bug report faq support",
+                        onClick = { navController.navigate("settings_feedback") },
+                    ),
+                    MetrolistSettingsEntry(
                         icon = TablerIcons.Refresh,
                         title = "Updates",
-                        value = "v${BuildConfig.VERSION_NAME}",
-                        onClick = {
-                            navController.navigate("settings_updates")
-                        }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-                    PremiumSettingsItem(icon = TablerIcons.InfoCircle, title = "About Lytrix Player", value = "v${BuildConfig.VERSION_NAME}", onClick = { navController.navigate("settings_about") })
-                }
-            }
-            item { Spacer(modifier = Modifier.height(40.dp)) }
+                        subtitle = "v${BuildConfig.VERSION_NAME}",
+                        keywords = "update version changelog check update",
+                        onClick = { navController.navigate("settings_updates") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.InfoCircle,
+                        title = "About Lytrix Player",
+                        subtitle = "v${BuildConfig.VERSION_NAME}",
+                        keywords = "about version developer license",
+                        onClick = { navController.navigate("settings_about") },
+                    ),
+                ),
+            ),
+        )
+    }
+
+    val deepIndex = remember(sections) {
+        buildList {
+            // Themes & Floating inner settings
+            add(MetrolistSettingsEntry(TablerIcons.Palette, "Premium Video Themes", "Themes & Floating • Cyber City, Campside Rain, Snowy Home...", "video background cyber city campside rain cat cartoon summer snowy", onClick = { navController.navigate("settings_theme") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Floating Player Themes", "Themes & Floating • None (Classic), Cartoon, Ocean Wave, Neon Gradient", "floating player widget bubble mini cartoon ocean wave neon gradient classic theme", onClick = { navController.navigate("settings_theme") }))
+            add(MetrolistSettingsEntry(TablerIcons.Moon, "App Theme Mode", "Themes & Floating • Dark, Light & System", "dark light system mode appearance pure black amoled", onClick = { navController.navigate("settings_theme") }))
+            add(MetrolistSettingsEntry(TablerIcons.ColorPicker, "Accent Color & Custom Wallpaper", "Themes & Floating • Accent palette or pick gallery photo", "accent color wallpaper custom background photo image", onClick = { navController.navigate("settings_theme") }))
+            add(MetrolistSettingsEntry(TablerIcons.LayoutGrid, "Library Grid & List View", "Themes & Floating • List, 2-Column & 3-Column grid", "grid list view columns layout", onClick = { navController.navigate("settings_theme") }))
+
+            // Statistics & Wrapped inner settings
+            add(MetrolistSettingsEntry(TablerIcons.Star, "Lytrix Wrapped", "Statistics • Animated year-in-review story reel", "wrapped story rewind year review recap share", onClick = { navController.navigate("settings_playtime") }))
+            add(MetrolistSettingsEntry(TablerIcons.FileText, "Listening Receipt (Receiptify)", "Statistics • Printable music receipt card", "receiptify receipt share stats", onClick = { navController.navigate("settings_playtime") }))
+            add(MetrolistSettingsEntry(TablerIcons.ChartBar, "Overview, Heatmap & Hourly Stats", "Statistics • Total playtime, activity heatmap & hourly chart", "audio video weekly hours analytics playtime heatmap hourly", onClick = { navController.navigate("settings_playtime") }))
+
+            // Preferences & Themes inner settings
+            add(MetrolistSettingsEntry(TablerIcons.Palette, "Now Playing design", "Themes & Player Design • Apple Music, Cinema, M3 Expressive", "now playing style apple music cinema m3 expressive layout", onClick = { navController.navigate("settings_theme") }))
+            add(MetrolistSettingsEntry(TablerIcons.DeviceMobile, "Keep screen on", "Preferences • Stay on while on the player screen", "keep screen awake player", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Lock, "Lock screen playing", "Preferences • Show now playing on lock screen", "lock screen player notification", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Next song track transition", "Preferences • Animated flower deck transition", "transition animation next song flower deck", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.History, "Pause & Clear listen history", "Preferences • Privacy tracking controls for local playback", "pause clear listen history privacy tracking", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(Icons.Rounded.TouchApp, "Player gestures", "Preferences • Double tap cover to seek/play, swipe to skip", "gestures double tap swipe cover seek", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Video, "Video Playback History", "Preferences • Keep track of recently watched videos", "video history recently watched", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.AdjustmentsHorizontal, "Parametric Equalizer & AutoEq", "Preferences • 10-band EQ & headphone profiles", "equalizer eq bass boost autoeq parametric audio", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Volume, "Volume normalization", "Preferences • Balance loudness & target loudness level", "volume normalization loudness balance", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerTrackNext, "Skip silence", "Preferences • Trim silent passages & dead air", "skip silence dead air trim podcast", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Clock, "Always-On Display (AOD) & Pocket Lock", "Preferences • AMOLED clock, burn-in pixel shift, proximity & quick tile", "aod always on display dream service screensaver pocket lock proximity pixel shift quick tile", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Bell, "Music Alarm Clock", "Preferences • Wake up with your favorite song", "alarm clock wake music", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Users, "Artist Separators", "Preferences • Configure multi-artist split tokens", "artist separators split feat", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Apps, "App Icon Style", "Themes & Floating • Change launcher icon appearance", "app icon launcher logo style winter christmas classic", onClick = { navController.navigate("settings_theme") }))
+
+            // YouTube & Online Settings inner items
+            add(MetrolistSettingsEntry(TablerIcons.BrandYoutube, "YouTube Music Account", "Online Settings • Sign in / token cookie & auto-sync", "youtube login cookie sapisid account sync", onClick = onNavigateToOnlineSettings))
+            add(MetrolistSettingsEntry(TablerIcons.Bolt, "Next Stream & Smart Video Preloader", "Online Settings • Pre-resolve tracks & buffer videos", "preloader gapless buffer stream speed", onClick = onNavigateToOnlineSettings))
+            add(MetrolistSettingsEntry(TablerIcons.Cut, "SponsorBlock Auto-Skip", "Online Settings • Auto-skip sponsors, intros, outros & toast", "sponsorblock skip intro outro segments category", onClick = onNavigateToOnlineSettings))
+            add(MetrolistSettingsEntry(TablerIcons.BellRinging, "Artist New Release Alerts", "Online Settings • Notify when subscribed artists drop music", "release alerts notification subscribe artist", onClick = onNavigateToOnlineSettings))
+            add(MetrolistSettingsEntry(TablerIcons.Download, "Auto Export to Storage", "Online Settings • Save ID3-tagged MP3 to Music/Lytrix", "download export id3 mp3 storage cache quality", onClick = onNavigateToOnlineSettings))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "AI & Gemini Settings", "Online Settings • Smart mood playlists & assistant", "ai gemini assistant recommendations", onClick = onNavigateToOnlineSettings))
+            add(MetrolistSettingsEntry(TablerIcons.Photo, "Artwork & Metadata Settings", "Online Settings • Cover quality & iTunes/Spotify artwork", "artwork cover album metadata canvas", onClick = onNavigateToOnlineSettings))
+
+            // Backup, Feedback, Updates & About
+            add(MetrolistSettingsEntry(TablerIcons.CloudUpload, "Cloud Sync & JSON Backup", "Backup & restore • Save or restore playlists & history", "cloud firebase json export import restore", onClick = { navController.navigate("settings_backup") }))
+            add(MetrolistSettingsEntry(TablerIcons.Help, "FAQ & Support", "Feedback • Common questions & feedback history", "faq help question history bug", onClick = { navController.navigate("settings_faq") }))
+            add(MetrolistSettingsEntry(TablerIcons.Bug, "Crash & Playback Logs", "About • Inspect or share redacted crash & playback error reports", "crash log error playback bug trace telegram", onClick = { com.musicplayer.lytrix.crash.CrashHandler.openLogs(context) }))
+            add(MetrolistSettingsEntry(TablerIcons.BrandTelegram, "Telegram Support", "About • Chat with support at @lytrixsupport", "telegram support help contact channel", onClick = { navController.navigate("settings_about") }))
         }
     }
-}
+
+    val filteredSections = remember(sections, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) sections
+        else sections.mapNotNull { sec ->
+            val matched = sec.items.filter { item ->
+                item.title.lowercase().contains(q) ||
+                    item.subtitle.lowercase().contains(q) ||
+                    item.keywords.lowercase().contains(q)
+            }
+            if (matched.isEmpty()) null else sec.copy(items = matched)
+        }
+    }
+
+    val matchedDeepSettings = remember(deepIndex, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) emptyList()
+        else deepIndex.filter { item ->
+            item.title.lowercase().contains(q) ||
+                item.subtitle.lowercase().contains(q) ||
+                item.keywords.lowercase().contains(q)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = "Settings",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 22.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(
+                                imageVector = TablerIcons.ArrowLeft,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = bgColor,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                )
+            },
+            containerColor = bgColor,
+        ) { padding ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
+            ) {
+                item(key = "settings_search_bar") {
+                    MetrolistSettingsSearchBar(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+
+                if (searchQuery.isNotBlank()) {
+                    if (filteredSections.isEmpty() && matchedDeepSettings.isEmpty()) {
+                        item(key = "settings_empty") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 48.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = TablerIcons.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(34.dp),
+                                )
+                                Text(
+                                    text = "No matching settings",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Try \"Equalizer\", \"Wrapped\", \"SponsorBlock\", or \"Floating\"",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        if (matchedDeepSettings.isNotEmpty()) {
+                            item(key = "sec_hdr_deep_matches") {
+                                Text(
+                                    text = "In-page settings",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(start = 16.dp, end = 32.dp, top = 10.dp, bottom = 10.dp),
+                                )
+                            }
+                            items(
+                                count = matchedDeepSettings.size,
+                                key = { idx -> "deep_${matchedDeepSettings[idx].title}_$idx" },
+                            ) { index ->
+                                val item = matchedDeepSettings[index]
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp)
+                                        .padding(bottom = if (index == matchedDeepSettings.lastIndex) 0.dp else 4.dp),
+                                ) {
+                                    MetrolistSegmentedSettingsRow(
+                                        item = item,
+                                        isFirst = index == 0,
+                                        isLast = index == matchedDeepSettings.lastIndex,
+                                        highlightQuery = searchQuery,
+                                    )
+                                }
+                            }
+                        }
+                        filteredSections.forEachIndexed { secIndex, section ->
+                            item(key = "sec_hdr_${section.title}") {
+                                Text(
+                                    text = section.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(
+                                        start = 16.dp,
+                                        end = 32.dp,
+                                        top = if (secIndex == 0 && matchedDeepSettings.isEmpty()) 10.dp else 20.dp,
+                                        bottom = 10.dp,
+                                    ),
+                                )
+                            }
+                            items(
+                                count = section.items.size,
+                                key = { idx -> "${section.title}_${section.items[idx].title}" },
+                            ) { index ->
+                                val item = section.items[index]
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp)
+                                        .padding(bottom = if (index == section.items.lastIndex) 0.dp else 4.dp),
+                                ) {
+                                    MetrolistSegmentedSettingsRow(
+                                        item = item,
+                                        isFirst = index == 0,
+                                        isLast = index == section.items.lastIndex,
+                                        highlightQuery = searchQuery,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    filteredSections.forEachIndexed { secIndex, section ->
+                        item(key = "sec_hdr_${section.title}") {
+                            Text(
+                                text = section.title,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(
+                                    start = 16.dp,
+                                    end = 32.dp,
+                                    top = if (secIndex == 0) 10.dp else 20.dp,
+                                    bottom = 10.dp,
+                                ),
+                            )
+                        }
+
+                        items(
+                            count = section.items.size,
+                            key = { idx -> "${section.title}_${section.items[idx].title}" },
+                        ) { index ->
+                            val item = section.items[index]
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 16.dp)
+                                    .padding(bottom = if (index == section.items.lastIndex) 0.dp else 4.dp),
+                            ) {
+                                MetrolistSegmentedSettingsRow(
+                                    item = item,
+                                    isFirst = index == 0,
+                                    isLast = index == section.items.lastIndex,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     if (showPremiumDialog) {
         PremiumActivationDialog(
@@ -406,6 +712,191 @@ fun SettingsMainScreen(
                 isAdFreeState = com.musicplayer.lytrix.ui.AdManager.isAdFree(context)
                 showPremiumDialog = true
             }
+        )
+    }
+}
+
+internal data class MetrolistSettingsSection(
+    val title: String,
+    val items: List<MetrolistSettingsEntry>,
+)
+
+internal data class MetrolistSettingsEntry(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val keywords: String = "",
+    val tint: Color? = null,
+    val onClick: () -> Unit,
+)
+
+@Composable
+internal fun MetrolistSettingsSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth().height(48.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = TablerIcons.Search,
+                contentDescription = "Search settings",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "Search settings...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = TablerIcons.X,
+                        contentDescription = "Clear",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun highlightMatchedText(
+    text: String,
+    query: String,
+    highlightColor: Color,
+): AnnotatedString {
+    val q = query.trim()
+    if (q.isEmpty()) return AnnotatedString(text)
+    val startIdx = text.indexOf(q, ignoreCase = true)
+    if (startIdx < 0) return AnnotatedString(text)
+    val endIdx = (startIdx + q.length).coerceAtMost(text.length)
+    return buildAnnotatedString {
+        append(text.substring(0, startIdx))
+        withStyle(SpanStyle(color = highlightColor, fontWeight = FontWeight.Bold)) {
+            append(text.substring(startIdx, endIdx))
+        }
+        append(text.substring(endIdx))
+    }
+}
+
+@Composable
+internal fun MetrolistSegmentedSettingsRow(
+    item: MetrolistSettingsEntry,
+    isFirst: Boolean,
+    isLast: Boolean,
+    highlightQuery: String = "",
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val shape = com.musicplayer.lytrix.ui.screens.settings.segmentedGroupShape(
+        isFirst = isFirst,
+        isLast = isLast,
+        pressed = isPressed,
+        outer = 20.dp,
+        inner = 5.dp,
+    )
+    val containerBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    val pressedBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+    val backgroundColor by animateColorAsState(
+        targetValue = if (isPressed) pressedBg else containerBg,
+        label = "metrolistSettingsRowBg",
+    )
+
+    val iconTint = item.tint ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val titleColor = item.tint ?: MaterialTheme.colorScheme.onSurface
+    val subColor = item.tint?.copy(alpha = 0.85f) ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val highlightColor = MaterialTheme.colorScheme.primary
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(color = backgroundColor, shape = shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = item.onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = item.icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = highlightMatchedText(item.title, highlightQuery, highlightColor),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.W500,
+                    fontSize = 16.sp,
+                    lineHeight = 24.sp,
+                    letterSpacing = 0.15.sp,
+                    color = titleColor,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (item.subtitle.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = highlightMatchedText(item.subtitle, highlightQuery, highlightColor),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.W400,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        letterSpacing = 0.4.sp,
+                        color = subColor,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = TablerIcons.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(18.dp),
         )
     }
 }
@@ -500,14 +991,13 @@ fun PreferenceScreen(
     val dataStoreManager = remember { DataStoreManager(context) }
     val keepScreenOn by dataStoreManager.keepScreenOnFlow.collectAsState(initial = false)
     val lockScreenPlaying by dataStoreManager.lockScreenPlayingFlow.collectAsState(initial = false)
-    val useNewPlayerDesign by dataStoreManager.useNewPlayerDesignFlow.collectAsState(initial = true)
-    val playerStyle by dataStoreManager.playerStyleFlow.collectAsState(initial = DataStoreManager.PLAYER_STYLE_MATERIAL3)
-    var showPlayerStyleDialog by remember { mutableStateOf(false) }
     val nextSongTransitionAnimation by dataStoreManager.nextSongTransitionAnimationFlow.collectAsState(initial = true)
     val playerGesturesEnabled by dataStoreManager.playerGesturesEnabledFlow.collectAsState(initial = true)
 
     val prefs = remember { context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE) }
     var showVideoHistory by remember { mutableStateOf(prefs.getBoolean("show_video_history", true)) }
+    var keepCpuAwake by remember { mutableStateOf(prefs.getBoolean("keep_cpu_awake", false)) }
+    var stopMusicOnTaskClear by remember { mutableStateOf(prefs.getBoolean("stop_music_on_task_clear", false)) }
     var playTogether by remember { mutableStateOf(prefs.getBoolean("play_together", false)) }
     var gaplessPlayback by remember { mutableStateOf(prefs.getBoolean("gapless_playback", false)) }
     var crossfade by remember { mutableStateOf(prefs.getBoolean("crossfade", false)) }
@@ -521,10 +1011,8 @@ fun PreferenceScreen(
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var showAlarmDialog by remember { mutableStateOf(false) }
     var showSeparatorsDialog by remember { mutableStateOf(false) }
-    var showAppIconDialog by remember { mutableStateOf(false) }
     var alarmCount by remember { mutableIntStateOf(com.musicplayer.lytrix.alarm.MusicAlarmStore.loadAll(context).size) }
     var separatorsPreview by remember { mutableStateOf(com.musicplayer.lytrix.utils.ArtistSeparatorManager.loadSeparators(context).joinToString("  ")) }
-    var currentAppIcon by remember { mutableStateOf(com.musicplayer.lytrix.appicon.AppIconManager.getCurrentIcon(context)) }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val pm = remember { context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager }
@@ -543,862 +1031,538 @@ fun PreferenceScreen(
     }
 
     val accentColor = com.musicplayer.lytrix.ui.theme.LocalAccentColor.current
-    val isLightMode = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val iconTint = if (isLightMode) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.7f)
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Preferences", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) { Icon(TablerIcons.ArrowLeft, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground) }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+    @Composable
+    fun preferenceSwitchItem(
+        title: String,
+        description: String? = null,
+        icon: ImageVector,
+        checked: Boolean,
+        bottomContent: (@Composable () -> Unit)? = null,
+        onCheckedChange: (Boolean) -> Unit,
+    ): SettingsSubScreenItem = SettingsSubScreenItem(
+        title = title,
+        description = description,
+        icon = icon,
+        checked = checked,
+        bottomContent = bottomContent,
+        trailingContent = {
+            ExpressiveSwitch(
+                checked = checked,
+                onCheckedChange = null,
+                modifier = Modifier.clearAndSetSemantics { },
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-        ) {
-            Spacer(modifier = Modifier.height(8.dp))
+        onClick = { onCheckedChange(!checked) },
+    )
 
-            val cardBgColor = MaterialTheme.colorScheme.surfaceContainer
-
-            SettingsCardGroup(cardBgColor) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Sun, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Keep screen on", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Stay on while on the player screen", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                    Switch(
-                        checked = keepScreenOn,
-                        onCheckedChange = { coroutineScope.launch { dataStoreManager.setKeepScreenOn(it) } },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Lock, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Lock screen playing", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Show now playing when lock screen", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                    Switch(
-                        checked = lockScreenPlaying,
-                        onCheckedChange = { coroutineScope.launch { dataStoreManager.setLockScreenPlaying(it) } },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showPlayerStyleDialog = true }
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.PlayerPlay, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Now Playing design", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        val subtitle = when (playerStyle) {
-                            DataStoreManager.PLAYER_STYLE_APPLE_MUSIC -> "Apple Music"
-                            DataStoreManager.PLAYER_STYLE_M3_EXPRESSIVE -> "M3 Expressive (Wavy & Morph)"
-                            DataStoreManager.PLAYER_STYLE_CINEMA -> "Immersive Cinema"
-                            else -> "Material 3 (Default)"
-                        }
-                        Text(subtitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                    Icon(imageVector = TablerIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f), modifier = Modifier.size(20.dp))
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Disc, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Next song track transition", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Animated flower deck transition before song ends", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                    Switch(
-                        checked = nextSongTransitionAnimation,
-                        onCheckedChange = { coroutineScope.launch { dataStoreManager.setNextSongTransitionAnimation(it) } },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-            Text("Privacy settings", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-
-            SettingsCardGroup(cardBgColor) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.PlayerPause, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Pause listen history", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Pause tracking listening history for local songs", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                    Switch(
-                        checked = pauseLocalListenHistory,
-                        onCheckedChange = { checked ->
-                            coroutineScope.launch {
-                                privacyManager.setPauseLocalListenHistory(checked)
-                            }
-                        },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showClearLocalDialog = true }
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Trash, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Clear listen history", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Clear listening history for local songs", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                }
-            }
-
-            if (showPlayerStyleDialog) {
-                val options = listOf(
-                    DataStoreManager.PLAYER_STYLE_MATERIAL3 to "Material 3 (Default)",
-                    DataStoreManager.PLAYER_STYLE_M3_EXPRESSIVE to "M3 Expressive (Wavy & Morph)",
-                    DataStoreManager.PLAYER_STYLE_APPLE_MUSIC to "Apple Music",
-                    DataStoreManager.PLAYER_STYLE_CINEMA to "Immersive Cinema"
-                )
-                AlertDialog(
-                    onDismissRequest = { showPlayerStyleDialog = false },
-                    title = {
-                        Text(
-                            text = "Select Player Design",
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    },
-                    text = {
-                        Column {
-                            options.forEach { (style, label) ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            coroutineScope.launch {
-                                                dataStoreManager.setPlayerStyle(style)
-                                            }
-                                            showPlayerStyleDialog = false
-                                        }
-                                        .padding(vertical = 12.dp, horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = (playerStyle == style),
-                                        onClick = {
-                                            coroutineScope.launch {
-                                                dataStoreManager.setPlayerStyle(style)
-                                            }
-                                            showPlayerStyleDialog = false
-                                        },
-                                        colors = RadioButtonDefaults.colors(selectedColor = accentColor)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = label,
-                                        fontSize = 15.sp,
-                                        fontWeight = if (playerStyle == style) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showPlayerStyleDialog = false }) {
-                            Text("Close", color = accentColor)
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(24.dp)
+    @Composable
+    fun preferenceActionItem(
+        title: String,
+        description: String? = null,
+        icon: ImageVector,
+        trailingIcon: ImageVector? = TablerIcons.ChevronRight,
+        trailingTint: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+        onClick: () -> Unit,
+    ): SettingsSubScreenItem = SettingsSubScreenItem(
+        title = title,
+        description = description,
+        icon = icon,
+        trailingContent = trailingIcon?.let { tIcon ->
+            {
+                Icon(
+                    imageVector = tIcon,
+                    contentDescription = null,
+                    tint = trailingTint,
+                    modifier = Modifier.size(18.dp),
                 )
             }
+        },
+        onClick = onClick,
+    )
 
-            if (showClearLocalDialog) {
-                AlertDialog(
-                    onDismissRequest = { showClearLocalDialog = false },
-                    title = {
-                        Text(
-                            "Clear listen history",
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontWeight = FontWeight.Bold
-                        )
+    SettingsSubScreen(
+        title = "Preferences",
+        onNavigateBack = onNavigateBack,
+    ) {
+        SettingsSubScreenGroup(
+            title = "Display & player",
+            items = listOf(
+                preferenceSwitchItem(
+                    title = "Keep screen on",
+                    description = "Stay on while on the player screen",
+                    icon = TablerIcons.Sun,
+                    checked = keepScreenOn,
+                    onCheckedChange = { coroutineScope.launch { dataStoreManager.setKeepScreenOn(it) } },
+                ),
+                preferenceSwitchItem(
+                    title = "Lock screen playing",
+                    description = "Show now playing when lock screen",
+                    icon = TablerIcons.Lock,
+                    checked = lockScreenPlaying,
+                    onCheckedChange = { coroutineScope.launch { dataStoreManager.setLockScreenPlaying(it) } },
+                ),
+                preferenceSwitchItem(
+                    title = "Next song track transition",
+                    description = "Animated flower deck transition before song ends",
+                    icon = TablerIcons.Disc,
+                    checked = nextSongTransitionAnimation,
+                    onCheckedChange = { coroutineScope.launch { dataStoreManager.setNextSongTransitionAnimation(it) } },
+                ),
+            ),
+        )
+
+        SettingsSubScreenGroup(
+            title = "Privacy settings",
+            items = listOf(
+                preferenceSwitchItem(
+                    title = "Pause listen history",
+                    description = "Pause tracking listening history for local songs",
+                    icon = TablerIcons.PlayerPause,
+                    checked = pauseLocalListenHistory,
+                    onCheckedChange = { checked ->
+                        coroutineScope.launch { privacyManager.setPauseLocalListenHistory(checked) }
                     },
-                    text = {
-                        Text(
-                            "Are you sure you want to clear listening history for local songs? This will reset Recently Played and Most Played for all local tracks.",
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f)
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                showClearLocalDialog = false
-                                playerViewModel?.clearLocalListenHistory(context)
-                                Toast.makeText(context, "Local listen history cleared", Toast.LENGTH_SHORT).show()
-                            }
-                        ) {
-                            Text("Clear", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showClearLocalDialog = false }) {
-                            Text("Cancel", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+                ),
+                preferenceActionItem(
+                    title = "Clear listen history",
+                    description = "Clear listening history for local songs",
+                    icon = TablerIcons.Trash,
+                    trailingIcon = null,
+                    onClick = { showClearLocalDialog = true },
+                ),
+            ),
+        )
+
+        val eqSummary = if (playerViewModel != null) {
+            val eqEnabledState by playerViewModel.isEqEnabled.collectAsState()
+            val eqModeState by playerViewModel.eqMode.collectAsState()
+            val activeEqProfileState by playerViewModel.activeEqProfile.collectAsState()
+            val eqPresetState by playerViewModel.selectedPreset.collectAsState()
+            when {
+                !eqEnabledState -> "Off · Tap to tune"
+                eqModeState == com.musicplayer.lytrix.eq.data.EqMode.PROFILE && activeEqProfileState != null ->
+                    "AutoEq · ${activeEqProfileState?.deviceModel.orEmpty()}"
+                else -> "On · $eqPresetState"
             }
+        } else null
 
-            Spacer(modifier = Modifier.height(24.dp))
-            Text("Playback settings", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-
-            SettingsCardGroup(cardBgColor) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Player gestures", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Double tap cover to seek 5s / play-pause, swipe to change track", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), lineHeight = 16.sp)
-                    }
-                    Switch(
-                        checked = playerGesturesEnabled,
-                        onCheckedChange = {
-                            coroutineScope.launch {
-                                dataStoreManager.setPlayerGesturesEnabled(it)
+        val playbackItems = buildList {
+            add(
+                preferenceSwitchItem(
+                    title = "Player gestures",
+                    description = "Double tap cover to seek 5s / play-pause, swipe to change track",
+                    icon = Icons.Rounded.TouchApp,
+                    checked = playerGesturesEnabled,
+                    onCheckedChange = { coroutineScope.launch { dataStoreManager.setPlayerGesturesEnabled(it) } },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Video Playback History",
+                    description = "Keep track of your recently watched videos on the videos page",
+                    icon = TablerIcons.History,
+                    checked = showVideoHistory,
+                    onCheckedChange = {
+                        showVideoHistory = it
+                        prefs.edit().putBoolean("show_video_history", it).apply()
+                    },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Ensure continuous background play",
+                    description = "Grant permission to prevent background play from being forcibly interrupted",
+                    icon = TablerIcons.PlayerPlay,
+                    checked = continuousPlay,
+                    onCheckedChange = {
+                        if (!continuousPlay) {
+                            val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                data = android.net.Uri.parse("package:${context.packageName}")
                             }
-                        },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.History, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Video Playback History", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Keep track of your recently watched videos on the videos page", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), lineHeight = 16.sp)
-                    }
-                    Switch(
-                        checked = showVideoHistory,
-                        onCheckedChange = {
-                            showVideoHistory = it
-                            prefs.edit().putBoolean("show_video_history", it).apply()
-                        },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.PlayerPlay, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Ensure continuous background play", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Grant permission to prevent background play from being forcibly interrupted", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), lineHeight = 16.sp)
-                    }
-                    Switch(
-                        checked = continuousPlay,
-                        onCheckedChange = {
-                            if (!continuousPlay) {
-                                val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                    data = android.net.Uri.parse("package:${context.packageName}")
-                                }
-                                try {
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "Permission request failed", Toast.LENGTH_SHORT).show()
-                                }
-                            } else {
-                                val intent = Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            try {
                                 context.startActivity(intent)
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Permission request failed", Toast.LENGTH_SHORT).show()
                             }
-                        },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Headphones, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Play together with other apps", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                    }
-                    Switch(checked = playTogether, onCheckedChange = { playTogether = it; prefs.edit().putBoolean("play_together", it).apply() }, colors = SwitchDefaults.colors(checkedTrackColor = accentColor))
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Activity, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Gapless playback", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Removes any gaps or pauses that may occur in between tracks", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), lineHeight = 16.sp)
-                    }
-                    Switch(
-                        checked = gaplessPlayback,
-                        onCheckedChange = { isChecked ->
-                            gaplessPlayback = isChecked
-                            prefs.edit().putBoolean("gapless_playback", isChecked).apply()
-
-                            if (isChecked && crossfade) {
-                                crossfade = false
-                                prefs.edit().putBoolean("crossfade", false).apply()
-                            }
-                        },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Column(modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = if (crossfade) 8.dp else 16.dp, start = 24.dp, end = 24.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(TablerIcons.ArrowsRightLeft, contentDescription = null, tint = iconTint)
-                        Spacer(modifier = Modifier.width(20.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Crossfade", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                            Text("Set the fade and overlap between tracks", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+                        } else {
+                            context.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                         }
-                        Switch(
-                            checked = crossfade,
-                            onCheckedChange = { isChecked ->
-                                crossfade = isChecked
-                                prefs.edit().putBoolean("crossfade", isChecked).apply()
-
-                                if (isChecked && gaplessPlayback) {
-                                    gaplessPlayback = false
-                                    prefs.edit().putBoolean("gapless_playback", false).apply()
-                                }
-                            },
-                            colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                        )
-                    }
-
-                    if (crossfade) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Column(modifier = Modifier.padding(start = 44.dp)) {
-                            Text(
-                                text = "${crossfadeDuration.toInt()}s",
-                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Slider(
-                                value = crossfadeDuration,
-                                onValueChange = { crossfadeDuration = it },
-                                onValueChangeFinished = {
-                                    prefs.edit().putFloat("crossfade_duration", crossfadeDuration).apply()
-                                },
-                                valueRange = 1f..10f,
-                                steps = 8,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = accentColor,
-                                    activeTrackColor = accentColor
+                    },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Keep CPU awake during playback",
+                    description = "Hold a partial CPU wake lock while playing to prevent aggressive background stops",
+                    icon = TablerIcons.Bolt,
+                    checked = keepCpuAwake,
+                    onCheckedChange = {
+                        keepCpuAwake = it
+                        prefs.edit().putBoolean("keep_cpu_awake", it).apply()
+                    },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Stop music on task clear",
+                    description = "Stop playback when Lytrix is swiped away from recent apps",
+                    icon = TablerIcons.CircleOff,
+                    checked = stopMusicOnTaskClear,
+                    onCheckedChange = {
+                        stopMusicOnTaskClear = it
+                        prefs.edit().putBoolean("stop_music_on_task_clear", it).apply()
+                    },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Play together with other apps",
+                    icon = TablerIcons.Headphones,
+                    checked = playTogether,
+                    onCheckedChange = {
+                        playTogether = it
+                        prefs.edit().putBoolean("play_together", it).apply()
+                    },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Gapless playback",
+                    description = "Removes any gaps or pauses that may occur in between tracks",
+                    icon = TablerIcons.Activity,
+                    checked = gaplessPlayback,
+                    onCheckedChange = { isChecked ->
+                        gaplessPlayback = isChecked
+                        prefs.edit().putBoolean("gapless_playback", isChecked).apply()
+                        if (isChecked && crossfade) {
+                            crossfade = false
+                            prefs.edit().putBoolean("crossfade", false).apply()
+                        }
+                    },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Crossfade",
+                    description = if (crossfade) "Set the fade and overlap (${crossfadeDuration.toInt()}s)" else "Set the fade and overlap between tracks",
+                    icon = TablerIcons.ArrowsRightLeft,
+                    checked = crossfade,
+                    bottomContent = if (crossfade) {
+                        {
+                            Column(modifier = Modifier.padding(start = 44.dp, top = 8.dp)) {
+                                Text(
+                                    text = "${crossfadeDuration.toInt()}s",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
                                 )
-                            )
+                                Slider(
+                                    value = crossfadeDuration,
+                                    onValueChange = { crossfadeDuration = it },
+                                    onValueChangeFinished = {
+                                        prefs.edit().putFloat("crossfade_duration", crossfadeDuration).apply()
+                                    },
+                                    valueRange = 1f..10f,
+                                    steps = 8,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = MaterialTheme.colorScheme.primary,
+                                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    ),
+                                )
+                            }
                         }
+                    } else null,
+                    onCheckedChange = { isChecked ->
+                        crossfade = isChecked
+                        prefs.edit().putBoolean("crossfade", isChecked).apply()
+                        if (isChecked && gaplessPlayback) {
+                            gaplessPlayback = false
+                            prefs.edit().putBoolean("gapless_playback", false).apply()
+                        }
+                    },
+                )
+            )
+            if (eqSummary != null) {
+                add(
+                    preferenceActionItem(
+                        title = "Parametric Equalizer & AutoEq",
+                        description = eqSummary,
+                        icon = TablerIcons.AdjustmentsHorizontal,
+                        onClick = { showEqualizerSheet = true },
+                    )
+                )
+            }
+            add(
+                preferenceSwitchItem(
+                    title = "Volume normalization",
+                    description = "Balance loudness across local, JioSaavn & YouTube tracks",
+                    icon = TablerIcons.Volume,
+                    checked = audioNormalization,
+                    onCheckedChange = { isChecked ->
+                        audioNormalization = isChecked
+                        prefs.edit().putBoolean("audio_normalization", isChecked).apply()
+                    },
+                )
+            )
+            if (audioNormalization) {
+                add(
+                    preferenceActionItem(
+                        title = "Target loudness level",
+                        description = "${loudnessLevel.displayName} (${loudnessLevel.description})",
+                        icon = TablerIcons.Volume,
+                        onClick = { showLoudnessDialog = true },
+                    )
+                )
+            }
+            add(
+                preferenceSwitchItem(
+                    title = "Skip silence",
+                    description = "Trim silent passages in local & online audio / podcasts",
+                    icon = TablerIcons.PlayerSkipForward,
+                    checked = skipSilence,
+                    onCheckedChange = { isChecked ->
+                        skipSilence = isChecked
+                        prefs.edit().putBoolean("skip_silence", isChecked).apply()
+                    },
+                )
+            )
+            if (skipSilence) {
+                add(
+                    preferenceSwitchItem(
+                        title = "Instant skip long silences",
+                        description = "Jump ahead when dead air exceeds 2 seconds",
+                        icon = TablerIcons.Bolt,
+                        checked = skipSilenceInstant,
+                        onCheckedChange = { isChecked ->
+                            skipSilenceInstant = isChecked
+                            prefs.edit().putBoolean("skip_silence_instant", isChecked).apply()
+                        },
+                    )
+                )
+            }
+        }
+        SettingsSubScreenGroup(
+            title = "Playback settings",
+            items = playbackItems,
+        )
+
+        SettingsSubScreenGroup(
+            title = "Always-On Display & Pocket Lock",
+            items = listOf(
+                preferenceActionItem(
+                    title = "Launch Always-On Display",
+                    description = "AMOLED pure-black player with live clock & lyrics",
+                    icon = TablerIcons.BatteryAutomotive,
+                    onClick = { com.musicplayer.lytrix.aod.AodLaunchTrigger.launch(initialLocked = false) },
+                ),
+                preferenceActionItem(
+                    title = "Pocket Touch Lock",
+                    description = "Lock screen touches & arm proximity blackout",
+                    icon = TablerIcons.Lock,
+                    onClick = { com.musicplayer.lytrix.aod.AodLaunchTrigger.launch(initialLocked = true) },
+                ),
+                preferenceSwitchItem(
+                    title = "System Screensaver (DreamService)",
+                    description = "Show AOD automatically while charging or docked",
+                    icon = TablerIcons.Sun,
+                    checked = aodConfig.dreamEnabled,
+                    onCheckedChange = { checked ->
+                        com.musicplayer.lytrix.aod.AodPreferences.setDreamEnabled(context, checked)
+                        aodConfig = com.musicplayer.lytrix.aod.AodPreferences.read(context)
+                    },
+                ),
+                preferenceActionItem(
+                    title = "Open System Screensaver Settings",
+                    description = "Select Lytrix Always-On Display as Android Dream",
+                    icon = TablerIcons.Settings,
+                    trailingIcon = TablerIcons.ExternalLink,
+                    onClick = {
+                        try {
+                            context.startActivity(Intent(android.provider.Settings.ACTION_DREAM_SETTINGS))
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "Screensaver settings unavailable on this device", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                ),
+                preferenceSwitchItem(
+                    title = "Burn-in pixel shift",
+                    description = "Subtle periodic OLED offset protection",
+                    icon = TablerIcons.Eye,
+                    checked = aodConfig.pixelShiftEnabled,
+                    onCheckedChange = { checked ->
+                        com.musicplayer.lytrix.aod.AodPreferences.setPixelShiftEnabled(context, checked)
+                        aodConfig = com.musicplayer.lytrix.aod.AodPreferences.read(context)
+                    },
+                ),
+                preferenceSwitchItem(
+                    title = "Proximity pocket blackout",
+                    description = "Turn black & engage touch lock when covered in pocket",
+                    icon = TablerIcons.ShieldLock,
+                    checked = aodConfig.proximityPocketLock,
+                    onCheckedChange = { checked ->
+                        com.musicplayer.lytrix.aod.AodPreferences.setProximityPocketLock(context, checked)
+                        aodConfig = com.musicplayer.lytrix.aod.AodPreferences.read(context)
+                    },
+                ),
+                preferenceActionItem(
+                    title = "Pocket lock unlock gesture",
+                    description = if (aodConfig.unlockMethod == com.musicplayer.lytrix.aod.AodPreferences.UNLOCK_HOLD) {
+                        "Long press (Hold 1.5s)"
+                    } else {
+                        "Slide to unlock"
+                    },
+                    icon = TablerIcons.ArrowsRightLeft,
+                    trailingIcon = null,
+                    onClick = {
+                        val next = if (aodConfig.unlockMethod == com.musicplayer.lytrix.aod.AodPreferences.UNLOCK_HOLD) {
+                            com.musicplayer.lytrix.aod.AodPreferences.UNLOCK_SLIDE
+                        } else {
+                            com.musicplayer.lytrix.aod.AodPreferences.UNLOCK_HOLD
+                        }
+                        com.musicplayer.lytrix.aod.AodPreferences.setUnlockMethod(context, next)
+                        aodConfig = com.musicplayer.lytrix.aod.AodPreferences.read(context)
+                    },
+                ),
+                preferenceActionItem(
+                    title = "Add \"Always-On Player\" Quick Tile",
+                    description = "Pin directly to Android Quick Settings panel",
+                    icon = TablerIcons.LayoutGrid,
+                    trailingIcon = TablerIcons.Plus,
+                    trailingTint = MaterialTheme.colorScheme.primary,
+                    onClick = { com.musicplayer.lytrix.utils.QuickSettingsTileHelper.requestAodTile(context) },
+                ),
+                preferenceActionItem(
+                    title = "Add \"Recognize Song\" Quick Tile",
+                    description = "Launch Shazam recognition from notification shade",
+                    icon = TablerIcons.Music,
+                    trailingIcon = TablerIcons.Plus,
+                    trailingTint = MaterialTheme.colorScheme.primary,
+                    onClick = { com.musicplayer.lytrix.utils.QuickSettingsTileHelper.requestRecognizeSongTile(context) },
+                ),
+            ),
+        )
+
+        SettingsSubScreenGroup(
+            title = "Personalization & utilities",
+            items = listOf(
+                preferenceActionItem(
+                    title = "Music Alarm Clock",
+                    description = if (alarmCount == 0) "Wake up to any playlist with gentle fade-in" else "$alarmCount alarm(s) configured",
+                    icon = TablerIcons.Alarm,
+                    onClick = { showAlarmDialog = true },
+                ),
+                preferenceActionItem(
+                    title = "Artist Separators",
+                    description = "Active tokens: $separatorsPreview",
+                    icon = TablerIcons.Users,
+                    onClick = { showSeparatorsDialog = true },
+                ),
+            ),
+        )
+    }
+
+    if (showClearLocalDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearLocalDialog = false },
+            title = {
+                Text(
+                    "Clear listen history",
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    "Are you sure you want to clear listening history for local songs? This will reset Recently Played and Most Played for all local tracks.",
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f)
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearLocalDialog = false
+                        playerViewModel?.clearLocalListenHistory(context)
+                        Toast.makeText(context, "Local listen history cleared", Toast.LENGTH_SHORT).show()
                     }
+                ) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                 }
-
-                if (playerViewModel != null) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                    val eqEnabledState by playerViewModel.isEqEnabled.collectAsState()
-                    val eqModeState by playerViewModel.eqMode.collectAsState()
-                    val activeEqProfileState by playerViewModel.activeEqProfile.collectAsState()
-                    val eqPresetState by playerViewModel.selectedPreset.collectAsState()
-                    val eqSummary = when {
-                        !eqEnabledState -> "Off · Tap to tune"
-                        eqModeState == com.musicplayer.lytrix.eq.data.EqMode.PROFILE && activeEqProfileState != null -> "AutoEq · ${activeEqProfileState!!.deviceModel}"
-                        else -> "On · $eqPresetState"
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showEqualizerSheet = true }
-                            .padding(horizontal = 24.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(TablerIcons.AdjustmentsHorizontal, contentDescription = null, tint = iconTint)
-                        Spacer(modifier = Modifier.width(20.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Parametric Equalizer & AutoEq", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                            Text(eqSummary, fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), maxLines = 1)
-                        }
-                        Icon(TablerIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f))
-                    }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearLocalDialog = false }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
                 }
+            },
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
+    if (showAlarmDialog) {
+        com.musicplayer.lytrix.ui.components.MusicAlarmDialog(
+            accentColor = accentColor,
+            onDismiss = {
+                showAlarmDialog = false
+                alarmCount = com.musicplayer.lytrix.alarm.MusicAlarmStore.loadAll(context).size
+            }
+        )
+    }
 
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(TablerIcons.Volume, contentDescription = null, tint = iconTint)
-                        Spacer(modifier = Modifier.width(20.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Volume normalization", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                            Text("Balance loudness across local, JioSaavn & YouTube tracks", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), lineHeight = 16.sp)
-                        }
-                        Switch(
-                            checked = audioNormalization,
-                            onCheckedChange = { isChecked ->
-                                audioNormalization = isChecked
-                                prefs.edit().putBoolean("audio_normalization", isChecked).apply()
-                            },
-                            colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                        )
-                    }
-                    if (audioNormalization) {
-                        Spacer(modifier = Modifier.height(10.dp))
+    if (showSeparatorsDialog) {
+        com.musicplayer.lytrix.ui.components.ArtistSeparatorsDialog(
+            accentColor = accentColor,
+            onDismiss = { showSeparatorsDialog = false },
+            onSaved = { updated -> separatorsPreview = updated.joinToString("  ") }
+        )
+    }
+
+    if (showLoudnessDialog) {
+        AlertDialog(
+            onDismissRequest = { showLoudnessDialog = false },
+            title = { Text("Target Loudness Level", fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    com.musicplayer.lytrix.service.audio.LoudnessLevel.entries.forEach { option ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f))
-                                .clickable { showLoudnessDialog = true }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Target loudness level", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onBackground)
-                                Text("${loudnessLevel.displayName} (${loudnessLevel.description})", fontSize = 12.sp, color = accentColor)
-                            }
-                            Icon(TablerIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f))
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(TablerIcons.PlayerSkipForward, contentDescription = null, tint = iconTint)
-                        Spacer(modifier = Modifier.width(20.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Skip silence", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                            Text("Trim silent passages in local & online audio / podcasts", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), lineHeight = 16.sp)
-                        }
-                        Switch(
-                            checked = skipSilence,
-                            onCheckedChange = { isChecked ->
-                                skipSilence = isChecked
-                                prefs.edit().putBoolean("skip_silence", isChecked).apply()
-                            },
-                            colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                        )
-                    }
-                    if (skipSilence) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 44.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Instant skip long silences", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onBackground)
-                                Text("Jump ahead when dead air exceeds 2 seconds", fontSize = 12.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                            }
-                            Switch(
-                                checked = skipSilenceInstant,
-                                onCheckedChange = { isChecked ->
-                                    skipSilenceInstant = isChecked
-                                    prefs.edit().putBoolean("skip_silence_instant", isChecked).apply()
-                                },
-                                colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-            Text("Always-On Display & Pocket Lock", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-
-            SettingsCardGroup(cardBgColor) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { com.musicplayer.lytrix.aod.AodLaunchTrigger.launch(initialLocked = false) }
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.BatteryAutomotive, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Launch Always-On Display", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("AMOLED pure-black player with live clock & lyrics", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                    Icon(imageVector = TablerIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f), modifier = Modifier.size(20.dp))
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { com.musicplayer.lytrix.aod.AodLaunchTrigger.launch(initialLocked = true) }
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Lock, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Pocket Touch Lock", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Lock screen touches & arm proximity blackout", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                    Icon(imageVector = TablerIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f), modifier = Modifier.size(20.dp))
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Sun, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("System Screensaver (DreamService)", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Show AOD automatically while charging or docked", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), lineHeight = 16.sp)
-                    }
-                    Switch(
-                        checked = aodConfig.dreamEnabled,
-                        onCheckedChange = { checked ->
-                            com.musicplayer.lytrix.aod.AodPreferences.setDreamEnabled(context, checked)
-                            aodConfig = com.musicplayer.lytrix.aod.AodPreferences.read(context)
-                        },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            try {
-                                context.startActivity(Intent(android.provider.Settings.ACTION_DREAM_SETTINGS))
-                            } catch (_: Exception) {
-                                Toast.makeText(context, "Screensaver settings unavailable on this device", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Settings, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Open System Screensaver Settings", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Select Lytrix Always-On Display as Android Dream", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                    Icon(imageVector = TablerIcons.ExternalLink, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f), modifier = Modifier.size(20.dp))
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Eye, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Burn-in pixel shift", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Subtle periodic OLED offset protection", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                    Switch(
-                        checked = aodConfig.pixelShiftEnabled,
-                        onCheckedChange = { checked ->
-                            com.musicplayer.lytrix.aod.AodPreferences.setPixelShiftEnabled(context, checked)
-                            aodConfig = com.musicplayer.lytrix.aod.AodPreferences.read(context)
-                        },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.ShieldLock, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Proximity pocket blackout", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Turn black & engage touch lock when covered in pocket", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), lineHeight = 16.sp)
-                    }
-                    Switch(
-                        checked = aodConfig.proximityPocketLock,
-                        onCheckedChange = { checked ->
-                            com.musicplayer.lytrix.aod.AodPreferences.setProximityPocketLock(context, checked)
-                            aodConfig = com.musicplayer.lytrix.aod.AodPreferences.read(context)
-                        },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accentColor)
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val next = if (aodConfig.unlockMethod == com.musicplayer.lytrix.aod.AodPreferences.UNLOCK_HOLD) {
-                                com.musicplayer.lytrix.aod.AodPreferences.UNLOCK_SLIDE
-                            } else {
-                                com.musicplayer.lytrix.aod.AodPreferences.UNLOCK_HOLD
-                            }
-                            com.musicplayer.lytrix.aod.AodPreferences.setUnlockMethod(context, next)
-                            aodConfig = com.musicplayer.lytrix.aod.AodPreferences.read(context)
-                        }
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.ArrowsRightLeft, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Pocket lock unlock gesture", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        val gestureLabel = if (aodConfig.unlockMethod == com.musicplayer.lytrix.aod.AodPreferences.UNLOCK_HOLD) {
-                            "Long press (Hold 1.5s)"
-                        } else {
-                            "Slide to unlock"
-                        }
-                        Text(gestureLabel, fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { com.musicplayer.lytrix.utils.QuickSettingsTileHelper.requestAodTile(context) }
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.LayoutGrid, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Add \"Always-On Player\" Quick Tile", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Pin directly to Android Quick Settings panel", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                    Icon(imageVector = TablerIcons.Plus, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { com.musicplayer.lytrix.utils.QuickSettingsTileHelper.requestRecognizeSongTile(context) }
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Music, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Add \"Recognize Song\" Quick Tile", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Launch Shazam recognition from notification shade", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-                    }
-                    Icon(imageVector = TablerIcons.Plus, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-            Text("Personalization & utilities", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-
-            SettingsCardGroup(cardBgColor) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showAlarmDialog = true }
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Alarm, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Music Alarm Clock", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        val alarmSummary = if (alarmCount == 0) "Wake up to any playlist with gentle fade-in" else "$alarmCount alarm(s) configured"
-                        Text(alarmSummary, fontSize = 13.sp, color = accentColor)
-                    }
-                    Icon(TablerIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f))
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showSeparatorsDialog = true }
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Users, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Artist Separators", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text("Active tokens: $separatorsPreview", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Icon(TablerIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f))
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f), modifier = Modifier.padding(horizontal = 16.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showAppIconDialog = true }
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(TablerIcons.Palette, contentDescription = null, tint = iconTint)
-                    Spacer(modifier = Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("App Icon Style", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                        Text(currentAppIcon.title, fontSize = 13.sp, color = accentColor)
-                    }
-                    Icon(TablerIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-        }
-
-        if (showAlarmDialog) {
-            com.musicplayer.lytrix.ui.components.MusicAlarmDialog(
-                accentColor = accentColor,
-                onDismiss = {
-                    showAlarmDialog = false
-                    alarmCount = com.musicplayer.lytrix.alarm.MusicAlarmStore.loadAll(context).size
-                }
-            )
-        }
-
-        if (showSeparatorsDialog) {
-            com.musicplayer.lytrix.ui.components.ArtistSeparatorsDialog(
-                accentColor = accentColor,
-                onDismiss = { showSeparatorsDialog = false },
-                onSaved = { updated -> separatorsPreview = updated.joinToString("  ") }
-            )
-        }
-
-        if (showAppIconDialog) {
-            com.musicplayer.lytrix.ui.components.AppIconPickerDialog(
-                accentColor = accentColor,
-                onDismiss = { showAppIconDialog = false },
-                onIconChanged = { currentAppIcon = it }
-            )
-        }
-
-        if (showLoudnessDialog) {
-            AlertDialog(
-                onDismissRequest = { showLoudnessDialog = false },
-                title = { Text("Target Loudness Level", fontWeight = FontWeight.Bold) },
-                text = {
-                    Column {
-                        com.musicplayer.lytrix.service.audio.LoudnessLevel.entries.forEach { option ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        loudnessLevel = option
-                                        prefs.edit().putString("loudness_level", option.name).apply()
-                                        showLoudnessDialog = false
-                                    }
-                                    .padding(vertical = 10.dp, horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = loudnessLevel == option,
-                                    onClick = {
-                                        loudnessLevel = option
-                                        prefs.edit().putString("loudness_level", option.name).apply()
-                                        showLoudnessDialog = false
-                                    }
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(option.displayName, fontWeight = FontWeight.SemiBold)
-                                    Text(option.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                .clickable {
+                                    loudnessLevel = option
+                                    prefs.edit().putString("loudness_level", option.name).apply()
+                                    showLoudnessDialog = false
                                 }
+                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = loudnessLevel == option,
+                                onClick = {
+                                    loudnessLevel = option
+                                    prefs.edit().putString("loudness_level", option.name).apply()
+                                    showLoudnessDialog = false
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(option.displayName, fontWeight = FontWeight.SemiBold)
+                                Text(option.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showLoudnessDialog = false }) { Text("Close") }
                 }
-            )
-        }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLoudnessDialog = false }) { Text("Close") }
+            }
+        )
+    }
 
-        if (showEqualizerSheet && playerViewModel != null) {
-            EqualizerBottomSheet(
-                viewModel = playerViewModel,
-                onDismiss = { showEqualizerSheet = false }
-            )
-        }
+    if (showEqualizerSheet && playerViewModel != null) {
+        EqualizerBottomSheet(
+            viewModel = playerViewModel,
+            onDismiss = { showEqualizerSheet = false }
+        )
     }
 }
 
@@ -1430,10 +1594,11 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
     // NEW: Verification success state
     var showVerifyScreen by remember { mutableStateOf(false) }
     var verifyEmailSentTo by remember { mutableStateOf("") }
-    var showImportWarningDialog by remember { mutableStateOf(false) }
-    var pendingImportUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var pendingLocalRestore by remember { mutableStateOf<PendingLocalRestore?>(null) }
+    val pendingCloudConflict by BackupSyncState.pendingCloudConflict.collectAsStateWithLifecycle()
     var autoBackupStatus by remember { mutableStateOf(com.musicplayer.lytrix.backup.ScheduledBackupManager.getStatus(context)) }
     var showPlaylistPortabilityDialog by remember { mutableStateOf(false) }
+    BackHandler(enabled = isProcessing) { /* Ignore back press while backup/restore I/O is in progress */ }
     val autoBackupFolderLauncher = rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             runCatching {
@@ -1448,29 +1613,113 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
         }
     }
 
-    fun importLocalBackup(uri: android.net.Uri, uploadToCloud: Boolean) {
+    fun applyLocalRestore(
+        restore: PendingLocalRestore,
+        mergeWithCurrent: Boolean,
+        restoreOfflineDb: Boolean
+    ) {
         isProcessing = true
+        val appCtx = context.applicationContext
+        val currentlyLoggedIn = isUserLoggedIn
         coroutineScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val jsonString = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }
-                        ?: throw Exception("Cannot read file")
-                    restoreBackupData(context, JSONObject(jsonString))
-                }
-                if (uploadToCloud) {
-                    BackupSyncState.lastSyncTime = 0L
-                    performSilentSync(context) // Room ছাড়া cloud এ upload করবে
                     var waited = 0
-                    while (BackupSyncState.isSyncing && waited < 20000) { delay(300); waited += 300 }
+                    while (BackupSyncState.isSyncing && waited < 6000) {
+                        delay(200)
+                        waited += 200
+                    }
+                    val payload = if (mergeWithCurrent) {
+                        val currentLocal = generateBackupData(appCtx, includeRoom = false)
+                        buildMergedLocalRestorePayload(
+                            currentLocalWithoutRoom = currentLocal,
+                            fileBackupJson = restore.backupJson,
+                            restoreOfflineDb = restoreOfflineDb
+                        )
+                    } else {
+                        restore.backupJson
+                    }
+                    restoreBackupData(appCtx, payload, restoreRoom = restoreOfflineDb)
+                    if (currentlyLoggedIn) {
+                        val user = FirebaseAuth.getInstance().currentUser
+                        if (user != null) {
+                            BackupSyncState.lastSyncTime = 0L
+                            val backupPrefs = appCtx.getSharedPreferences("backup_prefs", Context.MODE_PRIVATE)
+                            backupPrefs.edit()
+                                .putString("last_synced_uid", user.uid)
+                                .putString("last_backup_hash", "")
+                                .commit()
+                            runCatching {
+                                kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                                    val cloudPayload = generateBackupData(appCtx, includeRoom = false)
+                                    val userRef = FirebaseDatabase.getInstance().reference.child("users").child(user.uid)
+                                    uploadBackupJsonToCloud(appCtx, userRef, cloudPayload, forceUpload = true)
+                                }
+                            }
+                        }
+                    }
                 }
                 Toast.makeText(context, "Restore Successful! Restarting...", Toast.LENGTH_LONG).show()
-                delay(1500)
-                val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                context.startActivity(Intent.makeRestartActivityTask(intent?.component))
-                Runtime.getRuntime().exit(0)
+                delay(1200)
+                restartApp(appCtx)
             } catch (e: Exception) {
-                Toast.makeText(context, "Restore Failed! Invalid File.", Toast.LENGTH_LONG).show()
-            } finally { isProcessing = false }
+                Toast.makeText(context, "Restore Failed: ${e.localizedMessage ?: "Invalid File."}", Toast.LENGTH_LONG).show()
+            } finally {
+                isProcessing = false
+            }
+        }
+    }
+
+    fun prepareParsedLocalBackup(label: String, parsedJson: JSONObject) {
+        coroutineScope.launch {
+            try {
+                if (!isValidLytrixBackup(parsedJson)) {
+                    throw Exception("Not a valid Lytrix backup file")
+                }
+                val (songs, playlists) = countBackupSongsAndPlaylists(parsedJson)
+                val pending = PendingLocalRestore(
+                    sourceLabel = label,
+                    backupJson = parsedJson,
+                    songCount = songs,
+                    playlistCount = playlists,
+                    hasRoomDb = parsedJson.has("room_databases") &&
+                        (parsedJson.optJSONObject("room_databases")?.length() ?: 0) > 0
+                )
+                val hasExistingData = withContext(Dispatchers.IO) {
+                    hasLocalCloudSyncData(context.applicationContext)
+                }
+                if (hasExistingData || isUserLoggedIn) {
+                    isProcessing = false
+                    pendingLocalRestore = pending
+                } else {
+                    applyLocalRestore(
+                        restore = pending,
+                        mergeWithCurrent = false,
+                        restoreOfflineDb = pending.hasRoomDb
+                    )
+                }
+            } catch (e: Exception) {
+                isProcessing = false
+                Toast.makeText(context, "Restore Failed: ${e.localizedMessage ?: "Invalid File."}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun importLocalBackupUri(uri: android.net.Uri) {
+        isProcessing = true
+        coroutineScope.launch {
+            try {
+                val parsedJson = withContext(Dispatchers.IO) {
+                    val jsonString = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }
+                        ?: throw Exception("Cannot read file")
+                    JSONObject(jsonString)
+                }
+                val fileName = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "Selected backup"
+                prepareParsedLocalBackup(fileName, parsedJson)
+            } catch (e: Exception) {
+                isProcessing = false
+                Toast.makeText(context, "Restore Failed: ${e.localizedMessage ?: "Invalid File."}", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -1497,8 +1746,10 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                 try {
                     val backupData = generateBackupData(context, includeRoom = true)
                     withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            val writer = java.io.OutputStreamWriter(stream, Charsets.UTF_8)
+                        val stream = context.contentResolver.openOutputStream(uri)
+                            ?: throw Exception("Cannot open destination file")
+                        stream.use { out ->
+                            val writer = java.io.OutputStreamWriter(out, Charsets.UTF_8)
                             writer.write(backupData.toString())
                             writer.flush()
                         }
@@ -1513,12 +1764,7 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
 
     val openDocumentLauncher = rememberLauncherForActivityResult(contract = ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            if (isUserLoggedIn) {
-                pendingImportUri = uri
-                showImportWarningDialog = true
-            } else {
-                importLocalBackup(uri, uploadToCloud = false)
-            }
+            importLocalBackupUri(uri)
         }
     }
 
@@ -1567,16 +1813,37 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                                             viewModel.signOut() // আগে signOut
                                             kotlinx.coroutines.delay(500)
                                             withContext(Dispatchers.IO) {
-                                                context.dataStore.edit { it.clear() }
-                                                listOf("app_preferences", "online_liked_songs", "online_liked_podcasts", "detailed_playtime", "premium_prefs", "rewards_prefs").forEach {
-                                                    context.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().apply()
+                                                context.dataStore.edit { prefs ->
+                                                    val accountKeys = prefs.asMap().keys.filter { key ->
+                                                        key.name.startsWith("claimed_task_") ||
+                                                            key.name in setOf(
+                                                                "daily_task_audio_ms",
+                                                                "daily_task_video_ms",
+                                                                "audio_ms",
+                                                                "video_ms",
+                                                                "weekly_ms",
+                                                                "daily_task_song_download_count",
+                                                                "daily_task_podcast_download_count",
+                                                                "daily_task_ad_count",
+                                                                "last_ad_date",
+                                                                "task_tracked_date",
+                                                                "is_premium",
+                                                                "is_permanent",
+                                                                "is_premium_plus",
+                                                                "subscription_expiry",
+                                                                "ad_free_expiry",
+                                                                "is_code_applied",
+                                                                "has_applied_code"
+                                                            )
+                                                    }
+                                                    accountKeys.forEach { prefs.remove(it) }
                                                 }
-                                                context.getSharedPreferences("backup_prefs", Context.MODE_PRIVATE)
-                                                    .edit().putString("last_synced_uid", "").putString("last_backup_hash", "").commit()
+                                                clearAccountBackupDataOnLogout(context)
+                                                BackupSyncState.pendingCloudConflict.value = null
                                             }
                                             withContext(Dispatchers.Main) {
                                                 Toast.makeText(context, "Logged out!", Toast.LENGTH_SHORT).show()
-                                                kotlinx.coroutines.delay(500)
+                                                kotlinx.coroutines.delay(300)
                                                 val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
                                                 context.startActivity(Intent.makeRestartActivityTask(intent?.component))
                                                 Runtime.getRuntime().exit(0)
@@ -1587,6 +1854,7 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                             }
                             Spacer(modifier = Modifier.height(16.dp))
                             Button(onClick = {
+                                if (isProcessing) return@Button
                                 isProcessing = true
                                 coroutineScope.launch(Dispatchers.IO) {
                                     val backupData = generateBackupData(context, includeRoom = false)
@@ -1594,40 +1862,44 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                                         viewModel.uploadBackupToFirebase(backupData, onSuccess = { isProcessing = false; Toast.makeText(context, "Cloud Sync Successful! ☁️", Toast.LENGTH_SHORT).show() }, onError = { err -> isProcessing = false; Toast.makeText(context, "Sync Error: $err", Toast.LENGTH_LONG).show() })
                                     }
                                 }
-                            }, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = accentColor), shape = CircleShape) {
+                            }, enabled = !isProcessing, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = accentColor), shape = CircleShape) {
                                 Icon(TablerIcons.CloudUpload, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Sync Now", color = Color.White, fontWeight = FontWeight.Bold)
                             }
                             Spacer(modifier = Modifier.height(12.dp))
                             OutlinedButton(onClick = {
+                                if (isProcessing) return@OutlinedButton
                                 isProcessing = true
                                 viewModel.downloadBackupFromFirebase(onSuccess = { backupData ->
                                     coroutineScope.launch {
-                                        restoreBackupData(context, backupData, restoreRoom = false)
+                                        withContext(Dispatchers.IO) {
+                                            var waited = 0
+                                            while (BackupSyncState.isSyncing && waited < 6000) { delay(200); waited += 200 }
+                                            restoreBackupData(context, backupData, restoreRoom = false)
+                                        }
                                         isProcessing = false
                                         Toast.makeText(context, "Data Restored! Restarting...", Toast.LENGTH_LONG).show()
-                                        delay(1500)
-                                        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                                        context.startActivity(Intent.makeRestartActivityTask(intent?.component))
-                                        Runtime.getRuntime().exit(0)
+                                        delay(1200)
+                                        restartApp(context.applicationContext)
                                     }
                                 }, onError = { err -> isProcessing = false; Toast.makeText(context, "Restore Error: $err", Toast.LENGTH_LONG).show() })
-                            }, modifier = Modifier.fillMaxWidth().height(50.dp), shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, accentColor)) {
+                            }, enabled = !isProcessing, modifier = Modifier.fillMaxWidth().height(50.dp), shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, accentColor)) {
                                 Icon(TablerIcons.CloudDownload, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Restore from Cloud", color = accentColor, fontWeight = FontWeight.Bold)
                             }
                         } else {
                             Button(onClick = {
+                                if (isProcessing || isGoogleLoading) return@Button
                                 isGoogleLoading = true
                                 viewModel.signInWithGoogle(context as? android.app.Activity ?: context, WEB_CLIENT_ID, onSuccess = {
                                     isGoogleLoading = false
                                     Toast.makeText(context, "Welcome ${viewModel.userName.value}!", Toast.LENGTH_SHORT).show()
                                     BackupSyncState.lastSyncTime = 0L   // 60s throttle বাইপাস
-                                    performSilentSync(context)          // cloud-এ ডেটা থাকলে restore + restart
+                                    performSilentSync(context, interactiveLogin = true)
                                 }, onError = { error -> isGoogleLoading = false; Toast.makeText(context, "Login Failed: $error", Toast.LENGTH_LONG).show() })
-                            }, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = if (isLightMode) Color.White else Color(0xFF2C2C2C)), shape = CircleShape) {
+                            }, enabled = !isProcessing && !isGoogleLoading, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = if (isLightMode) Color.White else Color(0xFF2C2C2C)), shape = CircleShape) {
                                 if (isGoogleLoading) CircularProgressIndicator(modifier = Modifier.size(24.dp), color = accentColor, strokeWidth = 2.dp)
                                 else {
                                     Icon(TablerIcons.BrandGoogle, contentDescription = "Google", tint = if (isLightMode) Color.Black else Color.White, modifier = Modifier.size(20.dp))
@@ -1664,7 +1936,7 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                 Spacer(modifier = Modifier.height(32.dp))
                 Text("Local Backup (Manual)", modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(modifier = Modifier.height(12.dp))
-                Card(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable {
+                Card(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(enabled = !isProcessing) {
                     try {
                         createDocumentLauncher.launch("Lytrix_Backup_${System.currentTimeMillis()}.json")
                     } catch (e: Exception) {
@@ -1681,7 +1953,7 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
-                Card(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { openDocumentLauncher.launch("*/*") }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.04f))) {
+                Card(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(enabled = !isProcessing) { openDocumentLauncher.launch("*/*") }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.04f))) {
                     Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f), CircleShape), contentAlignment = Alignment.Center) { Icon(TablerIcons.FileImport, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(24.dp)) }
                         Spacer(modifier = Modifier.width(16.dp))
@@ -1741,7 +2013,8 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = { runCatching { autoBackupFolderLauncher.launch(null) } },
+                                onClick = { if (!isProcessing) runCatching { autoBackupFolderLauncher.launch(null) } },
+                                enabled = !isProcessing,
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -1749,6 +2022,7 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                             }
                             Button(
                                 onClick = {
+                                    if (isProcessing) return@Button
                                     isProcessing = true
                                     coroutineScope.launch {
                                         runCatching { com.musicplayer.lytrix.backup.ScheduledBackupManager.runAutoBackupNow(context) }
@@ -1760,6 +2034,7 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                                         isProcessing = false
                                     }
                                 },
+                                enabled = !isProcessing,
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                                 shape = RoundedCornerShape(12.dp)
@@ -1770,6 +2045,7 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = {
+                                if (isProcessing) return@OutlinedButton
                                 isProcessing = true
                                 coroutineScope.launch {
                                     val found = com.musicplayer.lytrix.backup.ScheduledBackupManager.loadLatestAutoBackupJson(context)
@@ -1778,16 +2054,11 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                                         Toast.makeText(context, "No auto-backup file found yet", Toast.LENGTH_SHORT).show()
                                     } else {
                                         val (fileName, json) = found
-                                        restoreBackupData(context, json, restoreRoom = true)
-                                        isProcessing = false
-                                        Toast.makeText(context, "Restored from $fileName! Restarting...", Toast.LENGTH_LONG).show()
-                                        delay(1200)
-                                        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                                        context.startActivity(Intent.makeRestartActivityTask(intent?.component))
-                                        Runtime.getRuntime().exit(0)
+                                        prepareParsedLocalBackup(fileName, json)
                                     }
                                 }
                             },
+                            enabled = !isProcessing,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -1821,7 +2092,19 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                 Spacer(modifier = Modifier.height(80.dp))
             }
             if (isProcessing) {
-                Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha=0.4f)), contentAlignment = Alignment.Center) { LytrixExpressiveSpinner(color = accentColor, size = 42.dp) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LytrixExpressiveSpinner(color = accentColor, size = 42.dp)
+                }
             }
         }
     }
@@ -1833,24 +2116,100 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
         )
     }
 
-    if (showImportWarningDialog) {
+    pendingLocalRestore?.let { pending ->
+        var restoreOfflineDb by remember(pending) { mutableStateOf(pending.hasRoomDb) }
         AlertDialog(
-            onDismissRequest = { showImportWarningDialog = false; pendingImportUri = null },
-            title = { Text("Overwrite Cloud Data?", fontWeight = FontWeight.Bold) },
-            text = { Text("Importing local backup while logged in will overwrite your cloud backup with this file's data (Room DB will stay local only and won't be uploaded to cloud). Your current cloud data will be replaced. Continue?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val uri = pendingImportUri
-                    showImportWarningDialog = false
-                    pendingImportUri = null
-                    if (uri != null) importLocalBackup(uri, uploadToCloud = true)
-                }) { Text("Yes, Overwrite", color = Color.Red, fontWeight = FontWeight.Bold) }
+            onDismissRequest = { pendingLocalRestore = null },
+            title = { Text("Restore Local Backup", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "This backup (${pending.sourceLabel}) has ${pending.songCount} liked songs & ${pending.playlistCount} playlists.",
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    if (isUserLoggedIn) {
+                        Text(
+                            "You're signed in — the restored or merged online data will also sync to your Cloud backup.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                            lineHeight = 16.sp
+                        )
+                    }
+                    if (pending.hasRoomDb) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { restoreOfflineDb = !restoreOfflineDb }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = restoreOfflineDb,
+                                onCheckedChange = { restoreOfflineDb = it },
+                                colors = CheckboxDefaults.colors(checkedColor = accentColor)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Restore offline playlists & history",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "Uncheck to keep your current offline playlists & play history",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Button(
+                        onClick = {
+                            val chosen = pending
+                            val includeDb = restoreOfflineDb
+                            pendingLocalRestore = null
+                            applyLocalRestore(chosen, mergeWithCurrent = true, restoreOfflineDb = includeDb)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Merge with Current Data (Recommended)", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val chosen = pending
+                            val includeDb = restoreOfflineDb
+                            pendingLocalRestore = null
+                            applyLocalRestore(chosen, mergeWithCurrent = false, restoreOfflineDb = includeDb)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            if (isUserLoggedIn) "Replace Everything (Also Cloud)" else "Replace Everything",
+                            color = Color(0xFFE53935),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    TextButton(
+                        onClick = { pendingLocalRestore = null },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Cancel")
+                    }
+                }
             },
-            dismissButton = {
-                TextButton(onClick = { showImportWarningDialog = false; pendingImportUri = null }) { Text("Cancel") }
-            }
+            confirmButton = {},
+            dismissButton = null
         )
     }
+
+    // Global conflict dialog is hosted by CloudSyncConflictOverlayDialog() in MainActivity.kt
 
     // ===== PREMIUM UI DIALOG =====
     if (showEmailDialog) {
@@ -2021,7 +2380,7 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
                                             showVerifyScreen = false
                                             Toast.makeText(context, "Welcome back!", Toast.LENGTH_SHORT).show()
                                             BackupSyncState.lastSyncTime = 0L
-                                            performSilentSync(context)
+                                            performSilentSync(context, interactiveLogin = true)
                                         },
                                         onError = { err ->
                                             if (err.contains("not verified", true)) {
@@ -2073,8 +2432,24 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
         val backupObj = JSONObject()
         val prefs = context.dataStore.data.first()
         val dataStoreObj = JSONObject()
-        prefs.asMap().forEach { (key, value) -> dataStoreObj.put(key.name, value.toString()) }
+        val excludedEntitlementKeys = setOf(
+            "is_premium",
+            "is_premium_plus",
+            "subscription_expiry",
+            "ad_free_expiry",
+            "is_code_applied",
+            "has_applied_code",
+        )
+        prefs.asMap().forEach { (key, value) ->
+            if (key.name !in excludedEntitlementKeys) {
+                dataStoreObj.put(key.name, value.toString())
+            }
+        }
         backupObj.put("datastore_prefs", dataStoreObj)
+
+        runCatching {
+            backupObj.put("theme_datastore_prefs", com.musicplayer.lytrix.db.ThemePreferencesManager(context).exportToJson())
+        }
 
         val playtimePrefs = context.getSharedPreferences("detailed_playtime", Context.MODE_PRIVATE)
         val playtimeObj = JSONObject()
@@ -2097,14 +2472,26 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
         val likedPodcastsObj = JSONObject()
         val podIds = likedPodcastsPrefs.getStringSet("liked_ids", emptySet()) ?: emptySet()
         likedPodcastsObj.put("liked_ids", JSONArray(podIds.toList()))
-        podIds.forEach { id -> likedPodcastsObj.put("podcast_data_$id", likedPodcastsPrefs.getString("podcast_data_$id", "") ?: "") }
+        podIds.forEach { id ->
+            val raw = likedPodcastsPrefs.getString("podcast_data_$id", "")
+                .takeUnless { it.isNullOrBlank() }
+                ?: likedPodcastsPrefs.getString("song_data_$id", "")
+                ?: ""
+            if (raw.isNotEmpty()) likedPodcastsObj.put("podcast_data_$id", raw)
+        }
         backupObj.put("online_liked_podcasts", likedPodcastsObj)
 
         val likedAudiobooksPrefs = context.getSharedPreferences("online_liked_audiobooks", Context.MODE_PRIVATE)
         val likedAudiobooksObj = JSONObject()
         val abIds = likedAudiobooksPrefs.getStringSet("liked_ids", emptySet()) ?: emptySet()
         likedAudiobooksObj.put("liked_ids", JSONArray(abIds.toList()))
-        abIds.forEach { id -> likedAudiobooksObj.put("audiobook_data_$id", likedAudiobooksPrefs.getString("audiobook_data_$id", "") ?: "") }
+        abIds.forEach { id ->
+            val raw = likedAudiobooksPrefs.getString("audiobook_data_$id", "")
+                .takeUnless { it.isNullOrBlank() }
+                ?: likedAudiobooksPrefs.getString("song_data_$id", "")
+                ?: ""
+            if (raw.isNotEmpty()) likedAudiobooksObj.put("audiobook_data_$id", raw)
+        }
         backupObj.put("online_liked_audiobooks", likedAudiobooksObj)
 
         val dlMeta = context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE)
@@ -2190,7 +2577,10 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
         val podChanObj = JSONObject()
         val podChanIds = podChanPrefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()
         podChanObj.put("subscribed_ids", JSONArray(podChanIds.toList()))
-        podChanIds.forEach { id -> podChanObj.put("channel_data_$id", podChanPrefs.getString("channel_data_$id", "") ?: "") }
+        podChanIds.forEach { id ->
+            val raw = podChanPrefs.getString("channel_data_$id", "") ?: ""
+            if (raw.isNotEmpty()) podChanObj.put("channel_data_$id", raw)
+        }
         backupObj.put("subscribed_podcast_channels_prefs", podChanObj)
 
         // 🔥 Audiobooks ব্যাকআপ (Continue Listening বাদ দিয়ে আসল অডিওবুকস ও Books for later)
@@ -2221,24 +2611,35 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
         // 🔥 Custom Shows Playlists ব্যাকআপ
         val showPlMetaPrefs = context.getSharedPreferences("online_shows_playlists_meta", Context.MODE_PRIVATE)
         val showPlNames = showPlMetaPrefs.getStringSet("names", emptySet()) ?: emptySet()
-        if (showPlNames.isNotEmpty()) {
-            backupObj.put("online_shows_playlists_meta", JSONObject().apply { put("names", JSONArray(showPlNames.toList())) })
-            val showPlDataObj = JSONObject()
-            showPlNames.forEach { name ->
-                val sp = context.getSharedPreferences("online_show_pl_$name", Context.MODE_PRIVATE)
-                val o = JSONObject()
-                sp.all.forEach { (k, v) -> o.put(k, v.toString()) }
-                showPlDataObj.put(name, o)
-            }
-            backupObj.put("online_shows_playlists_data", showPlDataObj)
+        backupObj.put("online_shows_playlists_meta", JSONObject().apply { put("names", JSONArray(showPlNames.toList())) })
+        val showPlDataObj = JSONObject()
+        showPlNames.forEach { name ->
+            val sp = context.getSharedPreferences("online_show_pl_$name", Context.MODE_PRIVATE)
+            val o = JSONObject()
+            sp.all.forEach { (k, v) -> o.put(k, v.toString()) }
+            showPlDataObj.put(name, o)
         }
+        backupObj.put("online_shows_playlists_data", showPlDataObj)
 
         val artistPrefs = context.getSharedPreferences("subscribed_artists_prefs", Context.MODE_PRIVATE)
         val artistObj = JSONObject()
         val artistIds = artistPrefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()
         artistObj.put("subscribed_ids", JSONArray(artistIds.toList()))
-        artistIds.forEach { id -> artistObj.put("artist_data_$id", artistPrefs.getString("artist_data_$id", "") ?: "") }
+        artistIds.forEach { id ->
+            val raw = artistPrefs.getString("artist_data_$id", "") ?: ""
+            if (raw.isNotEmpty()) artistObj.put("artist_data_$id", raw)
+        }
         backupObj.put("subscribed_artists_prefs", artistObj)
+
+        val abAuthorPrefs = context.getSharedPreferences("subscribed_audiobook_authors_prefs", Context.MODE_PRIVATE)
+        val abAuthorObj = JSONObject()
+        val abAuthorIds = abAuthorPrefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()
+        abAuthorObj.put("subscribed_ids", JSONArray(abAuthorIds.toList()))
+        abAuthorIds.forEach { id ->
+            val raw = abAuthorPrefs.getString("author_data_$id", "") ?: ""
+            if (raw.isNotEmpty()) abAuthorObj.put("author_data_$id", raw)
+        }
+        backupObj.put("subscribed_audiobook_authors_prefs", abAuthorObj)
 
         val alarmRaw = context.getSharedPreferences("music_alarm_prefs", Context.MODE_PRIVATE).getString("alarms_json_v1", null)
         if (!alarmRaw.isNullOrBlank()) backupObj.put("music_alarm_prefs_json", alarmRaw)
@@ -2286,51 +2687,68 @@ suspend fun restoreBackupData(context: Context, backupData: JSONObject, restoreR
         try {
             if (backupData.has("datastore_prefs")) {
                 val obj = backupData.getJSONObject("datastore_prefs")
+                val preservedKeys = setOf(
+                    "current_song_id", "current_position", "last_song_id", "last_song_position",
+                    "subscription_expiry", "ad_free_expiry", "is_premium", "is_premium_plus",
+                    "is_code_applied", "has_applied_code"
+                )
                 context.dataStore.edit { prefs ->
+                    val keysToRemove = prefs.asMap().keys.filter { it.name !in preservedKeys }
+                    keysToRemove.forEach { prefs.remove(it) }
                     val keys = obj.keys()
                     while (keys.hasNext()) {
                         val k = keys.next(); val v = obj.getString(k)
-                        if (k == "current_song_id" || k == "current_position" || k == "last_song_id" || k == "last_song_position") continue
+                        if (k in preservedKeys) continue
                         if (k.startsWith("claimed_task_")) { prefs[booleanPreferencesKey(k)] = v.toBoolean(); continue }
                         when(k) {
-                            "subscription_expiry","ad_free_expiry","daily_task_audio_ms","daily_task_video_ms","audio_ms","video_ms","weekly_ms" -> prefs[longPreferencesKey(k)] = v.toLongOrNull() ?: 0L
+                            "daily_task_audio_ms","daily_task_video_ms","audio_ms","video_ms","weekly_ms" -> prefs[longPreferencesKey(k)] = v.toLongOrNull() ?: 0L
                             "daily_task_song_download_count","daily_task_podcast_download_count","daily_task_ad_count","repeat_mode" -> prefs[intPreferencesKey(k)] = v.toIntOrNull() ?: 0
                             "playback_speed","crossfade_duration" -> prefs[floatPreferencesKey(k)] = v.toFloatOrNull() ?: 1f
-                            "keep_screen_on","lock_screen_playing","is_premium","is_premium_plus","is_code_applied","has_applied_code","shuffle_mode" -> prefs[booleanPreferencesKey(k)] = v.toBoolean()
-                            "last_ad_date","task_tracked_date","app_theme_mode","accent_color","language_code","sort_option" -> prefs[stringPreferencesKey(k)] = v
+                            "keep_screen_on","lock_screen_playing","shuffle_mode","use_new_player_design","next_song_transition_animation","player_gestures_enabled" -> prefs[booleanPreferencesKey(k)] = v.toBoolean()
+                            "last_ad_date","task_tracked_date","app_theme_mode","accent_color","language_code","sort_option","player_style" -> prefs[stringPreferencesKey(k)] = v
                         }
                     }
                 }
             }
 
-            if (backupData.has("playlist_covers")) { val o = backupData.getJSONObject("playlist_covers"); val ed = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.optString(k)) }; ed.apply() }
-            if (backupData.has("playlist_ids")) { val o = backupData.getJSONObject("playlist_ids"); val ed = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.optString(k)) }; ed.apply() }
-            if (backupData.has("playlist_time")) { val o = backupData.getJSONObject("playlist_time"); val ed = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putLong(k, o.optLong(k)) }; ed.apply() }
-            if (backupData.has("playlist_source")) { val o = backupData.getJSONObject("playlist_source"); val ed = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.optString(k)) }; ed.apply() }
+            if (backupData.has("theme_datastore_prefs")) {
+                runCatching {
+                    com.musicplayer.lytrix.db.ThemePreferencesManager(context)
+                        .restoreFromJson(backupData.getJSONObject("theme_datastore_prefs"))
+                }
+            }
 
-            if (backupData.has("detailed_playtime")) { val o = backupData.getJSONObject("detailed_playtime"); val ed = context.getSharedPreferences("detailed_playtime", Context.MODE_PRIVATE).edit(); o.keys().forEach { k -> try{ ed.putLong(k, o.getString(k).toLong()) }catch(_:Exception){} }; ed.apply() }
+            if (backupData.has("playlist_covers")) { val o = backupData.getJSONObject("playlist_covers"); val ed = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.optString(k)) }; ed.commit() }
+            if (backupData.has("playlist_ids")) { val o = backupData.getJSONObject("playlist_ids"); val ed = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.optString(k)) }; ed.commit() }
+            if (backupData.has("playlist_time")) { val o = backupData.getJSONObject("playlist_time"); val ed = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putLong(k, o.optLong(k)) }; ed.commit() }
+            if (backupData.has("playlist_source")) { val o = backupData.getJSONObject("playlist_source"); val ed = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.optString(k)) }; ed.commit() }
+
+            if (backupData.has("detailed_playtime")) { val o = backupData.getJSONObject("detailed_playtime"); val ed = context.getSharedPreferences("detailed_playtime", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> try{ ed.putLong(k, o.getString(k).toLong()) }catch(_:Exception){} }; ed.commit() }
 
             if (backupData.has("online_liked_songs")) {
                 val o = backupData.getJSONObject("online_liked_songs")
                 val prefs = context.getSharedPreferences("online_liked_songs", Context.MODE_PRIVATE)
                 val ed = prefs.edit()
+                ed.clear()
                 if (o.has("liked_ids")) {
                     val arr = o.getJSONArray("liked_ids"); val set = mutableSetOf<String>()
                     for (i in 0 until arr.length()) set.add(arr.getString(i))
                     set.forEach { id -> if (o.has("song_data_$id")) ed.putString("song_data_$id", o.getString("song_data_$id")) }
                     ed.putStringSet("liked_ids", set)
                 }
-                ed.apply()
+                ed.commit()
             }
-            if (backupData.has("online_liked_podcasts")) { val o = backupData.getJSONObject("online_liked_podcasts"); val ed = context.getSharedPreferences("online_liked_podcasts", Context.MODE_PRIVATE).edit(); ed.clear(); if (o.has("liked_ids")) { val arr = o.getJSONArray("liked_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("liked_ids", set); set.forEach { id -> if (o.has("podcast_data_$id")) ed.putString("podcast_data_$id", o.getString("podcast_data_$id")) } }; ed.apply() }
-            if (backupData.has("online_liked_audiobooks")) { val o = backupData.getJSONObject("online_liked_audiobooks"); val ed = context.getSharedPreferences("online_liked_audiobooks", Context.MODE_PRIVATE).edit(); ed.clear(); if (o.has("liked_ids")) { val arr = o.getJSONArray("liked_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("liked_ids", set); set.forEach { id -> if (o.has("audiobook_data_$id")) ed.putString("audiobook_data_$id", o.getString("audiobook_data_$id")) } }; ed.apply() }
+            if (backupData.has("online_liked_podcasts")) { val o = backupData.getJSONObject("online_liked_podcasts"); val ed = context.getSharedPreferences("online_liked_podcasts", Context.MODE_PRIVATE).edit(); ed.clear(); if (o.has("liked_ids")) { val arr = o.getJSONArray("liked_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("liked_ids", set); set.forEach { id -> val v = o.optString("podcast_data_$id").ifBlank { o.optString("song_data_$id") }; if (v.isNotBlank()) ed.putString("podcast_data_$id", v) } }; ed.commit() }
+            if (backupData.has("online_liked_audiobooks")) { val o = backupData.getJSONObject("online_liked_audiobooks"); val ed = context.getSharedPreferences("online_liked_audiobooks", Context.MODE_PRIVATE).edit(); ed.clear(); if (o.has("liked_ids")) { val arr = o.getJSONArray("liked_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("liked_ids", set); set.forEach { id -> val v = o.optString("audiobook_data_$id").ifBlank { o.optString("song_data_$id") }; if (v.isNotBlank()) ed.putString("audiobook_data_$id", v) } }; ed.commit() }
 
-            if (backupData.has("downloaded_meta")) { val o = backupData.getJSONObject("downloaded_meta"); val ed = context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.getString(k)) }; ed.apply() }
-            if (backupData.has("downloaded_audiobooks_meta")) { val o = backupData.getJSONObject("downloaded_audiobooks_meta"); val ed = context.getSharedPreferences("downloaded_audiobooks_meta", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.getString(k)) }; ed.apply() }
+            if (backupData.has("downloaded_meta")) { val o = backupData.getJSONObject("downloaded_meta"); val ed = context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.getString(k)) }; ed.commit() }
+            if (backupData.has("downloaded_audiobooks_meta")) { val o = backupData.getJSONObject("downloaded_audiobooks_meta"); val ed = context.getSharedPreferences("downloaded_audiobooks_meta", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.getString(k)) }; ed.commit() }
 
             if (backupData.has("online_playlists_meta")) {
                 val meta = backupData.getJSONObject("online_playlists_meta")
                 val srcObj = if (backupData.has("playlist_source")) backupData.getJSONObject("playlist_source") else null
+                val edMeta = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE).edit()
+                edMeta.clear()
                 if (meta.has("names")) {
                     val arr = meta.getJSONArray("names")
                     val set = mutableSetOf<String>()
@@ -2339,29 +2757,34 @@ suspend fun restoreBackupData(context: Context, backupData: JSONObject, restoreR
                         val isLegacySpotify = srcObj?.optString(pName, "")?.equals("Spotify", ignoreCase = true) == true
                         if (!isLegacySpotify) set.add(pName)
                     }
-                    context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE).edit().putStringSet("names", set).apply()
+                    edMeta.putStringSet("names", set)
                     if (backupData.has("online_playlists_data")) {
                         val dataObj = backupData.getJSONObject("online_playlists_data")
-                        set.forEach { name -> if (dataObj.has(name)) { val plObj = dataObj.getJSONObject(name); val ed = context.getSharedPreferences("online_pl_$name", Context.MODE_PRIVATE).edit(); ed.clear(); plObj.keys().forEach { kk -> ed.putString(kk, plObj.getString(kk)) }; ed.apply() } }
+                        set.forEach { name -> if (dataObj.has(name)) { val plObj = dataObj.getJSONObject(name); val ed = context.getSharedPreferences("online_pl_$name", Context.MODE_PRIVATE).edit(); ed.clear(); plObj.keys().forEach { kk -> ed.putString(kk, plObj.getString(kk)) }; ed.commit() } }
                     }
                 }
+                edMeta.commit()
             }
             if (backupData.has("online_albums_meta")) {
                 val meta = backupData.getJSONObject("online_albums_meta")
+                val edMeta = context.getSharedPreferences("online_albums_meta", Context.MODE_PRIVATE).edit()
+                edMeta.clear()
                 if (meta.has("names")) {
                     val arr = meta.getJSONArray("names"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i))
-                    context.getSharedPreferences("online_albums_meta", Context.MODE_PRIVATE).edit().putStringSet("names", set).apply()
+                    edMeta.putStringSet("names", set)
                     if (backupData.has("online_albums_data")) {
                         val dataObj = backupData.getJSONObject("online_albums_data")
-                        set.forEach { name -> if (dataObj.has(name)) { val alObj = dataObj.getJSONObject(name); val ed = context.getSharedPreferences("online_album_$name", Context.MODE_PRIVATE).edit(); ed.clear(); alObj.keys().forEach { kk -> ed.putString(kk, alObj.getString(kk)) }; ed.apply() } }
+                        set.forEach { name -> if (dataObj.has(name)) { val alObj = dataObj.getJSONObject(name); val ed = context.getSharedPreferences("online_album_$name", Context.MODE_PRIVATE).edit(); ed.clear(); alObj.keys().forEach { kk -> ed.putString(kk, alObj.getString(kk)) }; ed.commit() } }
                     }
                 }
+                edMeta.commit()
             }
 
             // 🔥 Custom Shows Playlists রিস্টোর
             if (backupData.has("online_shows_playlists_meta")) {
                 val meta = backupData.getJSONObject("online_shows_playlists_meta")
                 val edMeta = context.getSharedPreferences("online_shows_playlists_meta", Context.MODE_PRIVATE).edit()
+                edMeta.clear()
                 if (meta.has("names")) {
                     val arr = meta.getJSONArray("names"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i))
                     edMeta.putStringSet("names", set)
@@ -2373,75 +2796,95 @@ suspend fun restoreBackupData(context: Context, backupData: JSONObject, restoreR
                                 val ed = context.getSharedPreferences("online_show_pl_$name", Context.MODE_PRIVATE).edit()
                                 ed.clear()
                                 plObj.keys().forEach { kk -> ed.putString(kk, plObj.getString(kk)) }
-                                ed.apply()
+                                ed.commit()
                             }
                         }
                     }
                 }
-                edMeta.apply()
+                edMeta.commit()
             }
             // 🔥 YT Podcasts রিস্টোর
             if (backupData.has("online_podcasts_meta")) {
                 val meta = backupData.getJSONObject("online_podcasts_meta")
                 val edMeta = context.getSharedPreferences("online_podcasts_meta", Context.MODE_PRIVATE).edit()
+                edMeta.clear()
+                val laterEd = context.getSharedPreferences("online_podcast_Episodes for later", Context.MODE_PRIVATE).edit()
+                laterEd.clear()
                 if (meta.has("names")) {
                     val arr = meta.getJSONArray("names"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i))
                     edMeta.putStringSet("names", set)
                     if (backupData.has("online_podcasts_data")) {
                         val dataObj = backupData.getJSONObject("online_podcasts_data")
-                        set.forEach { name -> if (dataObj.has(name)) { val pcObj = dataObj.getJSONObject(name); val ed = context.getSharedPreferences("online_podcast_$name", Context.MODE_PRIVATE).edit(); ed.clear(); pcObj.keys().forEach { kk -> ed.putString(kk, pcObj.getString(kk)) }; ed.apply() } }
-                        if (dataObj.has("Episodes for later")) { val pcObj = dataObj.getJSONObject("Episodes for later"); val ed = context.getSharedPreferences("online_podcast_Episodes for later", Context.MODE_PRIVATE).edit(); ed.clear(); pcObj.keys().forEach { kk -> ed.putString(kk, pcObj.getString(kk)) }; ed.apply() }
+                        set.forEach { name -> if (dataObj.has(name)) { val pcObj = dataObj.getJSONObject(name); val ed = context.getSharedPreferences("online_podcast_$name", Context.MODE_PRIVATE).edit(); ed.clear(); pcObj.keys().forEach { kk -> ed.putString(kk, pcObj.getString(kk)) }; ed.commit() } }
+                        if (dataObj.has("Episodes for later")) { val pcObj = dataObj.getJSONObject("Episodes for later"); pcObj.keys().forEach { kk -> laterEd.putString(kk, pcObj.getString(kk)) } }
                     }
                 }
+                laterEd.commit()
                 if (meta.has("episodes_for_later_ids")) {
                     val arr = meta.getJSONArray("episodes_for_later_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i))
                     edMeta.putStringSet("episodes_for_later_ids", set)
                 }
-                edMeta.apply()
+                edMeta.commit()
             }
             if (backupData.has("subscribed_podcast_channels_prefs")) {
                 val o = backupData.getJSONObject("subscribed_podcast_channels_prefs"); val ed = context.getSharedPreferences("subscribed_podcast_channels_prefs", Context.MODE_PRIVATE).edit()
-                if (o.has("subscribed_ids")) { val arr = o.getJSONArray("subscribed_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("subscribed_ids", set); set.forEach { id -> if (o.has("channel_data_$id")) ed.putString("channel_data_$id", o.getString("channel_data_$id")) } }; ed.apply()
+                ed.clear()
+                if (o.has("subscribed_ids")) { val arr = o.getJSONArray("subscribed_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("subscribed_ids", set); set.forEach { id -> if (o.has("channel_data_$id")) ed.putString("channel_data_$id", o.getString("channel_data_$id")) } }; ed.commit()
             }
 
             // 🔥 Audiobooks রিস্টোর
             if (backupData.has("online_audiobooks_meta")) {
                 val meta = backupData.getJSONObject("online_audiobooks_meta")
                 val edMeta = context.getSharedPreferences("online_audiobooks_meta", Context.MODE_PRIVATE).edit()
+                edMeta.clear()
+                val laterAbEd = context.getSharedPreferences("online_ab_Books for later", Context.MODE_PRIVATE).edit()
+                laterAbEd.clear()
                 if (meta.has("names")) {
                     val arr = meta.getJSONArray("names"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i))
                     edMeta.putStringSet("names", set)
                     if (backupData.has("online_audiobooks_data")) {
                         val dataObj = backupData.getJSONObject("online_audiobooks_data")
-                        set.forEach { name -> if (dataObj.has(name)) { val abObj = dataObj.getJSONObject(name); val ed = context.getSharedPreferences("online_ab_$name", Context.MODE_PRIVATE).edit(); ed.clear(); abObj.keys().forEach { kk -> ed.putString(kk, abObj.getString(kk)) }; ed.apply() } }
-                        if (dataObj.has("Books for later")) { val abObj = dataObj.getJSONObject("Books for later"); val ed = context.getSharedPreferences("online_ab_Books for later", Context.MODE_PRIVATE).edit(); ed.clear(); abObj.keys().forEach { kk -> ed.putString(kk, abObj.getString(kk)) }; ed.apply() }
+                        set.forEach { name -> if (dataObj.has(name)) { val abObj = dataObj.getJSONObject(name); val ed = context.getSharedPreferences("online_ab_$name", Context.MODE_PRIVATE).edit(); ed.clear(); abObj.keys().forEach { kk -> ed.putString(kk, abObj.getString(kk)) }; ed.commit() } }
+                        if (dataObj.has("Books for later")) { val abObj = dataObj.getJSONObject("Books for later"); abObj.keys().forEach { kk -> laterAbEd.putString(kk, abObj.getString(kk)) } }
                     }
                 }
+                laterAbEd.commit()
                 if (meta.has("books_for_later_ids")) {
                     val arr = meta.getJSONArray("books_for_later_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i))
                     edMeta.putStringSet("books_for_later_ids", set)
                 }
-                edMeta.apply()
+                edMeta.commit()
             }
             if (backupData.has("subscribed_audiobook_authors_prefs")) {
                 val o = backupData.getJSONObject("subscribed_audiobook_authors_prefs"); val ed = context.getSharedPreferences("subscribed_audiobook_authors_prefs", Context.MODE_PRIVATE).edit()
-                if (o.has("subscribed_ids")) { val arr = o.getJSONArray("subscribed_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("subscribed_ids", set); set.forEach { id -> if (o.has("author_data_$id")) ed.putString("author_data_$id", o.getString("author_data_$id")) } }; ed.apply()
+                ed.clear()
+                if (o.has("subscribed_ids")) { val arr = o.getJSONArray("subscribed_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("subscribed_ids", set); set.forEach { id -> if (o.has("author_data_$id")) ed.putString("author_data_$id", o.getString("author_data_$id")) } }; ed.commit()
             }
             if (backupData.has("downloaded_audiobooks_meta")) {
-                val o = backupData.getJSONObject("downloaded_audiobooks_meta"); val ed = context.getSharedPreferences("downloaded_audiobooks_meta", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.getString(k)) }; ed.apply()
+                val o = backupData.getJSONObject("downloaded_audiobooks_meta"); val ed = context.getSharedPreferences("downloaded_audiobooks_meta", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.getString(k)) }; ed.commit()
             }
             if (backupData.has("music_alarm_prefs_json")) {
-                context.getSharedPreferences("music_alarm_prefs", Context.MODE_PRIVATE).edit().putString("alarms_json_v1", backupData.getString("music_alarm_prefs_json")).apply()
+                val rawAlarm = backupData.getString("music_alarm_prefs_json")
+                if (runCatching { JSONArray(rawAlarm) }.isSuccess) {
+                    context.getSharedPreferences("music_alarm_prefs", Context.MODE_PRIVATE).edit().putString("alarms_json_v1", rawAlarm).commit()
+                    runCatching { com.musicplayer.lytrix.alarm.MusicAlarmScheduler.rescheduleAll(context) }
+                }
+            } else if (backupData.has("datastore_prefs")) {
+                context.getSharedPreferences("music_alarm_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+                runCatching { com.musicplayer.lytrix.alarm.MusicAlarmScheduler.rescheduleAll(context) }
             }
             if (backupData.has("artist_separators_json")) {
-                context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE).edit().putString("artist_separators_json", backupData.getString("artist_separators_json")).apply()
+                context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE).edit().putString("artist_separators_json", backupData.getString("artist_separators_json")).commit()
+            } else if (backupData.has("datastore_prefs")) {
+                context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE).edit().remove("artist_separators_json").commit()
             }
             if (backupData.has("subscribed_artists_prefs")) {
                 val o = backupData.getJSONObject("subscribed_artists_prefs"); val ed = context.getSharedPreferences("subscribed_artists_prefs", Context.MODE_PRIVATE).edit()
-                if (o.has("subscribed_ids")) { val arr = o.getJSONArray("subscribed_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("subscribed_ids", set); set.forEach { id -> if (o.has("artist_data_$id")) ed.putString("artist_data_$id", o.getString("artist_data_$id")) } }; ed.apply()
+                ed.clear()
+                if (o.has("subscribed_ids")) { val arr = o.getJSONArray("subscribed_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("subscribed_ids", set); set.forEach { id -> if (o.has("artist_data_$id")) ed.putString("artist_data_$id", o.getString("artist_data_$id")) } }; ed.commit()
             }
             if (restoreRoom && backupData.has("room_databases")) {
-                try { com.musicplayer.lytrix.db.AppDatabase.getDatabase(context).close() } catch (_: Exception) {}
+                try { com.musicplayer.lytrix.db.AppDatabase.closeDatabase() } catch (_: Exception) {}
                 val dbFilesObj = backupData.getJSONObject("room_databases")
                 val dbDir = File(context.applicationInfo.dataDir, "databases"); if (!dbDir.exists()) dbDir.mkdirs()
                 dbFilesObj.keys().forEach { fileName ->
@@ -2523,6 +2966,31 @@ fun ThemeScreen(
 
     val accentColor = try { Color(android.graphics.Color.parseColor(accentColorHex.replace("0xFF", "#"))) } catch (e: Exception) { Color(0xFF3182CE) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val themeDataStore = remember(context) { DataStoreManager(context) }
+    val playerStyle by themeDataStore.playerStyleFlow.collectAsState(initial = DataStoreManager.PLAYER_STYLE_MATERIAL3)
+    val nowPlayingStyles = remember {
+        listOf(
+            Triple(DataStoreManager.PLAYER_STYLE_MATERIAL3, "Material 3", "Clean classic layout"),
+            Triple(DataStoreManager.PLAYER_STYLE_M3_EXPRESSIVE, "M3 Expressive", "Wavy & morphing"),
+            Triple(DataStoreManager.PLAYER_STYLE_APPLE_MUSIC, "Apple Music", "Blurred glass lyrics"),
+            Triple(DataStoreManager.PLAYER_STYLE_CINEMA, "Cinema", "Full-bleed immersive"),
+        )
+    }
+    val widgetPrefs = remember(context) { context.getSharedPreferences("widget_prefs", Context.MODE_PRIVATE) }
+    var selectedFloatingTheme by remember {
+        mutableStateOf(widgetPrefs.getString("selected_theme", "Cartoon") ?: "Cartoon")
+    }
+    val floatingPlayerThemes = remember {
+        listOf(
+            "None (Classic)" to "Clean dark pill",
+            "Cartoon" to "Animated character",
+            "Ocean Wave" to "Deep cyan waves",
+            "Neon Gradient" to "Violet pink glow",
+        )
+    }
+    var showAppIconDialog by remember { mutableStateOf(false) }
+    var currentAppIcon by remember { mutableStateOf(com.musicplayer.lytrix.appicon.AppIconManager.getCurrentIcon(context)) }
 
     val premiumThemes = listOf(
         "Solid Default" to Color.Gray,
@@ -2687,338 +3155,340 @@ fun ThemeScreen(
                             ) { if (accentColorHex == hex) Box(modifier = Modifier.size(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onBackground)) }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    val currentNowPlayingStyle = nowPlayingStyles.firstOrNull { it.first == playerStyle } ?: nowPlayingStyles.first()
+                    var showNowPlayingDesignSheet by remember { mutableStateOf(false) }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Now Playing Design", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("Choose the full-screen player screen layout", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        }
+                        Box(modifier = Modifier.background(accentColor.copy(alpha = 0.16f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("PLAYER", color = accentColor, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.5f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 20.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { showNowPlayingDesignSheet = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(accentColor.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = TablerIcons.PlayerPlay,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = currentNowPlayingStyle.second,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${currentNowPlayingStyle.third} • Tap to change",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = TablerIcons.ChevronRight,
+                                contentDescription = "Select Now Playing design",
+                                tint = accentColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (showNowPlayingDesignSheet) {
+                        ModalBottomSheet(
+                            onDismissRequest = { showNowPlayingDesignSheet = false },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .padding(bottom = 28.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Now Playing Design",
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Choose how the full-screen audio player looks",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 4.dp)
+                                )
+                                nowPlayingStyles.forEach { (styleKey, styleTitle, styleSub) ->
+                                    val isSelected = playerStyle == styleKey
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = if (isSelected) accentColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) accentColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .clickable {
+                                                scope.launch { themeDataStore.setPlayerStyle(styleKey) }
+                                                showNowPlayingDesignSheet = false
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(
+                                                        if (isSelected) accentColor.copy(alpha = 0.2f)
+                                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = TablerIcons.PlayerPlay,
+                                                    contentDescription = null,
+                                                    tint = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = styleTitle,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    color = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = styleSub,
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            RadioButton(
+                                                selected = isSelected,
+                                                onClick = {
+                                                    scope.launch { themeDataStore.setPlayerStyle(styleKey) }
+                                                    showNowPlayingDesignSheet = false
+                                                },
+                                                colors = RadioButtonDefaults.colors(selectedColor = accentColor)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Floating Player Themes", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("Applies to the overlay floating mini-player pill", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        }
+                        Box(modifier = Modifier.background(accentColor.copy(alpha = 0.16f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("FLOATING", color = accentColor, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 16.dp)) {
+                        items(floatingPlayerThemes) { (themeName, subtitle) ->
+                            val isSelected = selectedFloatingTheme == themeName
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSelected) accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
+                                border = if (isSelected) androidx.compose.foundation.BorderStroke(1.5.dp, accentColor) else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)),
+                                modifier = Modifier
+                                    .width(156.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        selectedFloatingTheme = themeName
+                                        widgetPrefs.edit().putString("selected_theme", themeName).apply()
+                                    }
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(74.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF141418)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        FloatingWidgetMockup(themeName = themeName, accentColor = accentColor)
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = TablerIcons.Check,
+                                                contentDescription = "Selected",
+                                                tint = accentColor,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                                    .size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = themeName,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (isSelected) accentColor else MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = subtitle,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.55f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { showAppIconDialog = true }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(currentAppIcon.previewBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                androidx.compose.foundation.Image(
+                                    painter = painterResource(currentAppIcon.previewDrawableRes),
+                                    contentDescription = currentAppIcon.title,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "App Icon Style",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = "${currentAppIcon.title} • Tap to switch launcher & widget icon",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = TablerIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
     }
+    if (showAppIconDialog) {
+        com.musicplayer.lytrix.ui.components.AppIconPickerDialog(
+            accentColor = accentColor,
+            onDismiss = { showAppIconDialog = false },
+            onIconChanged = { currentAppIcon = it }
+        )
+    }
 }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun PlaytimeScreen(
     viewModel: SettingsViewModel,
     onNavigateBack: () -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val weeklyPlaytimeMs by viewModel.weeklyPlaytimeMs.collectAsStateWithLifecycle()
-    val accentColor = com.musicplayer.lytrix.ui.theme.LocalAccentColor.current
-    val audioPlaytimeMs by viewModel.audioPlaytimeMs.collectAsStateWithLifecycle()
-    val videoPlaytimeMs by viewModel.videoPlaytimeMs.collectAsStateWithLifecycle()
-    val totalPlaytimeMs = audioPlaytimeMs + videoPlaytimeMs
-
-    var insightsData by remember { mutableStateOf<com.musicplayer.lytrix.stats.ListeningInsightsData?>(null) }
-    var showWrappedDialog by remember { mutableStateOf(false) }
-    var shareSheetTab by remember { mutableStateOf<com.musicplayer.lytrix.ui.stats.ShareStatsTab?>(null) }
-    var showTimeTransferDialog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        insightsData = com.musicplayer.lytrix.stats.ListeningInsightsRepository.load(
-            context,
-            com.musicplayer.lytrix.stats.StatsPeriod.ALL_TIME
-        )
-    }
-
-    val formatTime = { ms: Long ->
-        val hours = (ms / (1000 * 60 * 60))
-        val minutes = (ms / (1000 * 60)) % 60
-        if (hours > 0) "${hours}h ${minutes}m" else "${minutes}m"
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Playtime Analytics", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onNavigateBack) { Icon(TablerIcons.ArrowLeft, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground) } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState())
-        ) {
-
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .clickable { showWrappedDialog = true },
-                elevation = CardDefaults.elevatedCardElevation(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .background(Brush.linearGradient(listOf(Color(0xFF8E2DE2), Color(0xFF4A00E0))))
-                        .padding(24.dp)
-                ) {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(TablerIcons.Star, contentDescription = null, tint = Color(0xFFFFD700), modifier = Modifier.size(28.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("YOUR MUSIC JOURNEY", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("Lytrix Wrapped Memories", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
-                        Text("Explore your top tracks, most replayed artists, and unique stats.", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp))
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .background(Color.White.copy(alpha = 0.2f), CircleShape)
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Reveal Insights", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(TablerIcons.ChevronRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            ) {
-                Column(modifier = Modifier.padding(24.dp)) {
-                    Icon(TablerIcons.Clock, contentDescription = null, tint = accentColor, modifier = Modifier.size(28.dp))
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("Total playtime", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), fontSize = 13.sp)
-                    Text(formatTime(totalPlaytimeMs), color = MaterialTheme.colorScheme.onBackground, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
-
-                    Spacer(modifier = Modifier.height(24.dp))
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Icon(TablerIcons.Headphones, contentDescription = null, tint = accentColor, modifier = Modifier.size(24.dp))
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("Music playtime", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), fontSize = 13.sp)
-                            Text(formatTime(audioPlaytimeMs), color = MaterialTheme.colorScheme.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        }
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Icon(TablerIcons.PlayerPlay, contentDescription = null, tint = accentColor, modifier = Modifier.size(24.dp))
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("Video playtime", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), fontSize = 13.sp)
-                            Text(formatTime(videoPlaytimeMs), color = MaterialTheme.colorScheme.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("This week", color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        val weekDisplay = formatTime(maxOf(weeklyPlaytimeMs, insightsData?.weekPlaytimeMs ?: 0L))
-                        Text(weekDisplay, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), fontSize = 14.sp)
-                    }
-                    Icon(TablerIcons.Calendar, contentDescription = null, tint = accentColor.copy(alpha = 0.8f))
-                }
-            }
-
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .clickable { shareSheetTab = com.musicplayer.lytrix.ui.stats.ShareStatsTab.RECEIPT },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(TablerIcons.Share, contentDescription = null, tint = accentColor, modifier = Modifier.size(22.dp))
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Receiptify & Taste Card", color = MaterialTheme.colorScheme.onBackground, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("Print Receiptify slip or export shareable Taste Poster", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f), fontSize = 12.sp)
-                    }
-                    Icon(TablerIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f))
-                }
-            }
-
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .clickable { showTimeTransferDialog = true },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f))
-            ) {
-                Row(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(modifier = Modifier.size(42.dp).clip(CircleShape).background(accentColor.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                        Icon(TablerIcons.ArrowsRightLeft, contentDescription = null, tint = accentColor, modifier = Modifier.size(22.dp))
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Time & Stats Transfer", color = MaterialTheme.colorScheme.onBackground, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("Merge play counts & listening history from one song to another", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f), fontSize = 12.sp)
-                    }
-                    Icon(TablerIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f))
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Text("Home Screen Widgets", color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("Pin Material 3 Lytrix widgets directly to your home screen", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), fontSize = 12.sp)
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    val widgetChoices = listOf(
-                        "Turntable" to com.musicplayer.lytrix.widget.TurntableWidgetReceiver::class.java,
-                        "Capsule" to com.musicplayer.lytrix.widget.CapsuleDeckWidgetReceiver::class.java,
-                        "Insights" to com.musicplayer.lytrix.widget.InsightsWidgetReceiver::class.java,
-                        "Playlists" to com.musicplayer.lytrix.widget.PlaylistsWidgetReceiver::class.java
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        widgetChoices.forEach { (label, receiverCls) ->
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(accentColor.copy(alpha = 0.16f))
-                                    .clickable {
-                                        val awm = android.appwidget.AppWidgetManager.getInstance(context)
-                                        val provider = android.content.ComponentName(context, receiverCls)
-                                        if (awm.isRequestPinAppWidgetSupported) {
-                                            awm.requestPinAppWidget(provider, null, null)
-                                        } else {
-                                            Toast.makeText(context, "Add from launcher widget picker", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(label, color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-        }
-    }
-
-    if (showWrappedDialog) {
-        com.musicplayer.lytrix.ui.stats.WrappedStoryDialog(
-            onDismiss = { showWrappedDialog = false },
-            onOpenReceipt = { shareSheetTab = com.musicplayer.lytrix.ui.stats.ShareStatsTab.RECEIPT }
-        )
-    }
-
-    if (showTimeTransferDialog) {
-        com.musicplayer.lytrix.ui.stats.TimeTransferDialog(
-            accentColor = accentColor,
-            onDismiss = { showTimeTransferDialog = false },
-            onTransferComplete = {
-                showTimeTransferDialog = false
-                scope.launch {
-                    insightsData = com.musicplayer.lytrix.stats.ListeningInsightsRepository.load(
-                        context,
-                        com.musicplayer.lytrix.stats.StatsPeriod.ALL_TIME
-                    )
-                }
-            }
-        )
-    }
-
-    shareSheetTab?.let { tab ->
-        com.musicplayer.lytrix.ui.stats.ShareReceiptAndTasteDialog(
-            initialTab = tab,
-            accentColor = accentColor,
-            onDismiss = { shareSheetTab = null }
-        )
-    }
+    com.musicplayer.lytrix.ui.stats.StatisticsScreen(
+        viewModel = viewModel,
+        onNavigateBack = onNavigateBack,
+    )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onNavigateToUpdates: (() -> Unit)? = null
 ) {
-    var showTermsDialog by remember { mutableStateOf(false) }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(getString("about_lytrix_player"), color = MaterialTheme.colorScheme.onBackground) },
-                navigationIcon = { IconButton(onClick = onNavigateBack) { Icon(TablerIcons.ArrowLeft, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground) } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
-            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Developer: Lytrix Team", color = MaterialTheme.colorScheme.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("Version: v1.0.3 (Stable)", color = Color.Gray, fontSize = 14.sp)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Card(modifier = Modifier.fillMaxWidth().clickable { showTermsDialog = true }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Terms and Conditions", color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    Icon(TablerIcons.ChevronRight, contentDescription = null, tint = Color.Gray)
-                }
-            }
-        }
-    }
-
-    if (showTermsDialog) {
-        AlertDialog(
-            onDismissRequest = { showTermsDialog = false },
-            title = { Text("Terms and Conditions", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "1. Acceptance of Terms\nBy accessing and using Lytrix Player, you accept and agree to be bound by the terms and provision of this agreement.\n\n" +
-                                "2. Privacy Policy\nYour privacy is critically important. We do not collect or share any of your personal local data without consent. All backups are stored locally on your device.\n\n" +
-                                "3. Use of Content\nLytrix Player provides access to third-party online content via APIs. We do not own or host the online media streamed through the app. Please respect the copyright of the content owners.\n\n" +
-                                "4. Disclaimer\nThe application is provided on an 'as is' basis without any warranties.",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f)
-                    )
-                }
-            },
-            confirmButton = { TextButton(onClick = { showTermsDialog = false }) { Text("I Agree") } }
-        )
-    }
+    com.musicplayer.lytrix.ui.screens.settings.AboutScreen(
+        title = getString("about_lytrix_player"),
+        onNavigateBack = onNavigateBack,
+        onNavigateToUpdates = onNavigateToUpdates,
+    )
 }
 
 @Composable
@@ -3421,11 +3891,594 @@ fun restartApp(context: Context) {
     Runtime.getRuntime().exit(0)
 }
 
-fun performSilentSync(context: Context) {
-    if (BackupSyncState.isSyncing || BackupSyncState.isRestoring) return
-    if (System.currentTimeMillis() - BackupSyncState.lastSyncTime < 60000) return
+private data class PendingLocalRestore(
+    val sourceLabel: String,
+    val backupJson: JSONObject,
+    val songCount: Int,
+    val playlistCount: Int,
+    val hasRoomDb: Boolean
+)
+
+fun buildMergedLocalRestorePayload(
+    currentLocalWithoutRoom: JSONObject,
+    fileBackupJson: JSONObject,
+    restoreOfflineDb: Boolean
+): JSONObject {
+    val merged = mergeBackupData(currentLocalWithoutRoom, fileBackupJson)
+    if (restoreOfflineDb && fileBackupJson.has("room_databases")) {
+        merged.put("room_databases", fileBackupJson.getJSONObject("room_databases"))
+    } else {
+        merged.remove("room_databases")
+    }
+    return merged
+}
+
+internal fun isValidLytrixBackup(obj: JSONObject): Boolean =
+    obj.has("datastore_prefs") ||
+        obj.has("online_liked_songs") ||
+        obj.has("online_playlists_meta") ||
+        obj.has("room_databases") ||
+        obj.has("music_alarm_prefs_json") ||
+        obj.has("theme_datastore_prefs")
+
+internal fun hasLocalCloudSyncData(context: Context): Boolean {
+    val plNames = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
+        .getStringSet("names", emptySet()) ?: emptySet()
+    val showPlNames = context.getSharedPreferences("online_shows_playlists_meta", Context.MODE_PRIVATE)
+        .getStringSet("names", emptySet()) ?: emptySet()
+    val pcNames = (context.getSharedPreferences("online_podcasts_meta", Context.MODE_PRIVATE)
+        .getStringSet("names", emptySet()) ?: emptySet())
+        .filter { it.trim().lowercase() !in setOf("new episodes", "continue listening") }
+    val abNames = (context.getSharedPreferences("online_audiobooks_meta", Context.MODE_PRIVATE)
+        .getStringSet("names", emptySet()) ?: emptySet())
+        .filter { it.trim().lowercase() != "continue listening" }
+    val likedIds = context.getSharedPreferences("online_liked_songs", Context.MODE_PRIVATE)
+        .getStringSet("liked_ids", emptySet()) ?: emptySet()
+    val podLikedIds = context.getSharedPreferences("online_liked_podcasts", Context.MODE_PRIVATE)
+        .getStringSet("liked_ids", emptySet()) ?: emptySet()
+    val abLikedIds = context.getSharedPreferences("online_liked_audiobooks", Context.MODE_PRIVATE)
+        .getStringSet("liked_ids", emptySet()) ?: emptySet()
+    val subArtists = context.getSharedPreferences("subscribed_artists_prefs", Context.MODE_PRIVATE)
+        .getStringSet("subscribed_ids", emptySet()) ?: emptySet()
+    val subPods = context.getSharedPreferences("subscribed_podcast_channels_prefs", Context.MODE_PRIVATE)
+        .getStringSet("subscribed_ids", emptySet()) ?: emptySet()
+    val downloadedExists = context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE).all.isNotEmpty() ||
+        context.getSharedPreferences("downloaded_audiobooks_meta", Context.MODE_PRIVATE).all.isNotEmpty()
+    val laterEpisodes = context.getSharedPreferences("online_podcasts_meta", Context.MODE_PRIVATE)
+        .getStringSet("episodes_for_later_ids", emptySet()) ?: emptySet()
+    val laterBooks = context.getSharedPreferences("online_audiobooks_meta", Context.MODE_PRIVATE)
+        .getStringSet("books_for_later_ids", emptySet()) ?: emptySet()
+    val hasLaterItems = laterEpisodes.isNotEmpty() || laterBooks.isNotEmpty() ||
+        context.getSharedPreferences("online_podcast_Episodes for later", Context.MODE_PRIVATE).all.isNotEmpty() ||
+        context.getSharedPreferences("online_ab_Books for later", Context.MODE_PRIVATE).all.isNotEmpty()
+
+    return plNames.isNotEmpty() || showPlNames.isNotEmpty() || pcNames.isNotEmpty() || abNames.isNotEmpty() ||
+        likedIds.isNotEmpty() || podLikedIds.isNotEmpty() || abLikedIds.isNotEmpty() ||
+        subArtists.isNotEmpty() || subPods.isNotEmpty() || downloadedExists || hasLaterItems
+}
+
+internal fun countBackupSongsAndPlaylists(obj: JSONObject): Pair<Int, Int> {
+    val likedCount = obj.optJSONObject("online_liked_songs")?.optJSONArray("liked_ids")?.length() ?: 0
+    val plCount = (obj.optJSONObject("online_playlists_meta")?.optJSONArray("names")?.length() ?: 0) +
+        (obj.optJSONObject("online_shows_playlists_meta")?.optJSONArray("names")?.length() ?: 0)
+    return likedCount to plCount
+}
+
+private fun mergeStringObject(primary: JSONObject?, secondary: JSONObject?): JSONObject {
+    val result = JSONObject()
+    secondary?.keys()?.forEach { k -> result.put(k, secondary.optString(k, "")) }
+    primary?.keys()?.forEach { k ->
+        val value = primary.optString(k, "")
+        if (value.isNotEmpty() || !result.has(k)) {
+            result.put(k, value)
+        }
+    }
+    return result
+}
+
+private fun mergeMaxLongObject(primary: JSONObject?, secondary: JSONObject?): JSONObject {
+    val result = JSONObject()
+    secondary?.keys()?.forEach { k ->
+        val num = secondary.optLong(k, secondary.optString(k, "").toLongOrNull() ?: 0L)
+        result.put(k, num)
+    }
+    primary?.keys()?.forEach { k ->
+        val pNum = primary.optLong(k, primary.optString(k, "").toLongOrNull() ?: 0L)
+        val existing = result.optLong(k, 0L)
+        result.put(k, maxOf(pNum, existing))
+    }
+    return result
+}
+
+private fun mergeStringArraysUnion(first: JSONArray?, second: JSONArray?): JSONArray {
+    val set = linkedSetOf<String>()
+    if (first != null) {
+        for (i in 0 until first.length()) {
+            val item = first.optString(i, "")
+            if (item.isNotBlank()) set.add(item)
+        }
+    }
+    if (second != null) {
+        for (i in 0 until second.length()) {
+            val item = second.optString(i, "")
+            if (item.isNotBlank()) set.add(item)
+        }
+    }
+    return JSONArray(set.toList())
+}
+
+private fun mergeIdCollection(
+    localJson: JSONObject,
+    cloudJson: JSONObject,
+    sectionKey: String,
+    listKey: String,
+    dataPrefix: String,
+    out: JSONObject
+) {
+    val localSec = localJson.optJSONObject(sectionKey)
+    val cloudSec = cloudJson.optJSONObject(sectionKey)
+    if (localSec == null && cloudSec == null) return
+
+    val mergedIds = mergeStringArraysUnion(localSec?.optJSONArray(listKey), cloudSec?.optJSONArray(listKey))
+    val secOut = JSONObject()
+    secOut.put(listKey, mergedIds)
+    for (i in 0 until mergedIds.length()) {
+        val id = mergedIds.getString(i)
+        val dataKey = "$dataPrefix$id"
+        val localVal = localSec?.optString(dataKey, "").orEmpty()
+        val cloudVal = cloudSec?.optString(dataKey, "").orEmpty()
+        val chosen = if (localVal.isNotBlank()) localVal else cloudVal
+        if (chosen.isNotBlank()) secOut.put(dataKey, chosen)
+    }
+    out.put(sectionKey, secOut)
+}
+
+private fun mergePlaylistFamily(
+    localJson: JSONObject,
+    cloudJson: JSONObject,
+    metaKey: String,
+    dataKey: String,
+    out: JSONObject,
+    extraListKey: String? = null,
+    extraSpecialName: String? = null,
+    skipLegacySpotify: Boolean = false
+) {
+    val localMeta = localJson.optJSONObject(metaKey)
+    val cloudMeta = cloudJson.optJSONObject(metaKey)
+    if (localMeta == null && cloudMeta == null) return
+
+    val localSrc = localJson.optJSONObject("playlist_source")
+    val cloudSrc = cloudJson.optJSONObject("playlist_source")
+    val rawUnionNames = mergeStringArraysUnion(localMeta?.optJSONArray("names"), cloudMeta?.optJSONArray("names"))
+    val filteredNames = mutableListOf<String>()
+    for (i in 0 until rawUnionNames.length()) {
+        val name = rawUnionNames.getString(i)
+        val isSpotify = skipLegacySpotify && (
+            localSrc?.optString(name, "")?.equals("Spotify", ignoreCase = true) == true ||
+                cloudSrc?.optString(name, "")?.equals("Spotify", ignoreCase = true) == true
+            )
+        if (!isSpotify) filteredNames.add(name)
+    }
+
+    val metaOut = JSONObject().apply {
+        put("names", JSONArray(filteredNames))
+        if (extraListKey != null) {
+            val extraUnion = mergeStringArraysUnion(localMeta?.optJSONArray(extraListKey), cloudMeta?.optJSONArray(extraListKey))
+            if (extraUnion.length() > 0) put(extraListKey, extraUnion)
+        }
+    }
+    out.put(metaKey, metaOut)
+
+    val localData = localJson.optJSONObject(dataKey)
+    val cloudData = cloudJson.optJSONObject(dataKey)
+    val dataOut = JSONObject()
+    filteredNames.forEach { name ->
+        val mergedPl = mergeStringObject(localData?.optJSONObject(name), cloudData?.optJSONObject(name))
+        dataOut.put(name, mergedPl)
+    }
+    if (extraSpecialName != null && (localData?.has(extraSpecialName) == true || cloudData?.has(extraSpecialName) == true)) {
+        dataOut.put(extraSpecialName, mergeStringObject(localData?.optJSONObject(extraSpecialName), cloudData?.optJSONObject(extraSpecialName)))
+    }
+    out.put(dataKey, dataOut)
+}
+
+private fun mergeAlarmArraysJson(localRaw: String?, cloudRaw: String?): String? {
+    if (localRaw.isNullOrBlank() && cloudRaw.isNullOrBlank()) return null
+    val byId = linkedMapOf<String, JSONObject>()
+    fun absorb(raw: String?, overwriteExisting: Boolean) {
+        if (raw.isNullOrBlank()) return
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").ifBlank {
+                    "${obj.optInt("hour")}:${obj.optInt("minute")}:${obj.optString("sourceType")}:${obj.optString("label")}"
+                }
+                if (overwriteExisting || !byId.containsKey(id)) {
+                    byId[id] = obj
+                }
+            }
+        }
+    }
+    absorb(cloudRaw, overwriteExisting = false)
+    absorb(localRaw, overwriteExisting = true)
+    return if (byId.isEmpty()) localRaw ?: cloudRaw else JSONArray(byId.values.toList()).toString()
+}
+
+/**
+ * Combines local device backup and cloud backup using a deterministic union merge without leaking
+ * subscription entitlements or clobbering existing collections.
+ */
+fun mergeBackupData(localJson: JSONObject, cloudJson: JSONObject): JSONObject {
+    val out = JSONObject()
+    val excludedEntitlementKeys = setOf(
+        "is_premium",
+        "is_premium_plus",
+        "subscription_expiry",
+        "ad_free_expiry",
+        "is_code_applied",
+        "has_applied_code"
+    )
+    val skippedPlaybackStateKeys = setOf(
+        "current_song_id",
+        "current_position",
+        "last_song_id",
+        "last_song_position"
+    )
+    val maxLongDataStoreKeys = setOf(
+        "daily_task_audio_ms",
+        "daily_task_video_ms",
+        "audio_ms",
+        "video_ms",
+        "weekly_ms"
+    )
+    val maxIntDataStoreKeys = setOf(
+        "daily_task_song_download_count",
+        "daily_task_podcast_download_count",
+        "daily_task_ad_count"
+    )
+
+    // 1. datastore_prefs (local wins for UI/prefs, OR for claimed tasks, MAX for usage counters)
+    val localDs = localJson.optJSONObject("datastore_prefs")
+    val cloudDs = cloudJson.optJSONObject("datastore_prefs")
+    if (localDs != null || cloudDs != null) {
+        val dsOut = JSONObject()
+        fun applyDs(src: JSONObject?, isLocal: Boolean) {
+            src?.keys()?.forEach { k ->
+                if (k in excludedEntitlementKeys || k in skippedPlaybackStateKeys) return@forEach
+                val raw = src.optString(k, "")
+                when {
+                    k.startsWith("claimed_task_") -> {
+                        val mergedBool = raw.toBoolean() || dsOut.optString(k, "false").toBoolean()
+                        dsOut.put(k, mergedBool.toString())
+                    }
+                    k in maxLongDataStoreKeys -> {
+                        val curr = dsOut.optString(k, "0").toLongOrNull() ?: 0L
+                        val incoming = raw.toLongOrNull() ?: 0L
+                        dsOut.put(k, maxOf(curr, incoming).toString())
+                    }
+                    k in maxIntDataStoreKeys -> {
+                        val curr = dsOut.optString(k, "0").toIntOrNull() ?: 0
+                        val incoming = raw.toIntOrNull() ?: 0
+                        dsOut.put(k, maxOf(curr, incoming).toString())
+                    }
+                    isLocal || !dsOut.has(k) -> dsOut.put(k, raw)
+                }
+            }
+        }
+        applyDs(cloudDs, isLocal = false)
+        applyDs(localDs, isLocal = true)
+        out.put("datastore_prefs", dsOut)
+    }
+
+    // 2. Theme preferences (prefer current device theme settings, fill gaps from cloud)
+    if (localJson.has("theme_datastore_prefs") || cloudJson.has("theme_datastore_prefs")) {
+        out.put(
+            "theme_datastore_prefs",
+            mergeStringObject(localJson.optJSONObject("theme_datastore_prefs"), cloudJson.optJSONObject("theme_datastore_prefs"))
+        )
+    }
+
+    // 3. Detailed playtime (keep max per track/day key, stringified like generateBackupData)
+    val localPt = localJson.optJSONObject("detailed_playtime")
+    val cloudPt = cloudJson.optJSONObject("detailed_playtime")
+    if (localPt != null || cloudPt != null) {
+        val maxPt = mergeMaxLongObject(localPt, cloudPt)
+        val ptOut = JSONObject()
+        maxPt.keys().forEach { k -> ptOut.put(k, maxPt.getLong(k).toString()) }
+        out.put("detailed_playtime", ptOut)
+    }
+
+    // 4. Likes & Subscriptions (Union)
+    mergeIdCollection(localJson, cloudJson, "online_liked_songs", "liked_ids", "song_data_", out)
+    mergeIdCollection(localJson, cloudJson, "online_liked_podcasts", "liked_ids", "podcast_data_", out)
+    mergeIdCollection(localJson, cloudJson, "online_liked_audiobooks", "liked_ids", "audiobook_data_", out)
+    mergeIdCollection(localJson, cloudJson, "subscribed_artists_prefs", "subscribed_ids", "artist_data_", out)
+    mergeIdCollection(localJson, cloudJson, "subscribed_podcast_channels_prefs", "subscribed_ids", "channel_data_", out)
+    mergeIdCollection(localJson, cloudJson, "subscribed_audiobook_authors_prefs", "subscribed_ids", "author_data_", out)
+
+    // 5. Playlist metadata maps & Downloaded metadata
+    out.put("downloaded_meta", mergeStringObject(localJson.optJSONObject("downloaded_meta"), cloudJson.optJSONObject("downloaded_meta")))
+    out.put("downloaded_audiobooks_meta", mergeStringObject(localJson.optJSONObject("downloaded_audiobooks_meta"), cloudJson.optJSONObject("downloaded_audiobooks_meta")))
+    out.put("playlist_covers", mergeStringObject(localJson.optJSONObject("playlist_covers"), cloudJson.optJSONObject("playlist_covers")))
+    out.put("playlist_ids", mergeStringObject(localJson.optJSONObject("playlist_ids"), cloudJson.optJSONObject("playlist_ids")))
+    out.put("playlist_source", mergeStringObject(localJson.optJSONObject("playlist_source"), cloudJson.optJSONObject("playlist_source")))
+    out.put("playlist_time", mergeMaxLongObject(localJson.optJSONObject("playlist_time"), cloudJson.optJSONObject("playlist_time")))
+
+    // 6. Playlists, Albums, Podcasts, Audiobooks, Custom Shows Playlists (Union)
+    mergePlaylistFamily(localJson, cloudJson, "online_playlists_meta", "online_playlists_data", out, skipLegacySpotify = true)
+    mergePlaylistFamily(localJson, cloudJson, "online_albums_meta", "online_albums_data", out)
+    mergePlaylistFamily(localJson, cloudJson, "online_shows_playlists_meta", "online_shows_playlists_data", out)
+    mergePlaylistFamily(
+        localJson,
+        cloudJson,
+        "online_podcasts_meta",
+        "online_podcasts_data",
+        out,
+        extraListKey = "episodes_for_later_ids",
+        extraSpecialName = "Episodes for later"
+    )
+    mergePlaylistFamily(
+        localJson,
+        cloudJson,
+        "online_audiobooks_meta",
+        "online_audiobooks_data",
+        out,
+        extraListKey = "books_for_later_ids",
+        extraSpecialName = "Books for later"
+    )
+
+    // 7. Music alarms (Union by alarm id) & Artist separators & local Room DB
+    val mergedAlarms = mergeAlarmArraysJson(
+        localJson.optString("music_alarm_prefs_json", ""),
+        cloudJson.optString("music_alarm_prefs_json", "")
+    )
+    if (!mergedAlarms.isNullOrBlank()) out.put("music_alarm_prefs_json", mergedAlarms)
+
+    val sepRaw = localJson.optString("artist_separators_json", "").ifBlank {
+        cloudJson.optString("artist_separators_json", "")
+    }
+    if (sepRaw.isNotBlank()) out.put("artist_separators_json", sepRaw)
+
+    if (localJson.has("room_databases")) {
+        out.put("room_databases", localJson.getJSONObject("room_databases"))
+    }
+    return out
+}
+
+internal suspend fun uploadBackupJsonToCloud(
+    appContext: Context,
+    userRef: com.google.firebase.database.DatabaseReference,
+    backupObj: JSONObject,
+    forceUpload: Boolean = false
+): Boolean {
+    val rawJson = backupObj.toString()
+    if (rawJson.length > 9_000_000) {
+        Log.w("Backup", "Backup payload too large, skip")
+        return false
+    }
+    val backupPrefs = appContext.getSharedPreferences("backup_prefs", Context.MODE_PRIVATE)
+    val newHash = rawJson.hashCode().toString()
+    if (!forceUpload && newHash == backupPrefs.getString("last_backup_hash", "")) {
+        Log.d("Backup", "Same data, skip")
+        return true
+    }
+
+    val oldRaw = userRef.child("backup_data").get().await().value as? String
+    if (!oldRaw.isNullOrEmpty() && oldRaw.length > 100) {
+        if (!forceUpload) {
+            val oldJson = runCatching { gzipDecompress(oldRaw) }.getOrDefault(oldRaw)
+            val oldLiked = runCatching {
+                JSONObject(oldJson).optJSONObject("online_liked_songs")?.optJSONArray("liked_ids")?.length() ?: 0
+            }.getOrDefault(0)
+            if (oldLiked > 0 && !hasLocalCloudSyncData(appContext)) {
+                Log.w("Backup", "Local looks wiped, upload blocked")
+                return false
+            }
+        }
+        userRef.child("backup_data_prev").setValue(oldRaw).await()
+    }
+
+    val jsonStringToUpload = try {
+        gzipCompress(rawJson)
+    } catch (_: Exception) {
+        rawJson
+    }
+    userRef.child("backup_data").setValue(jsonStringToUpload).await()
+    backupPrefs.edit().putString("last_backup_hash", newHash).commit()
+    BackupSyncState.lastSyncTime = System.currentTimeMillis()
+    Log.d("Backup", "Auto backup success (compressed: ${jsonStringToUpload.length} bytes)")
+    return true
+}
+
+internal fun clearAccountBackupDataOnLogout(context: Context) {
+    val appCtx = context.applicationContext
+    val clearDynamic: (String, String) -> Unit = { metaPref, itemPrefix ->
+        val meta = appCtx.getSharedPreferences(metaPref, Context.MODE_PRIVATE)
+        val names = meta.getStringSet("names", emptySet())?.toList().orEmpty()
+        names.forEach { name ->
+            appCtx.getSharedPreferences("$itemPrefix$name", Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        meta.edit().clear().commit()
+    }
+    clearDynamic("online_playlists_meta", "online_pl_")
+    clearDynamic("online_albums_meta", "online_album_")
+    clearDynamic("online_podcasts_meta", "online_podcast_")
+    clearDynamic("online_audiobooks_meta", "online_ab_")
+    clearDynamic("online_shows_playlists_meta", "online_show_pl_")
+    listOf(
+        "online_podcast_Episodes for later",
+        "online_ab_Books for later",
+        "online_liked_songs",
+        "online_liked_podcasts",
+        "online_liked_audiobooks",
+        "subscribed_artists_prefs",
+        "subscribed_podcast_channels_prefs",
+        "subscribed_audiobook_authors_prefs",
+        "playlist_covers",
+        "playlist_ids",
+        "playlist_time",
+        "playlist_source",
+        "detailed_playtime",
+        "premium_prefs",
+        "rewards_prefs",
+    ).forEach { prefName ->
+        appCtx.getSharedPreferences(prefName, Context.MODE_PRIVATE).edit().clear().commit()
+    }
+    appCtx.getSharedPreferences("backup_prefs", Context.MODE_PRIVATE)
+        .edit().putString("last_synced_uid", "").putString("last_backup_hash", "").commit()
+}
+
+@Composable
+fun CloudSyncConflictOverlayDialog() {
+    val conflict = BackupSyncState.pendingCloudConflict.collectAsStateWithLifecycle().value ?: return
+    val context = LocalContext.current
+    val accentColor = com.musicplayer.lytrix.ui.theme.LocalAccentColor.current
+    val coroutineScope = rememberCoroutineScope()
+    var isWorking by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isWorking) {}
+
+    AlertDialog(
+        onDismissRequest = { /* Require explicit choice so neither device nor cloud data is overwritten */ },
+        title = { Text("Cloud & Device Data Found", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "You already have saved data on this device (${conflict.localSongCount} liked songs, ${conflict.localPlaylistCount} playlists) AND in your Cloud Backup (${conflict.cloudSongCount} liked songs, ${conflict.cloudPlaylistCount} playlists).",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+                Text(
+                    "Choose how to sync without losing anything:",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Button(
+                    onClick = {
+                        if (isWorking) return@Button
+                        isWorking = true
+                        coroutineScope.launch {
+                            val appCtx = context.applicationContext
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    var waited = 0
+                                    while (BackupSyncState.isSyncing && waited < 6000) { delay(200); waited += 200 }
+                                    val localObj = generateBackupData(appCtx, includeRoom = false)
+                                    val merged = mergeBackupData(localObj, conflict.cloudJson)
+                                    restoreBackupData(appCtx, merged, restoreRoom = false)
+                                    appCtx.getSharedPreferences("backup_prefs", Context.MODE_PRIVATE)
+                                        .edit()
+                                        .putString("last_synced_uid", conflict.uid)
+                                        .putString("last_backup_hash", "")
+                                        .commit()
+                                    val userRef = com.google.firebase.database.FirebaseDatabase.getInstance()
+                                        .reference.child("users").child(conflict.uid)
+                                    uploadBackupJsonToCloud(appCtx, userRef, merged, forceUpload = true)
+                                }.isSuccess
+                            }
+                            isWorking = false
+                            BackupSyncState.pendingCloudConflict.value = null
+                            if (ok) {
+                                Toast.makeText(context, "Merged Cloud & Device data! Restarting...", Toast.LENGTH_LONG).show()
+                                delay(1200)
+                                restartApp(appCtx)
+                            } else {
+                                Toast.makeText(context, "Merge sync failed. Please try Sync Now.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    enabled = !isWorking,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    if (isWorking) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    } else {
+                        Text("Merge Both (Recommended)", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (isWorking) return@OutlinedButton
+                        isWorking = true
+                        coroutineScope.launch {
+                            val appCtx = context.applicationContext
+                            withContext(Dispatchers.IO) {
+                                var waited = 0
+                                while (BackupSyncState.isSyncing && waited < 6000) { delay(200); waited += 200 }
+                                restoreBackupData(appCtx, conflict.cloudJson, restoreRoom = false)
+                                appCtx.getSharedPreferences("backup_prefs", Context.MODE_PRIVATE).edit()
+                                    .putString("last_synced_uid", conflict.uid)
+                                    .putString("last_backup_hash", conflict.cloudJson.toString().hashCode().toString())
+                                    .commit()
+                                BackupSyncState.lastSyncTime = System.currentTimeMillis()
+                            }
+                            isWorking = false
+                            BackupSyncState.pendingCloudConflict.value = null
+                            Toast.makeText(context, "Cloud backup restored! Restarting...", Toast.LENGTH_LONG).show()
+                            delay(1200)
+                            restartApp(appCtx)
+                        }
+                    },
+                    enabled = !isWorking,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Use Cloud Backup", fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(
+                    onClick = {
+                        if (isWorking) return@TextButton
+                        isWorking = true
+                        coroutineScope.launch {
+                            val appCtx = context.applicationContext
+                            val uploaded = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    var waited = 0
+                                    while (BackupSyncState.isSyncing && waited < 6000) { delay(200); waited += 200 }
+                                    appCtx.getSharedPreferences("backup_prefs", Context.MODE_PRIVATE).edit()
+                                        .putString("last_synced_uid", conflict.uid)
+                                        .putString("last_backup_hash", "")
+                                        .commit()
+                                    val localObj = generateBackupData(appCtx, includeRoom = false)
+                                    val userRef = com.google.firebase.database.FirebaseDatabase.getInstance()
+                                        .reference.child("users").child(conflict.uid)
+                                    uploadBackupJsonToCloud(appCtx, userRef, localObj, forceUpload = true)
+                                }.getOrDefault(false)
+                            }
+                            isWorking = false
+                            BackupSyncState.pendingCloudConflict.value = null
+                            Toast.makeText(
+                                context,
+                                if (uploaded) "Device data kept & synced to Cloud!" else "Device data kept (will retry Cloud sync shortly)",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    },
+                    enabled = !isWorking,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Keep Device Data Only")
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = null
+    )
+}
+
+fun performSilentSync(context: Context, interactiveLogin: Boolean = false) {
+    if (!interactiveLogin && BackupSyncState.pendingCloudConflict.value != null) return
+    if (!interactiveLogin && System.currentTimeMillis() - BackupSyncState.lastSyncTime < 60000) return
 
     val user = FirebaseAuth.getInstance().currentUser ?: return
+    synchronized(BackupSyncState) {
+        if (BackupSyncState.isSyncing || BackupSyncState.isRestoring) return
+        BackupSyncState.isSyncing = true
+    }
     val appContext = context.applicationContext
     val prefs = appContext.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE)
     val backupPrefs = appContext.getSharedPreferences("backup_prefs", Context.MODE_PRIVATE)
@@ -3443,107 +4496,61 @@ fun performSilentSync(context: Context) {
         }
     }
 
-    BackupSyncState.isSyncing = true
     CoroutineScope(Dispatchers.IO).launch {
         var needRestart = false
         try {
-            val plNames = appContext.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE).getStringSet("names", emptySet()) ?: emptySet()
-            val showPlNames = appContext.getSharedPreferences("online_shows_playlists_meta", Context.MODE_PRIVATE).getStringSet("names", emptySet()) ?: emptySet()
-            val pcNames = (appContext.getSharedPreferences("online_podcasts_meta", Context.MODE_PRIVATE).getStringSet("names", emptySet()) ?: emptySet()).filter { it.trim().lowercase() !in setOf("new episodes", "continue listening") }
-            val abNames = (appContext.getSharedPreferences("online_audiobooks_meta", Context.MODE_PRIVATE).getStringSet("names", emptySet()) ?: emptySet()).filter { it.trim().lowercase() != "continue listening" }
-            val likedIds = appContext.getSharedPreferences("online_liked_songs", Context.MODE_PRIVATE).getStringSet("liked_ids", emptySet()) ?: emptySet()
-            val podLikedIds = appContext.getSharedPreferences("online_liked_podcasts", Context.MODE_PRIVATE).getStringSet("liked_ids", emptySet()) ?: emptySet()
-            val abLikedIds = appContext.getSharedPreferences("online_liked_audiobooks", Context.MODE_PRIVATE).getStringSet("liked_ids", emptySet()) ?: emptySet()
-            val subArtists = appContext.getSharedPreferences("subscribed_artists_prefs", Context.MODE_PRIVATE).getStringSet("subscribed_ids", emptySet()) ?: emptySet()
-            val subPods = appContext.getSharedPreferences("subscribed_podcast_channels_prefs", Context.MODE_PRIVATE).getStringSet("subscribed_ids", emptySet()) ?: emptySet()
-            val downloadedExists = appContext.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE).all.isNotEmpty() || appContext.getSharedPreferences("downloaded_audiobooks_meta", Context.MODE_PRIVATE).all.isNotEmpty()
-            val laterEpisodes = appContext.getSharedPreferences("online_podcasts_meta", Context.MODE_PRIVATE).getStringSet("episodes_for_later_ids", emptySet()) ?: emptySet()
-            val laterBooks = appContext.getSharedPreferences("online_audiobooks_meta", Context.MODE_PRIVATE).getStringSet("books_for_later_ids", emptySet()) ?: emptySet()
-            val hasLaterItems = laterEpisodes.isNotEmpty() || laterBooks.isNotEmpty() ||
-                appContext.getSharedPreferences("online_podcast_Episodes for later", Context.MODE_PRIVATE).all.isNotEmpty() ||
-                appContext.getSharedPreferences("online_ab_Books for later", Context.MODE_PRIVATE).all.isNotEmpty()
-
-            val localEmpty = plNames.isEmpty() && showPlNames.isEmpty() && pcNames.isEmpty() && abNames.isEmpty() &&
-                likedIds.isEmpty() && podLikedIds.isEmpty() && abLikedIds.isEmpty() && subArtists.isEmpty() &&
-                subPods.isEmpty() && !downloadedExists && !hasLaterItems
-
+            val hasLocal = hasLocalCloudSyncData(appContext)
             val lastUid = backupPrefs.getString("last_synced_uid", null)
-            val skipCloudCheck = lastUid == null && !localEmpty   // পুরনো ইউজার, লোকাল ডেটা আছে
+            // Keep upgrade guard only for silent startup when last_synced_uid was never initialized on an existing install.
+            val skipCloudCheck = lastUid == null && hasLocal && !interactiveLogin
 
             if (lastUid != user.uid && !skipCloudCheck) {
-                // নতুন লগইন: cloud-এ ডেটা থাকলে cloud-ই জিতবে
                 val cloudRaw = userRef.child("backup_data").get().await().value as? String
-                val cloudJson = try {
+                val cloudJsonStr = try {
                     if (!cloudRaw.isNullOrEmpty()) gzipDecompress(cloudRaw) else null
                 } catch (_: Exception) {
-                    cloudRaw   // পুরনো plain backup থাকলে সেটাই ব্যবহার করবে
+                    cloudRaw
                 }
-                val hasCloud = !cloudJson.isNullOrEmpty() && cloudJson.length > 100
-                Log.d("Backup", "New login. Cloud data found? $hasCloud")
-                backupPrefs.edit().putString("last_synced_uid", user.uid).commit()  // loop আটকানোর ফ্ল্যাগ
-                if (hasCloud) {
-                    restoreBackupData(appContext, JSONObject(cloudJson!!), restoreRoom = false)
-                    backupPrefs.edit().putString("last_backup_hash", cloudJson.hashCode().toString()).commit()
+                val cloudObj = if (!cloudJsonStr.isNullOrEmpty() && cloudJsonStr.length > 100) {
+                    runCatching { JSONObject(cloudJsonStr) }.getOrNull()
+                } else null
+                val hasCloud = cloudObj != null && isValidLytrixBackup(cloudObj)
+                Log.d("Backup", "Account check (interactive=$interactiveLogin). Cloud found=$hasCloud, localPresent=$hasLocal")
+
+                if (!hasCloud) {
+                    backupPrefs.edit().putString("last_synced_uid", user.uid).commit()
+                } else if (!hasLocal) {
+                    backupPrefs.edit().putString("last_synced_uid", user.uid).commit()
+                    restoreBackupData(appContext, cloudObj!!, restoreRoom = false)
+                    backupPrefs.edit().putString("last_backup_hash", cloudJsonStr!!.hashCode().toString()).commit()
                     BackupSyncState.lastSyncTime = System.currentTimeMillis()
                     needRestart = true
+                    return@launch
+                } else {
+                    val localObj = generateBackupData(appContext, includeRoom = false)
+                    val (localSongs, localPlaylists) = countBackupSongsAndPlaylists(localObj)
+                    val (cloudSongs, cloudPlaylists) = countBackupSongsAndPlaylists(cloudObj!!)
+                    BackupSyncState.pendingCloudConflict.value = CloudMergeConflict(
+                        uid = user.uid,
+                        cloudJson = cloudObj,
+                        localSongCount = localSongs,
+                        cloudSongCount = cloudSongs,
+                        localPlaylistCount = localPlaylists,
+                        cloudPlaylistCount = cloudPlaylists
+                    )
                     return@launch
                 }
             } else if (lastUid == null) {
                 backupPrefs.edit().putString("last_synced_uid", user.uid).commit()
             }
 
-            if (localEmpty) {
+            if (!hasLocal) {
                 Log.d("Backup", "Local empty, nothing to upload")
                 return@launch
             }
 
-            // ===== UPLOAD =====
-            val rawJson = generateBackupData(appContext, includeRoom = false).toString()
-            if (rawJson.length > 9_000_000) {
-                Log.w("Backup", "Still too large, skip")
-                return@launch
-            }
-
-            val newHash = rawJson.hashCode().toString()
-            if (newHash == backupPrefs.getString("last_backup_hash", "")) {
-                Log.d("Backup", "Same data, skip")
-                return@launch
-            }
-
-            // safety check - পুরনো ডাটা gzip করা থাকতে পারে
-            val oldRaw = userRef.child("backup_data").get().await().value as? String
-            if (!oldRaw.isNullOrEmpty() && oldRaw.length > 100) {
-                val oldJson = try {
-                    gzipDecompress(oldRaw)
-                } catch (_: Exception) {
-                    oldRaw
-                }
-                val oldLiked = try {
-                    JSONObject(oldJson).optJSONObject("online_liked_songs")?.optJSONArray("liked_ids")?.length() ?: 0
-                } catch (_: Exception) {
-                    0
-                }
-                val hasLocalShowsData = podLikedIds.isNotEmpty() || abLikedIds.isNotEmpty() ||
-                    showPlNames.isNotEmpty() || hasLaterItems || pcNames.isNotEmpty() || abNames.isNotEmpty() || subPods.isNotEmpty()
-                if (oldLiked > 0 && likedIds.isEmpty() && !hasLocalShowsData) {
-                    Log.w("Backup", "Local looks wiped, upload blocked")
-                    return@launch
-                }
-                // পুরনো raw (gzipped বা plain) ব্যাকআপ রাখছি
-                userRef.child("backup_data_prev").setValue(oldRaw).await()
-            }
-
-            // Compress করে আপলোড
-            val jsonStringToUpload = try {
-                gzipCompress(rawJson)
-            } catch (_: Exception) {
-                rawJson   // fallback
-            }
-
-            userRef.child("backup_data").setValue(jsonStringToUpload).await()
-            backupPrefs.edit().putString("last_backup_hash", newHash).apply()
-            BackupSyncState.lastSyncTime = System.currentTimeMillis()
-            Log.d("Backup", "Auto backup success (compressed: ${jsonStringToUpload.length} bytes)")
+            val backupObj = generateBackupData(appContext, includeRoom = false)
+            uploadBackupJsonToCloud(appContext, userRef, backupObj)
         } catch (e: Exception) {
             Log.e("Backup", "Sync failed", e)
         } finally {
@@ -3734,16 +4741,56 @@ fun FaqScreen(onNavigateBack: () -> Unit) {
     )
 
     var expandedIndex by remember { mutableIntStateOf(-1) }
+    var searchActive by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredFaq = remember(searchQuery, faqList) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) faqList else faqList.filter { (question, answer) ->
+            question.lowercase().contains(q) || answer.lowercase().contains(q)
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("FAQ", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold) },
+                title = {
+                    if (searchActive) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it; expandedIndex = -1 },
+                            placeholder = { Text("Search FAQ...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text("FAQ", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold)
+                    }
+                },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) { Icon(TablerIcons.ArrowLeft, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground) }
+                    IconButton(onClick = {
+                        if (searchActive) {
+                            searchActive = false
+                            searchQuery = ""
+                        } else {
+                            onNavigateBack()
+                        }
+                    }) { Icon(TablerIcons.ArrowLeft, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground) }
                 },
                 actions = {
-                    IconButton(onClick = { /* TODO: Search feature */ }) { Icon(TablerIcons.Search, contentDescription = "Search", tint = iconTint) }
+                    IconButton(onClick = {
+                        if (searchActive) {
+                            searchQuery = ""
+                            searchActive = false
+                        } else {
+                            searchActive = true
+                        }
+                    }) {
+                        Icon(
+                            if (searchActive) TablerIcons.X else TablerIcons.Search,
+                            contentDescription = if (searchActive) "Close search" else "Search",
+                            tint = iconTint
+                        )
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
             )
@@ -3753,8 +4800,8 @@ fun FaqScreen(onNavigateBack: () -> Unit) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding)
         ) {
-            items(faqList.size) { index ->
-                val faq = faqList[index]
+            items(filteredFaq.size) { index ->
+                val faq = filteredFaq[index]
                 val isExpanded = expandedIndex == index
 
                 Column(

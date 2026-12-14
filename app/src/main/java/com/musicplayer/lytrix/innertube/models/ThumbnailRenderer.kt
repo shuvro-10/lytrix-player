@@ -47,16 +47,20 @@ data class ThumbnailRenderer(
             val raw = best?.normalizedUrl ?: thumbnail.thumbnails.lastOrNull()?.normalizedUrl ?: return null
             val url = if (raw.startsWith("//")) "https:$raw" else raw
             return when {
-                // Do not corrupt signed query parameters (podcast artworks, studio square thumbs)
+                // On i.ytimg.com/vi/... even ?sqp= thumbnails can safely step up from tiny variants to hq720.jpg
+                url.contains("ytimg.com") && url.contains("/vi/") -> {
+                    url.substringBefore("?")
+                        .replace("/default.jpg", "/hq720.jpg")
+                        .replace("/mqdefault.jpg", "/hq720.jpg")
+                        .replace("/hqdefault.jpg", "/hq720.jpg")
+                        .replace("/sddefault.jpg", "/maxresdefault.jpg")
+                }
+                // Do not corrupt signed query parameters on googleusercontent / ggpht artworks
                 url.contains("?sqp=") || url.contains("&rs=") -> url
                 url.contains("googleusercontent.com") || url.contains("ggpht.com") -> {
                     url
-                }
-                url.contains("ytimg.com") && url.contains("/vi/") -> {
-                    url.substringBefore("?")
-                        .replace("sddefault.jpg", "maxresdefault.jpg")
-                        .replace("hqdefault.jpg", "maxresdefault.jpg")
-                        .replace("default.jpg", "maxresdefault.jpg")
+                        .replace(Regex("=w\\d+-h\\d+"), "=w1080-h1080")
+                        .replace(Regex("=s\\d+(?=-|\\?|$)"), "=s1080")
                 }
                 else -> url
             }

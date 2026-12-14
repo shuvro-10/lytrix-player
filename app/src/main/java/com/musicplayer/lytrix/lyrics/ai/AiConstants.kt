@@ -61,9 +61,9 @@ CRITICAL RULES:
 
     val modelsByProvider = mapOf(
         "OpenRouter" to listOf(
-            "~google/gemini-flash-latest",
-            "~deepseek/deepseek-v4-flash-latest",
-            "~openai/gpt-mini-latest",
+            "google/gemini-flash-latest",
+            "deepseek/deepseek-v4-flash-latest",
+            "openai/gpt-mini-latest",
             "inception/mercury-2.5-preview",
             "meta/muse-spark-1.3",
             "z-ai/glm-5.3-flash",
@@ -160,7 +160,9 @@ CRITICAL RULES:
     fun getModel(context: Context): String {
         val provider = getProvider(context)
         val savedModel = getPrefs(context).getString(KEY_MODEL, "") ?: ""
-        if (savedModel.isNotBlank()) return savedModel
+        if (savedModel.isNotBlank()) {
+            return if (provider == "OpenRouter" && savedModel.startsWith("~")) savedModel.removePrefix("~") else savedModel
+        }
         val defaultList = modelsByProvider[provider]
         return defaultList?.firstOrNull() ?: DEFAULT_MODEL
     }

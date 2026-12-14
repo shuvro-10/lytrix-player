@@ -1,0 +1,46 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Lytrix stylized L silhouette -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.35,2.13C10.84,2.16 11.59,2.59 11.72,3.02C11.85,3.46 11.32,4.18 11.14,4.76C10.95,5.33 10.79,5.90 10.62,6.49C10.45,7.08 10.29,7.70 10.14,8.30C9.98,8.90 9.83,9.52 9.69,10.11C9.56,10.70 9.42,11.24 9.32,11.84C9.22,12.45 9.05,13.13 9.09,13.73C9.13,14.34 9.24,15.01 9.57,15.46C9.89,15.92 10.50,16.31 11.06,16.45C11.61,16.59 12.28,16.42 12.87,16.31C13.46,16.20 14.01,15.96 14.60,15.78C15.19,15.59 15.82,15.37 16.41,15.20C17.00,15.04 17.55,14.81 18.14,14.79C18.73,14.77 19.56,14.74 19.93,15.07C20.30,15.41 20.42,16.26 20.35,16.80C20.27,17.35 19.91,18.01 19.47,18.34C19.04,18.68 18.34,18.80 17.75,18.82C17.16,18.83 16.54,18.52 15.94,18.44C15.33,18.36 14.73,18.30 14.13,18.32C13.52,18.34 12.92,18.43 12.31,18.55C11.71,18.68 11.08,18.86 10.50,19.08C9.93,19.29 9.39,19.59 8.85,19.87C8.31,20.15 7.84,20.56 7.28,20.76C6.71,20.96 6.01,21.18 5.46,21.06C4.91,20.94 4.27,20.49 3.97,20.03C3.67,19.57 3.61,18.88 3.67,18.30C3.73,17.72 4.11,17.13 4.33,16.57C4.55,16.00 4.80,15.49 4.99,14.91C5.18,14.34 5.34,13.71 5.46,13.10C5.59,12.50 5.66,11.90 5.75,11.29C5.83,10.69 5.91,10.08 5.99,9.48C6.07,8.88 6.12,8.27 6.22,7.67C6.33,7.07 6.41,6.44 6.62,5.86C6.82,5.28 7.09,4.70 7.45,4.20C7.81,3.71 8.29,3.21 8.77,2.87C9.25,2.52 9.86,2.10 10.35,2.13Z" />
+    <!-- Center orb -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11.05,11.13 A1.93,1.93 0 1,0 14.91,11.13 A1.93,1.93 0 1,0 11.05,11.13 Z" />
+    <!-- Upper-right sound wave arcs -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="0.58"
+        android:strokeLineCap="round"
+        android:pathData="M12.98,4.14 A6.99,6.99 0 0,1 19.46,13.75" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="0.58"
+        android:strokeLineCap="round"
+        android:pathData="M12.59,5.53 A5.61,5.61 0 0,1 18.10,13.41" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="0.58"
+        android:strokeLineCap="round"
+        android:pathData="M12.07,6.85 A4.38,4.38 0 0,1 17.24,12.16" />
+    <!-- Lower subtle resonance arcs -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="0.48"
+        android:strokeLineCap="round"
+        android:pathData="M14.12,20.61 A9.55,9.55 0 0,1 9.88,20.17" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="0.48"
+        android:strokeLineCap="round"
+        android:pathData="M16.07,21.22 A10.55,10.55 0 0,1 9.72,21.17" />
+</vector>

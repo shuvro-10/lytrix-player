@@ -136,6 +136,7 @@ fun playUnifiedMediaEpisode(
             duration = MediaHubRepository.formatMinutes(episode.audio_length_sec),
             thumbnailUrl = episode.image.orEmpty(),
         )
+        viewModel.saveToContinueListening(episode, mediaCategory == "AUDIOBOOK")
         viewModel.playLytrixSongWithAd(ytItem, context, channelId = episode.channelId, mediaType = mediaCategory)
     } else if (audio.isNotBlank()) {
         val mp3Queue = queue.filter { !it.audio.orEmpty().startsWith("yt:") && !it.audio.isNullOrBlank() }
@@ -843,12 +844,16 @@ fun MetroMediaHubCollectionOverlay(
                         icon = Icons.Default.PlaylistPlay,
                         text = "Play next",
                         onClick = {
+                            val rawAudio = menuEp.audio.orEmpty()
+                            val cleanUrl = if (rawAudio.startsWith("yt:")) {
+                                "https://www.youtube.com/watch?v=${rawAudio.removePrefix("yt:").trim()}"
+                            } else rawAudio
                             val fakeSong = JioSaavnSong(
                                 id = menuEp.id,
                                 name = menuEp.title_original ?: "Episode",
                                 artist = menuEp.podcast?.publisher_original ?: author,
                                 imageUrl = menuEp.image ?: cover,
-                                downloadUrl = menuEp.audio ?: "",
+                                downloadUrl = cleanUrl,
                                 albumName = if (isAudiobook) "Audiobook" else "Podcast"
                             )
                             viewModel.playNextOnline(context, fakeSong)

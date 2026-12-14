@@ -24,8 +24,18 @@ object LyricsTranslationHelper {
     private val translationCache = ConcurrentHashMap<String, List<String>>()
     private var translationJob: Job? = null
 
-    private fun getCacheKey(songTitle: String, songArtist: String, lang: String, mode: String): String {
+    private fun baseCacheKey(songTitle: String, songArtist: String, lang: String, mode: String): String {
         return "${songTitle.trim().lowercase()}_${songArtist.trim().lowercase()}_${lang}_${mode}"
+    }
+
+    private fun getCacheKey(
+        songTitle: String,
+        songArtist: String,
+        lang: String,
+        mode: String,
+        linesHash: Int = 0
+    ): String {
+        return "${baseCacheKey(songTitle, songArtist, lang, mode)}_$linesHash"
     }
 
     fun getCachedTranslations(
@@ -33,9 +43,13 @@ object LyricsTranslationHelper {
         songArtist: String,
         context: Context,
         targetLang: String = AiConstants.getTranslateLanguage(context),
-        mode: String = AiConstants.getTranslateMode(context)
+        mode: String = AiConstants.getTranslateMode(context),
+        sourceLinesHash: Int = 0
     ): List<String>? {
-        val cacheKey = getCacheKey(songTitle, songArtist, targetLang, mode)
+        val prefs = context.getSharedPreferences("lyrics_translation_cache", Context.MODE_PRIVATE)
+        val baseKey = baseCacheKey(songTitle, songArtist, targetLang, mode)
+        val resolvedHash = if (sourceLinesHash != 0) sourceLinesHash else prefs.getInt("${baseKey}_last_hash", 0)
+        val cacheKey = getCacheKey(songTitle, songArtist, targetLang, mode, resolvedHash)
         val inMem = translationCache[cacheKey]
         if (inMem != null && inMem.isNotEmpty()) {
             _hasActiveTranslations.value = true
@@ -43,7 +57,6 @@ object LyricsTranslationHelper {
         }
 
         // Check sharedPreferences
-        val prefs = context.getSharedPreferences("lyrics_translation_cache", Context.MODE_PRIVATE)
         val savedLang = prefs.getString("${cacheKey}_lang", null)
         val savedMode = prefs.getString("${cacheKey}_mode", null)
 
@@ -67,9 +80,11 @@ object LyricsTranslationHelper {
         translations: List<String>,
         context: Context,
         targetLang: String = AiConstants.getTranslateLanguage(context),
-        mode: String = AiConstants.getTranslateMode(context)
+        mode: String = AiConstants.getTranslateMode(context),
+        sourceLinesHash: Int = 0
     ) {
-        val cacheKey = getCacheKey(songTitle, songArtist, targetLang, mode)
+        val baseKey = baseCacheKey(songTitle, songArtist, targetLang, mode)
+        val cacheKey = getCacheKey(songTitle, songArtist, targetLang, mode, sourceLinesHash)
         translationCache[cacheKey] = translations
 
         val prefs = context.getSharedPreferences("lyrics_translation_cache", Context.MODE_PRIVATE)
@@ -77,6 +92,7 @@ object LyricsTranslationHelper {
             .putString("${cacheKey}_data", translations.joinToString("\n"))
             .putString("${cacheKey}_lang", targetLang)
             .putString("${cacheKey}_mode", mode)
+            .putInt("${baseKey}_last_hash", sourceLinesHash)
             .apply()
 
         _hasActiveTranslations.value = true
@@ -89,14 +105,17 @@ object LyricsTranslationHelper {
     ) {
         val targetLang = AiConstants.getTranslateLanguage(context)
         val mode = AiConstants.getTranslateMode(context)
-        val cacheKey = getCacheKey(songTitle, songArtist, targetLang, mode)
+        val baseKey = baseCacheKey(songTitle, songArtist, targetLang, mode)
+        val prefs = context.getSharedPreferences("lyrics_translation_cache", Context.MODE_PRIVATE)
+        val lastHash = prefs.getInt("${baseKey}_last_hash", 0)
+        val cacheKey = getCacheKey(songTitle, songArtist, targetLang, mode, lastHash)
 
         translationCache.remove(cacheKey)
-        val prefs = context.getSharedPreferences("lyrics_translation_cache", Context.MODE_PRIVATE)
         prefs.edit()
             .remove("${cacheKey}_data")
             .remove("${cacheKey}_lang")
             .remove("${cacheKey}_mode")
+            .remove("${baseKey}_last_hash")
             .apply()
 
         _hasActiveTranslations.value = false
@@ -131,10 +150,11 @@ object LyricsTranslationHelper {
         val targetLanguage = AiConstants.getTranslateLanguage(context)
         val mode = AiConstants.getTranslateMode(context)
         val fullLangName = AiConstants.LanguageCodeToName[targetLanguage] ?: targetLanguage
+        val linesHash = lines.joinToString("\n").hashCode()
 
-        // Check cache first
-        val cached = getCachedTranslations(songTitle, songArtist, context, targetLanguage, mode)
-        if (cached != null && cached.size >= lines.size) {
+        // Check cache first (match source lyrics hash + exact line count)
+        val cached = getCachedTranslations(songTitle, songArtist, context, targetLanguage, mode, linesHash)
+        if (cached != null && cached.size == lines.size) {
             _status.value = TranslationStatus.Success
             onSuccess(cached)
             return
@@ -176,7 +196,7 @@ object LyricsTranslationHelper {
                 withContext(Dispatchers.Main) {
                     result.fold(
                         onSuccess = { translatedLines ->
-                            saveTranslations(songTitle, songArtist, translatedLines, context, targetLanguage, mode)
+                            saveTranslations(songTitle, songArtist, translatedLines, context, targetLanguage, mode, linesHash)
                             _status.value = TranslationStatus.Success
                             onSuccess(translatedLines)
                         },

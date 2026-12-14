@@ -587,8 +587,6 @@ fun NowPlayingMediaStage(
             duration = duration,
             onSeek = { pos ->
                 onSeek(pos)
-                val mappedSeek = viewModel.mapAudioToVideoPosition(song.id.toString(), pos)
-                exoPlayer?.seekTo(mappedSeek)
                 viewModel.forceSyncToFirebase()
             },
             onPlayPause = {
@@ -618,7 +616,7 @@ fun NowPlayingMediaStage(
             if (exoPlayer != null) {
                 val is16by9 = viewModel.isSong16by9(song)
                 if (is16by9) {
-                    LaunchedEffect(Unit) {
+                    LaunchedEffect(song.id, exoPlayer, is16by9) {
                         exoPlayer.volume = 0f
                         val mappedPos = viewModel.mapAudioToVideoPosition(song.id.toString(), currentPosition)
                         exoPlayer.seekTo(mappedPos)
@@ -1150,8 +1148,6 @@ fun NowPlayingLandscapeVideoFullScreen(
         duration = duration,
         onSeek = { seekPos ->
             onSeek(seekPos)
-            val mapped = viewModel.mapAudioToVideoPosition(song.id.toString(), seekPos)
-            exoPlayer?.seekTo(mapped)
             viewModel.forceSyncToFirebase()
         },
         onPlayPause = {
@@ -1316,8 +1312,6 @@ fun NowPlayingLandscapeVideoFullScreen(
                                 scrubbingFraction?.let { frac ->
                                     val target = (frac * safeDuration).toLong()
                                     onSeek(target)
-                                    val mapped = viewModel.mapAudioToVideoPosition(song.id.toString(), target)
-                                    exoPlayer?.seekTo(mapped)
                                     viewModel.forceSyncToFirebase()
                                 }
                             }

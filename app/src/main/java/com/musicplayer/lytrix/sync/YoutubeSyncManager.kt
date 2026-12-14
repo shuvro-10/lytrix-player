@@ -22,9 +22,9 @@ object YoutubeSyncManager {
     
     suspend fun clearYtmSyncData(context: Context) = withContext(Dispatchers.IO) {
         clearCategory(context, "online_liked_songs", "song_data_")
-        clearPlaylistsOrAlbums(context, "online_playlists_meta")
-        clearPlaylistsOrAlbums(context, "online_albums_meta")
-        clearPlaylistsOrAlbums(context, "online_podcasts_meta")
+        clearPlaylistsOrAlbums(context, "online_playlists_meta", "Playlist")
+        clearPlaylistsOrAlbums(context, "online_albums_meta", "Album")
+        clearPlaylistsOrAlbums(context, "online_podcasts_meta", "Podcast")
         clearCategory(context, "subscribed_artists_prefs", "artist_data_")
     }
 
@@ -121,36 +121,37 @@ object YoutubeSyncManager {
         editor.apply()
     }
 
-    private fun clearPlaylistsOrAlbums(context: Context, metaPrefsName: String) {
+    private fun clearPlaylistsOrAlbums(context: Context, metaPrefsName: String, sourceType: String) {
         val metaPrefs = context.getSharedPreferences(metaPrefsName, Context.MODE_PRIVATE)
         val coverPrefs = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE)
         val timePrefs = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE)
         val sourcePrefs = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
         val idPrefs = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE)
-        
+
+        val expectedPrefix = "$sourceType • YouTube Sync"
         val names = metaPrefs.getStringSet("names", emptySet()) ?: emptySet()
-        val toRemove = names.filter { name -> sourcePrefs.getString(name, "")?.contains("YouTube Sync") == true }
-        
+        val toRemove = names.filter { name -> sourcePrefs.getString(name, "")?.startsWith(expectedPrefix) == true }
+
         if (toRemove.isNotEmpty()) {
             val metaEditor = metaPrefs.edit()
             val coverEditor = coverPrefs.edit()
             val timeEditor = timePrefs.edit()
             val sourceEditor = sourcePrefs.edit()
             val idEditor = idPrefs.edit()
-            
-            val newNames = mutableSetOf<String>().apply { addAll(names); removeAll(toRemove) }
+
+            val newNames = mutableSetOf<String>().apply { addAll(names); removeAll(toRemove.toSet()) }
             metaEditor.putStringSet("names", newNames)
-            
+
+            val prefix = if (metaPrefsName == "online_albums_meta") "online_album_" else if (metaPrefsName == "online_podcasts_meta") "online_podcast_" else "online_pl_"
             toRemove.forEach { name ->
                 coverEditor.remove(name)
                 timeEditor.remove(name)
                 sourceEditor.remove(name)
                 idEditor.remove(name)
                 metaEditor.remove("count_$name")
-                val prefix = if (metaPrefsName == "online_albums_meta") "online_album_" else if (metaPrefsName == "online_podcasts_meta") "online_podcast_" else "online_pl_"
                 context.getSharedPreferences("$prefix$name", Context.MODE_PRIVATE).edit().clear().apply()
             }
-            
+
             metaEditor.apply()
             coverEditor.apply()
             timeEditor.apply()
@@ -162,84 +163,107 @@ object YoutubeSyncManager {
     private suspend fun syncPlaylistsOrAlbums(context: Context, browseId: String, metaPrefsName: String, sourceType: String) {
         val response = com.musicplayer.lytrix.innertube.YouTube.library(browseId).completed().getOrNull() ?: return
         val items = response.items.mapNotNull { extractMetadata(it) }
-        
-        clearPlaylistsOrAlbums(context, metaPrefsName)
-        
+
         val metaPrefs = context.getSharedPreferences(metaPrefsName, Context.MODE_PRIVATE)
         val coverPrefs = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE)
         val timePrefs = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE)
         val sourcePrefs = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
         val idPrefs = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE)
-        
+
         val metaEditor = metaPrefs.edit()
         val coverEditor = coverPrefs.edit()
         val timeEditor = timePrefs.edit()
         val sourceEditor = sourcePrefs.edit()
         val idEditor = idPrefs.edit()
-        
+
         val names = metaPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-        
+        val expectedSourcePrefix = "$sourceType • YouTube Sync"
+        val syncedNames = mutableSetOf<String>()
+
         items.forEach { track ->
-            val name = track["title"]!! 
+            val name = track["title"]!!.replace('/', '_')
             val id = track["id"]!!
-            if (!names.contains(name)) {
-                names.add(name)
-                coverEditor.putString(name, track["thumbnail"])
-                timeEditor.putLong(name, System.currentTimeMillis())
-                sourceEditor.putString(name, "$sourceType • YouTube Sync")
-                idEditor.putString(name, id)
-                
-                var finalCount = 0
-                try {
-                    val songs = when {
-                        sourceType == "Album" -> com.musicplayer.lytrix.innertube.YouTube.album(id).getOrNull()?.songs
-                        sourceType == "Podcast" -> {
-                            val podPage = com.musicplayer.lytrix.innertube.YouTube.podcast(id).getOrNull()
-                            if (podPage != null && podPage.episodes.isNotEmpty()) {
-                                podPage.episodes.map { ep ->
-                                    com.musicplayer.lytrix.innertube.models.SongItem(
-                                        id = ep.id,
-                                        title = ep.title,
-                                        artists = listOfNotNull(ep.author ?: ep.podcast?.let { com.musicplayer.lytrix.innertube.models.Artist(it.name, it.id) }),
-                                        album = null,
-                                        duration = ep.duration,
-                                        thumbnail = ep.thumbnail
-                                    )
-                                }
-                            } else {
-                                com.musicplayer.lytrix.innertube.YouTube.playlist(id).completed().getOrNull()?.songs
+            val existingSource = sourcePrefs.getString(name, "").orEmpty()
+            val isOwnedByOtherManualEntry =
+                names.contains(name) &&
+                    existingSource.isNotBlank() &&
+                    !existingSource.startsWith(expectedSourcePrefix)
+            if (isOwnedByOtherManualEntry) return@forEach
+
+            syncedNames.add(name)
+            names.add(name)
+            coverEditor.putString(name, track["thumbnail"])
+            timeEditor.putLong(name, System.currentTimeMillis())
+            sourceEditor.putString(name, expectedSourcePrefix)
+            idEditor.putString(name, id)
+
+            var finalCount = metaPrefs.getInt("count_$name", 0)
+            try {
+                val songs = when {
+                    sourceType == "Album" -> com.musicplayer.lytrix.innertube.YouTube.album(id).getOrNull()?.songs
+                    sourceType == "Podcast" -> {
+                        val podPage = com.musicplayer.lytrix.innertube.YouTube.podcast(id).getOrNull()
+                        if (podPage != null && podPage.episodes.isNotEmpty()) {
+                            podPage.episodes.map { ep ->
+                                com.musicplayer.lytrix.innertube.models.SongItem(
+                                    id = ep.id,
+                                    title = ep.title,
+                                    artists = listOfNotNull(ep.author ?: ep.podcast?.let { com.musicplayer.lytrix.innertube.models.Artist(it.name, it.id) }),
+                                    album = null,
+                                    duration = ep.duration,
+                                    thumbnail = ep.thumbnail
+                                )
                             }
+                        } else {
+                            com.musicplayer.lytrix.innertube.YouTube.playlist(id).completed().getOrNull()?.songs
                         }
-                        else -> com.musicplayer.lytrix.innertube.YouTube.playlist(id).completed().getOrNull()?.songs
-                    }?.mapNotNull { item ->
-                        val jsonObj = org.json.JSONObject()
-                        jsonObj.put("id", item.id)
-                        jsonObj.put("name", item.title)
-                        jsonObj.put("artist", item.artists?.joinToString(", ") { it.name } ?: "")
-                        jsonObj.put("imageUrl", item.thumbnail ?: track["thumbnail"])
-                        jsonObj.put("downloadUrl", "")
-                        jsonObj.put("setVideoId", item.setVideoId ?: "")
-                        jsonObj.put("isYtmSync", true)
-                        jsonObj.toString()
                     }
-                    if (songs != null) {
-                        finalCount = songs.size
-                        val prefix = if (sourceType == "Album") "online_album_" else if (sourceType == "Podcast") "online_podcast_" else "online_pl_"
-                        val plSongsPrefs = context.getSharedPreferences("$prefix$name", Context.MODE_PRIVATE)
-                        val plEditor = plSongsPrefs.edit()
-                        plEditor.clear()
-                        songs.forEach { songJson ->
-                            val parsed = org.json.JSONObject(songJson)
-                            plEditor.putString("song_${parsed.getString("id")}", songJson)
-                        }
-                        plEditor.apply()
+                    else -> com.musicplayer.lytrix.innertube.YouTube.playlist(id).completed().getOrNull()?.songs
+                }?.mapNotNull { item ->
+                    val jsonObj = org.json.JSONObject()
+                    jsonObj.put("id", item.id)
+                    jsonObj.put("name", item.title)
+                    jsonObj.put("artist", item.artists?.joinToString(", ") { it.name } ?: "")
+                    jsonObj.put("imageUrl", item.thumbnail ?: track["thumbnail"])
+                    jsonObj.put("downloadUrl", "")
+                    jsonObj.put("setVideoId", item.setVideoId ?: "")
+                    jsonObj.put("isYtmSync", true)
+                    jsonObj.toString()
+                }
+                if (songs != null) {
+                    finalCount = songs.size
+                    val prefix = if (sourceType == "Album") "online_album_" else if (sourceType == "Podcast") "online_podcast_" else "online_pl_"
+                    val plSongsPrefs = context.getSharedPreferences("$prefix$name", Context.MODE_PRIVATE)
+                    val plEditor = plSongsPrefs.edit()
+                    plEditor.clear()
+                    songs.forEach { songJson ->
+                        val parsed = org.json.JSONObject(songJson)
+                        plEditor.putString("song_${parsed.getString("id")}", songJson)
                     }
-                } catch (e: Exception) {}
-                
-                metaEditor.putInt("count_$name", finalCount)
+                    plEditor.apply()
+                }
+            } catch (_: Exception) {}
+
+            metaEditor.putInt("count_$name", finalCount)
+        }
+
+        // Remove stale entries only for this sourceType that are no longer on YouTube
+        val toRemove = names.filter { name ->
+            name !in syncedNames && sourcePrefs.getString(name, "")?.startsWith(expectedSourcePrefix) == true
+        }
+        if (toRemove.isNotEmpty()) {
+            names.removeAll(toRemove.toSet())
+            val prefix = if (metaPrefsName == "online_albums_meta") "online_album_" else if (metaPrefsName == "online_podcasts_meta") "online_podcast_" else "online_pl_"
+            toRemove.forEach { staleName ->
+                coverEditor.remove(staleName)
+                timeEditor.remove(staleName)
+                sourceEditor.remove(staleName)
+                idEditor.remove(staleName)
+                metaEditor.remove("count_$staleName")
+                context.getSharedPreferences("$prefix$staleName", Context.MODE_PRIVATE).edit().clear().apply()
             }
         }
-        
+
         metaEditor.putStringSet("names", names)
         metaEditor.apply()
         coverEditor.apply()

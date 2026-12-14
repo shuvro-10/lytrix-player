@@ -1,6 +1,8 @@
 package com.musicplayer.lytrix.lyrics.ai
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -33,6 +35,7 @@ object OpenRouterService {
 
         val lineCount = text.lines().size
         val effectiveUrl = baseUrl.ifBlank { AiConstants.DEFAULT_BASE_URL }
+        val isAnthropic = effectiveUrl.contains("api.anthropic.com", ignoreCase = true)
 
         val requestJson = buildTranslationRequest(
             text = text,
@@ -40,7 +43,8 @@ object OpenRouterService {
             model = model.ifBlank { AiConstants.DEFAULT_MODEL },
             mode = mode,
             customSystemPrompt = customSystemPrompt,
-            lineCount = lineCount
+            lineCount = lineCount,
+            isAnthropic = isAnthropic
         )
 
         var lastException: Exception? = null
@@ -54,19 +58,27 @@ object OpenRouterService {
                     .addHeader("X-Title", "Lytrix Player")
 
                 if (apiKey.isNotBlank()) {
-                    requestBuilder.addHeader("Authorization", "Bearer ${apiKey.trim()}")
+                    if (isAnthropic) {
+                        requestBuilder
+                            .addHeader("x-api-key", apiKey.trim())
+                            .addHeader("anthropic-version", "2023-06-01")
+                    } else {
+                        requestBuilder.addHeader("Authorization", "Bearer ${apiKey.trim()}")
+                    }
                 }
 
                 val request = requestBuilder
                     .post(requestJson.toString().toRequestBody(jsonMediaType))
                     .build()
 
+                var retryServerError = false
                 client.newCall(request).execute().use { response ->
                     val responseBody = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         val errorMsg = parseErrorMessage(responseBody, response.code, response.message)
                         if (response.code >= 500 && attempt < maxRetries) {
                             lastException = Exception(errorMsg)
+                            retryServerError = true
                             return@use
                         }
                         return@withContext Result.failure(Exception("Translation failed: $errorMsg"))
@@ -87,6 +99,11 @@ object OpenRouterService {
                         return@withContext Result.failure(Exception("Could not parse translation output"))
                     }
                 }
+                if (retryServerError) {
+                    delay(1000L * (attempt + 1))
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 lastException = e
                 if (attempt >= maxRetries) break
@@ -102,7 +119,8 @@ object OpenRouterService {
         model: String,
         mode: String,
         customSystemPrompt: String,
-        lineCount: Int
+        lineCount: Int,
+        isAnthropic: Boolean = false
     ): JSONObject {
         val systemPrompt = customSystemPrompt.takeIf { it.isNotBlank() }
             ?.replace("{lineCount}", lineCount.toString())
@@ -144,24 +162,34 @@ Output MUST be a JSON object {"lines": [...]} with EXACTLY $lineCount strings.""
         json.put("model", model)
 
         val messages = JSONArray()
+        if (isAnthropic) {
+            json.put("max_tokens", 4096)
+            json.put("system", systemPrompt)
+            val userMsg = JSONObject()
+            userMsg.put("role", "user")
+            userMsg.put("content", userPrompt)
+            messages.put(userMsg)
+            json.put("messages", messages)
+            json.put("temperature", 0.3)
+        } else {
+            val sysMsg = JSONObject()
+            sysMsg.put("role", "system")
+            sysMsg.put("content", systemPrompt)
+            messages.put(sysMsg)
 
-        val sysMsg = JSONObject()
-        sysMsg.put("role", "system")
-        sysMsg.put("content", systemPrompt)
-        messages.put(sysMsg)
+            val userMsg = JSONObject()
+            userMsg.put("role", "user")
+            userMsg.put("content", userPrompt)
+            messages.put(userMsg)
 
-        val userMsg = JSONObject()
-        userMsg.put("role", "user")
-        userMsg.put("content", userPrompt)
-        messages.put(userMsg)
+            json.put("messages", messages)
+            json.put("temperature", 0.3)
 
-        json.put("messages", messages)
-        json.put("temperature", 0.3)
-
-        // Request JSON object format if supported
-        val responseFormat = JSONObject()
-        responseFormat.put("type", "json_object")
-        json.put("response_format", responseFormat)
+            // Request JSON object format if supported
+            val responseFormat = JSONObject()
+            responseFormat.put("type", "json_object")
+            json.put("response_format", responseFormat)
+        }
 
         return json
     }
@@ -172,9 +200,17 @@ Output MUST be a JSON object {"lines": [...]} with EXACTLY $lineCount strings.""
             val choices = root.optJSONArray("choices")
             if (choices != null && choices.length() > 0) {
                 val firstChoice = choices.getJSONObject(0)
-                val message = firstChoice.optJSONObject("message")
-                message?.optString("content")
-            } else null
+                val message = firstChoice.optJSONObject("message") ?: return null
+                if (message.isNull("content")) return null
+                message.optString("content", "").takeIf { it.isNotBlank() }
+            } else {
+                val contentArr = root.optJSONArray("content")
+                if (contentArr != null && contentArr.length() > 0) {
+                    val firstBlock = contentArr.getJSONObject(0)
+                    if (firstBlock.isNull("text")) return null
+                    firstBlock.optString("text", "").takeIf { it.isNotBlank() }
+                } else null
+            }
         } catch (e: Exception) {
             null
         }

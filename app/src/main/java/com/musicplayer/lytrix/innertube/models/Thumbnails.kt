@@ -21,6 +21,12 @@ data class Thumbnail(
     // 🔥 এই একটা ম্যাজিক ফাংশন পুরো অ্যাপের সব ছবিকে 1080p HD করে দেবে!
     val normalizedUrl: String get() {
         val base = if (url.startsWith("//")) "https:$url" else url
+        if (base.contains("ytimg.com") && base.contains("/vi/") && base.contains("?sqp=")) {
+            return base.substringBefore("?")
+                .replace("/default.jpg", "/hq720.jpg")
+                .replace("/mqdefault.jpg", "/hq720.jpg")
+                .replace("/hqdefault.jpg", "/hq720.jpg")
+        }
         if (base.contains("?sqp=") || base.contains("&rs=")) return base
         if (base.contains("googleusercontent.com") || base.contains("ggpht.com")) {
             return if (base.contains("=w") && base.contains("-h")) {

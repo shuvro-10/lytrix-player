@@ -231,8 +231,9 @@ object NewReleaseChecker {
             if (artistId.startsWith("UC")) {
                 val rssCutoffMs = nowMs - 30L * 24L * 60L * 60L * 1000L
                 val rssEntries = fetchRssEntries(artistId, artistDisplayName, nowMs)
+                val useRssAsFallback = discoveredForArtist.isEmpty()
                 rssEntries.forEach { entry ->
-                    val eligibleRss = discoveredForArtist.isEmpty() && entry.discoveredAtMs >= rssCutoffMs
+                    val eligibleRss = useRssAsFallback && entry.discoveredAtMs >= rssCutoffMs
                     discoveredForArtist.add(entry.copy(discoveredAtMs = nowMs) to eligibleRss)
                 }
             }
@@ -343,7 +344,7 @@ object NewReleaseChecker {
         val body = releases.take(3).joinToString(" • ") { "${it.title} (${it.artistName})" }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_lytrix)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

@@ -44,6 +44,13 @@ object SpotifyRepository {
         // 1. Sync GQL Hashes
         SpotifyHashSync.sync(context)
 
+        // 1b. Refresh Spotify profile name/avatar if available
+        try {
+            fetchAndSaveUserProfile(context)
+        } catch (e: Exception) {
+            Timber.w(e, "SpotifyRepository: sync profile failed: ${e.message}")
+        }
+
         // 2. Fetch Liked Songs via GQL
         try {
             fetchLikedSongs(context)
@@ -108,7 +115,7 @@ object SpotifyRepository {
                 val id = playlistUri.substringAfterLast(":")
                 if (id.isBlank()) continue
 
-                val name = data.optString("name", "Spotify Playlist")
+                val name = data.optString("name", "Spotify Playlist").replace('/', '_')
                 val imagesItems = data.optJSONObject("images")?.optJSONArray("items")
                 var cover = ""
                 if (imagesItems != null && imagesItems.length() > 0) {
@@ -176,7 +183,8 @@ object SpotifyRepository {
             val totalCount = content?.optInt("totalCount", 0) ?: 0
             val items = content?.optJSONArray("items") ?: return@withContext emptyList()
 
-            val songPrefs = context.getSharedPreferences("online_pl_$playlistName", Context.MODE_PRIVATE)
+            val safePlaylistName = playlistName.replace('/', '_')
+            val songPrefs = context.getSharedPreferences("online_pl_$safePlaylistName", Context.MODE_PRIVATE)
             val editor = songPrefs.edit()
             editor.clear()
 
@@ -202,9 +210,9 @@ object SpotifyRepository {
             val finalTrackCount = if (totalCount > 0) totalCount else songs.size
             if (finalTrackCount > 0) {
                 val plMeta = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
-                plMeta.edit().putInt("count_$playlistName", finalTrackCount).apply()
+                plMeta.edit().putInt("count_$safePlaylistName", finalTrackCount).apply()
             }
-            markPlaylistSyncedInSession(playlistName)
+            markPlaylistSyncedInSession(safePlaylistName)
             Timber.d("SpotifyRepository: fetched ${songs.size} tracks for playlist $playlistName (total: $totalCount)")
         } catch (e: Exception) {
             Timber.e(e, "SpotifyRepository: failed to parse GQL playlist tracks: ${e.message}")
@@ -506,5 +514,62 @@ object SpotifyRepository {
             }
         }
         return null
+    }
+
+    /**
+     * Fetches Spotify profile (name + avatar) via Pathfinder GQL 'profileAttributes' first,
+     * falling back to /v1/me if needed, and updates SpotifyPreferencesManager.
+     */
+    suspend fun fetchAndSaveUserProfile(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val token = SpotifyAuth.ensureValidToken(context) ?: return@withContext false
+        var name = ""
+        var avatar = ""
+        var id = ""
+        var product = ""
+
+        val gql = executeGql(token, "profileAttributes", JSONObject())
+        val profile = gql?.optJSONObject("data")?.optJSONObject("me")?.optJSONObject("profile")
+        if (profile != null) {
+            name = profile.optString("name", "").trim()
+            id = profile.optString("username", "").trim()
+            val sources = profile.optJSONObject("avatar")?.optJSONArray("sources")
+            if (sources != null && sources.length() > 0) {
+                var bestUrl = ""
+                var bestArea = -1L
+                for (i in 0 until sources.length()) {
+                    val src = sources.optJSONObject(i) ?: continue
+                    val u = src.optString("url", "")
+                    val area = src.optLong("width", 0L) * src.optLong("height", 0L)
+                    if (u.isNotBlank() && area >= bestArea) {
+                        bestArea = area
+                        bestUrl = u
+                    }
+                }
+                avatar = bestUrl
+            }
+        }
+
+        if (name.isBlank() || avatar.isBlank()) {
+            SpotifyAuth.fetchUserProfile(token).onSuccess { user ->
+                if (name.isBlank()) name = (user.displayName ?: user.id).trim()
+                if (id.isBlank()) id = user.id.trim()
+                if (avatar.isBlank()) {
+                    avatar = user.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url
+                        ?: user.images.firstOrNull()?.url.orEmpty()
+                }
+                if (product.isBlank()) product = user.product.orEmpty()
+            }
+        }
+
+        if (name.isNotBlank() || avatar.isNotBlank() || id.isNotBlank()) {
+            SpotifyPreferencesManager.getInstance(context).updateProfile(
+                name = name,
+                avatar = avatar,
+                id = id,
+                product = product,
+            )
+            return@withContext true
+        }
+        false
     }
 }

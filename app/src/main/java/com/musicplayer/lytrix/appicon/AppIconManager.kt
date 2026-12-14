@@ -16,82 +16,114 @@ data class AppIconOption(
     val previewBg: Color,
     val previewFg: Color,
     @DrawableRes val previewDrawableRes: Int,
+    val launcherIconRes: Int,
     val isDefault: Boolean = false
 )
 
 /**
- * Lytrix-inspired dynamic launcher icon switcher backed by `<activity-alias>` components
+ * Dynamic launcher & widget icon switcher backed by `<activity-alias>` components
  * in `AndroidManifest.xml`.
  */
 object AppIconManager {
     private const val PREF_NAME = "app_preferences"
     private const val KEY_SELECTED_ICON_ID = "selected_app_icon_id"
+    private val LEGACY_ALIAS_NAMES = listOf(
+        "com.musicplayer.lytrix.launcher.NeonIconAlias",
+        "com.musicplayer.lytrix.launcher.MonoIconAlias",
+        "com.musicplayer.lytrix.launcher.VinylIconAlias",
+        "com.musicplayer.lytrix.launcher.SakuraIconAlias",
+        "com.musicplayer.lytrix.launcher.WinterIconAlias",
+    )
 
     val options: List<AppIconOption> = listOf(
         AppIconOption(
-            id = "default",
-            title = "Lytrix Classic",
-            subtitle = "Signature adaptive icon",
+            id = "winter",
+            title = "Winter Edition",
+            subtitle = "Frosty snow season default",
             aliasClassName = "com.musicplayer.lytrix.launcher.DefaultIconAlias",
-            previewBg = Color(0xFF1F2B24),
-            previewFg = Color(0xFF3DDC84),
-            previewDrawableRes = R.mipmap.ic_launcher,
+            previewBg = Color(0xFF071A43),
+            previewFg = Color(0xFF60A5FA),
+            previewDrawableRes = R.drawable.ic_icon_winter_preview,
+            launcherIconRes = R.mipmap.ic_launcher_winter,
             isDefault = true
         ),
         AppIconOption(
-            id = "neon",
-            title = "Neon Pulse",
-            subtitle = "Electric cyberpunk wave",
-            aliasClassName = "com.musicplayer.lytrix.launcher.NeonIconAlias",
-            previewBg = Color(0xFF0E0B26),
-            previewFg = Color(0xFF00E5FF),
-            previewDrawableRes = R.drawable.ic_icon_neon_fg
+            id = "default",
+            title = "Lytrix Classic",
+            subtitle = "Original signature logo",
+            aliasClassName = "com.musicplayer.lytrix.launcher.ClassicIconAlias",
+            previewBg = Color(0xFF141824),
+            previewFg = Color(0xFF3DDC84),
+            previewDrawableRes = R.drawable.ic_icon_classic_preview,
+            launcherIconRes = R.mipmap.ic_launcher
         ),
         AppIconOption(
-            id = "mono",
-            title = "Obsidian Mono",
-            subtitle = "Clean monochrome stealth",
-            aliasClassName = "com.musicplayer.lytrix.launcher.MonoIconAlias",
-            previewBg = Color(0xFF111114),
-            previewFg = Color(0xFFF5F5F7),
-            previewDrawableRes = R.drawable.ic_icon_mono_fg
-        ),
-        AppIconOption(
-            id = "vinyl",
-            title = "Vinyl Studio",
-            subtitle = "Warm analog gold record",
-            aliasClassName = "com.musicplayer.lytrix.launcher.VinylIconAlias",
-            previewBg = Color(0xFF1D1510),
-            previewFg = Color(0xFFFFC145),
-            previewDrawableRes = R.drawable.ic_icon_vinyl_fg
-        ),
-        AppIconOption(
-            id = "sakura",
-            title = "Sakura Bloom",
-            subtitle = "Soft blossom pastel aura",
-            aliasClassName = "com.musicplayer.lytrix.launcher.SakuraIconAlias",
-            previewBg = Color(0xFF281320),
-            previewFg = Color(0xFFFF82B2),
-            previewDrawableRes = R.drawable.ic_icon_sakura_fg
+            id = "christmas",
+            title = "Christmas Edition",
+            subtitle = "Festive holiday celebration",
+            aliasClassName = "com.musicplayer.lytrix.launcher.ChristmasIconAlias",
+            previewBg = Color(0xFF0A0F28),
+            previewFg = Color(0xFFF87171),
+            previewDrawableRes = R.drawable.ic_icon_christmas_preview,
+            launcherIconRes = R.mipmap.ic_launcher_christmas
         )
     )
+
+    @Synchronized
+    fun ensureValidLauncherAlias(context: Context) {
+        val pm = context.packageManager
+        val pkg = context.packageName
+        disableLegacyAliases(pm, pkg)
+        val activeOptions = options.filter { opt ->
+            val state = pm.getComponentEnabledSetting(ComponentName(pkg, opt.aliasClassName))
+            state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && opt.isDefault)
+        }
+        // Recover if zero aliases are active (e.g. removed alias) or >1 are active after update.
+        if (activeOptions.size != 1) {
+            val storedId = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_SELECTED_ICON_ID, null)
+            val target = options.firstOrNull { it.id == storedId }
+                ?: activeOptions.firstOrNull { !it.isDefault }
+                ?: options.first { it.isDefault }
+            applyIcon(context, target.id)
+        }
+    }
+
+    private fun disableLegacyAliases(pm: PackageManager, pkg: String) {
+        LEGACY_ALIAS_NAMES.forEach { aliasClassName ->
+            runCatching {
+                val component = ComponentName(pkg, aliasClassName)
+                if (pm.getComponentEnabledSetting(component) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                    pm.setComponentEnabledSetting(
+                        component,
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                        PackageManager.DONT_KILL_APP,
+                    )
+                }
+            }
+        }
+    }
 
     fun getCurrentIcon(context: Context): AppIconOption {
         val pm = context.packageManager
         options.firstOrNull { opt ->
-            pm.getComponentEnabledSetting(ComponentName(context.packageName, opt.aliasClassName)) ==
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            val state = pm.getComponentEnabledSetting(ComponentName(context.packageName, opt.aliasClassName))
+            state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && opt.isDefault)
         }?.let { return it }
 
         val storedId = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_SELECTED_ICON_ID, "default")
-        return options.firstOrNull { it.id == storedId } ?: options.first()
+            .getString(KEY_SELECTED_ICON_ID, "winter")
+        return options.firstOrNull { it.id == storedId } ?: options.first { it.isDefault }
     }
 
+    @Synchronized
     fun applyIcon(context: Context, iconId: String): Boolean {
         val target = options.firstOrNull { it.id == iconId } ?: return false
         val pm = context.packageManager
         val pkg = context.packageName
+        disableLegacyAliases(pm, pkg)
 
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

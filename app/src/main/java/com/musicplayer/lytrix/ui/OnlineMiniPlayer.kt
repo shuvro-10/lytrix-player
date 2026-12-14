@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.*
@@ -76,20 +77,36 @@ fun OnlineMiniPlayer(
     // ==========================================
     // 🔥 Lytrix: Image Palette Extraction
     // ==========================================
-    var paletteColors by remember { mutableStateOf<List<Color>>(emptyList()) }
+    val isRadioStream = song.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+        song.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
+    var paletteColors by remember(song.id) { mutableStateOf<List<Color>>(emptyList()) }
     val artData = rememberEmbeddedArt(context, song)
+    val safeArtModel = remember(artData, isRadioStream, song.albumArtUriString, song.uriString) {
+        if (isRadioStream) {
+            artData ?: song.albumArtUriString?.takeIf { it.isNotBlank() }
+        } else {
+            artData ?: song.uriString
+        }
+    }
+    val artworkLoader = remember(isRadioStream, context) {
+        if (isRadioStream) com.musicplayer.lytrix.feature.radio.LiveRadioArtworkLoader.get(context.applicationContext)
+        else context.imageLoader
+    }
 
-    LaunchedEffect(song.id, artData) {
+    LaunchedEffect(song.id, safeArtModel, isRadioStream) {
+        if (safeArtModel == null) {
+            paletteColors = emptyList()
+            return@LaunchedEffect
+        }
         withContext(Dispatchers.IO) {
             try {
-                val dataToLoad = artData ?: song.uriString
                 val req = ImageRequest.Builder(context)
-                    .data(dataToLoad)
+                    .data(safeArtModel)
                     .allowHardware(false)
-                    .apply { if ((artData == null || artData == song.uriString) && song.isVideo) videoFrameMillis(1000) }
+                    .apply { if (!isRadioStream && (artData == null || artData == song.uriString) && song.isVideo) videoFrameMillis(1000) }
                     .build()
 
-                val result = context.imageLoader.execute(req)
+                val result = artworkLoader.execute(req)
                 val bitmap = (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
                 if (bitmap != null) {
                     val palette = Palette.from(bitmap).maximumColorCount(8).generate()
@@ -101,7 +118,7 @@ fun OnlineMiniPlayer(
                         paletteColors = swatches.map { Color(it.rgb) }
                     }
                 }
-            } catch (e: Exception) {}
+            } catch (_: Exception) {}
         }
     }
 
@@ -214,7 +231,11 @@ fun OnlineMiniPlayer(
                 // 🔥 Artwork & Progress (SimpMusic Style - Clean & No Outer Rings)
                 // ==========================================
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.size(42.dp)) {
-                    val targetProgress = if (duration > 0) (currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+                    val targetProgress = when {
+                        isRadioStream -> if (isPlaying) 1f else 0f
+                        duration > 0 -> (currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                        else -> 0f
+                    }
                     val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
                         targetValue = targetProgress,
                         animationSpec = androidx.compose.animation.core.tween(300),
@@ -231,14 +252,34 @@ fun OnlineMiniPlayer(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    AsyncImage(
-                        model = ImageRequest.Builder(context).data(artData ?: song.uriString).crossfade(true).build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                    )
+                    var artFailed by remember(song.id, safeArtModel) { mutableStateOf(false) }
+                    if (safeArtModel != null && !artFailed) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context).data(safeArtModel).crossfade(true).build(),
+                            imageLoader = artworkLoader,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            onError = { artFailed = true },
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Radio,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))

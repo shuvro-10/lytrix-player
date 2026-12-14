@@ -130,7 +130,7 @@ object SpotifyAuth {
      * Ensures an active, non-expired access token. Refreshes if needed.
      */
     suspend fun ensureValidToken(context: Context, forceRefresh: Boolean = false): String? {
-        val prefs = SpotifyPreferencesManager(context)
+        val prefs = SpotifyPreferencesManager.getInstance(context)
         val token = prefs.accessToken.first()
         val expiry = prefs.tokenExpiry.first()
         val spDc = prefs.spDc.first()

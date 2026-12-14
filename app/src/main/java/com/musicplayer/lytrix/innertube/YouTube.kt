@@ -241,6 +241,42 @@ object YouTube {
         _ipRotationActiveCount.value = 0
     }
 
+    fun applyNetworkConfig(
+        builder: OkHttpClient.Builder,
+        respectStreamBypass: Boolean = false,
+    ): OkHttpClient.Builder =
+        builder
+            .dns { hostname -> dns.lookup(hostname) }
+            .proxySelector(
+                object : java.net.ProxySelector() {
+                    override fun select(uri: java.net.URI?): List<Proxy> {
+                        if (respectStreamBypass && streamBypassProxy) return listOf(Proxy.NO_PROXY)
+                        val rotating = innerTube.proxySelector
+                        if (rotating != null && uri != null) return rotating.select(uri)
+                        return listOf(proxy ?: Proxy.NO_PROXY)
+                    }
+
+                    override fun connectFailed(
+                        uri: java.net.URI?,
+                        sa: java.net.SocketAddress?,
+                        ioe: java.io.IOException?,
+                    ) {
+                        if (!respectStreamBypass || !streamBypassProxy) {
+                            innerTube.proxySelector?.connectFailed(uri, sa, ioe)
+                        }
+                    }
+                },
+            ).proxyAuthenticator { _, response ->
+                val user = proxyUsername?.takeIf { it.isNotBlank() }
+                val pass = proxyPassword?.takeIf { it.isNotBlank() }
+                if (user != null && pass != null) {
+                    val credential = okhttp3.Credentials.basic(user, pass)
+                    response.request.newBuilder().header("Proxy-Authorization", credential).build()
+                } else {
+                    null
+                }
+            }
+
     fun currentPlaybackAuthState(): PlaybackAuthState = authState
 
     fun createDnsOverHttps(url: String): Dns {
@@ -667,7 +703,14 @@ object YouTube {
                                     ?.title
                                     ?.runs
                                     ?.firstOrNull()
-                                    ?.text!!,
+                                    ?.text
+                                ?: response.header
+                                    ?.musicDetailHeaderRenderer
+                                    ?.title
+                                    ?.runs
+                                    ?.firstOrNull()
+                                    ?.text
+                                ?: throw IllegalStateException("Missing artist title for $browseId"),
                         thumbnail = artistThumbnail?.normalizedUrl,
                         thumbnailWidth = artistThumbnail?.width,
                         thumbnailHeight = artistThumbnail?.height,
@@ -893,103 +936,166 @@ object YouTube {
         }
 
     suspend fun podcast(podcastId: String): Result<com.musicplayer.lytrix.innertube.pages.PodcastPage> =
+        podcastInternal(podcastId, depth = 0)
+
+    private suspend fun podcastInternal(
+        podcastId: String,
+        depth: Int,
+    ): Result<com.musicplayer.lytrix.innertube.pages.PodcastPage> =
         runCatching {
-            val candidateIds = linkedSetOf(
-                podcastId,
-                if (podcastId.startsWith("MPSP")) "VL" + podcastId.removePrefix("MPSP") else podcastId,
-                if (podcastId.startsWith("VL")) podcastId.removePrefix("VL") else "VL$podcastId"
-            )
+            val cleanMpsp = podcastId.removePrefix("MPSP")
+            val candidateIds = if (podcastId.startsWith("UC")) {
+                listOf(podcastId)
+            } else {
+                linkedSetOf(
+                    podcastId,
+                    if (podcastId.startsWith("MPSP")) "VL$cleanMpsp" else podcastId,
+                    cleanMpsp,
+                    if (podcastId.startsWith("VL")) podcastId.removePrefix("VL") else "VL$podcastId",
+                ).filter { it.isNotBlank() }
+            }
+            val authModes = if (innerTube.cookie.isNullOrBlank()) listOf(false) else listOf(false, true)
 
             var bestPage: com.musicplayer.lytrix.innertube.pages.PodcastPage? = null
             var lastError: Throwable? = null
 
-            for (targetBrowseId in candidateIds) {
-                try {
-                    val response =
-                        innerTube
-                            .browse(
-                                client = WEB_REMIX,
-                                browseId = targetBrowseId,
-                                setLogin = true,
-                            ).body<BrowseResponse>()
+            for (forceAnonymous in authModes) {
+                for (targetBrowseId in candidateIds) {
+                    try {
+                        val response =
+                            innerTube
+                                .browse(
+                                    client = WEB_REMIX,
+                                    browseId = targetBrowseId,
+                                    setLogin = !forceAnonymous,
+                                    forceAnonymous = forceAnonymous,
+                                ).body<BrowseResponse>()
 
-                    val header =
-                        response.contents
-                            ?.twoColumnBrowseResultsRenderer
-                            ?.tabs
-                            ?.firstOrNull()
-                            ?.tabRenderer
-                            ?.content
-                            ?.sectionListRenderer
-                            ?.contents
-                            ?.firstNotNullOfOrNull { it.musicResponsiveHeaderRenderer }
-                            ?: response.contents
-                                ?.singleColumnBrowseResultsRenderer
-                                ?.tabs
-                                ?.firstOrNull()
-                                ?.tabRenderer
-                                ?.content
-                                ?.sectionListRenderer
-                                ?.contents
-                                ?.firstNotNullOfOrNull { it.musicResponsiveHeaderRenderer }
-                            ?: response.header?.musicResponsiveHeaderRenderer
+                        val twoColTabs = response.contents?.twoColumnBrowseResultsRenderer?.tabs.orEmpty().filterNotNull()
+                        val singleColTabs = response.contents?.singleColumnBrowseResultsRenderer?.tabs.orEmpty().filterNotNull()
+                        val primaryTwoColumnSection = twoColTabs.flatMap { it.tabRenderer?.content?.sectionListRenderer?.contents.orEmpty() }
+                        val singleColumnSection = singleColTabs.flatMap { it.tabRenderer?.content?.sectionListRenderer?.contents.orEmpty() }
+                        val secondarySection = response.contents?.twoColumnBrowseResultsRenderer?.secondaryContents?.sectionListRenderer?.contents.orEmpty()
+                        val generalSection = response.contents?.sectionListRenderer?.contents.orEmpty()
+                        val allSections = secondarySection + primaryTwoColumnSection + singleColumnSection + generalSection
 
-                    val podcastTitle = header?.title?.runs?.firstOrNull()?.text ?: ""
-                    val podcastItem =
-                        com.musicplayer.lytrix.innertube.models.PodcastItem(
-                            id = podcastId,
-                            title = podcastTitle,
-                            author = header?.straplineTextOne?.runs?.firstOrNull()?.let {
-                                com.musicplayer.lytrix.innertube.models.Artist(
-                                    name = it.text,
-                                    id = it.navigationEndpoint?.browseEndpoint?.browseId,
-                                )
-                            },
-                            episodeCountText = header?.secondSubtitle?.runs?.firstOrNull()?.text,
-                            thumbnail = header?.thumbnail?.musicThumbnailRenderer?.getBestThumbnail()?.normalizedUrl
-                                ?: header?.thumbnail?.getThumbnailUrl(),
-                            playEndpoint = null,
-                            shuffleEndpoint = null,
+                        val responsiveHeader =
+                            allSections.firstNotNullOfOrNull { it.musicResponsiveHeaderRenderer }
+                                ?: response.header?.musicResponsiveHeaderRenderer
+                        val altHeader = response.header?.musicHeaderRenderer
+                        val visualHeader = response.header?.musicVisualHeaderRenderer
+                        val detailHeader = response.header?.musicDetailHeaderRenderer
+
+                        val podcastTitle = responsiveHeader?.title?.runs?.firstOrNull()?.text
+                            ?: altHeader?.title?.runs?.firstOrNull()?.text
+                            ?: visualHeader?.title?.runs?.firstOrNull()?.text
+                            ?: detailHeader?.title?.runs?.firstOrNull()?.text
+                            ?: ""
+                        val straplineRun = responsiveHeader?.straplineTextOne?.runs?.firstOrNull()
+                            ?: altHeader?.straplineTextOne?.runs?.firstOrNull()
+                        val epCountText = responsiveHeader?.secondSubtitle?.runs?.firstOrNull()?.text
+                            ?: altHeader?.secondSubtitle?.runs?.firstOrNull()?.text
+                            ?: detailHeader?.secondSubtitle?.runs?.firstOrNull()?.text
+                        val thumbUrl = responsiveHeader?.thumbnail?.musicThumbnailRenderer?.getBestThumbnail()?.normalizedUrl
+                            ?: responsiveHeader?.thumbnail?.getThumbnailUrl()
+                            ?: altHeader?.thumbnail?.thumbnails?.lastOrNull()?.normalizedUrl
+                            ?: altHeader?.thumbnail?.musicThumbnailRenderer?.thumbnails?.lastOrNull()?.normalizedUrl
+                            ?: visualHeader?.thumbnail?.getThumbnailUrl()
+                            ?: visualHeader?.foregroundThumbnail?.getThumbnailUrl()
+                            ?: detailHeader?.thumbnail?.getThumbnailUrl()
+                        val headerPlayEp = responsiveHeader?.buttons
+                            ?.firstNotNullOfOrNull { it.musicPlayButtonRenderer?.playNavigationEndpoint?.anyWatchEndpoint }
+
+                        val fallbackAuthor = straplineRun?.let {
+                            com.musicplayer.lytrix.innertube.models.Artist(
+                                name = it.text,
+                                id = it.navigationEndpoint?.browseEndpoint?.browseId,
+                            )
+                        } ?: if (podcastId.startsWith("UC") && podcastTitle.isNotBlank()) {
+                            com.musicplayer.lytrix.innertube.models.Artist(name = podcastTitle, id = podcastId)
+                        } else null
+
+                        val podcastItem =
+                            com.musicplayer.lytrix.innertube.models.PodcastItem(
+                                id = podcastId,
+                                title = podcastTitle,
+                                author = fallbackAuthor,
+                                episodeCountText = epCountText,
+                                thumbnail = thumbUrl,
+                                playEndpoint = headerPlayEp,
+                                shuffleEndpoint = null,
+                            )
+
+                        val nestedPodcastIds = mutableListOf<String>()
+                        val allShelfContents = buildList {
+                            for (content in allSections) {
+                                addAll(content.musicShelfRenderer?.contents.orEmpty())
+                                addAll(content.musicPlaylistShelfRenderer?.contents.orEmpty())
+                                content.musicCarouselShelfRenderer?.contents.orEmpty().forEach { carItem ->
+                                    carItem.musicMultiRowListItemRenderer?.let { r ->
+                                        add(MusicShelfRenderer.Content(musicMultiRowListItemRenderer = r))
+                                    }
+                                    carItem.musicResponsiveListItemRenderer?.let { r ->
+                                        add(MusicShelfRenderer.Content(musicResponsiveListItemRenderer = r))
+                                    }
+                                    carItem.musicTwoRowItemRenderer?.let { twoRow ->
+                                        val nestedBrowse = twoRow.navigationEndpoint.browseEndpoint?.browseId
+                                        if (!nestedBrowse.isNullOrBlank() &&
+                                            nestedBrowse != podcastId &&
+                                            (twoRow.isPodcast || nestedBrowse.startsWith("MPSP") || nestedBrowse.startsWith("VLPL"))
+                                        ) {
+                                            nestedPodcastIds.add(nestedBrowse)
+                                        }
+                                    }
+                                }
+                                content.itemSectionRenderer?.contents.orEmpty().forEach { itemSec ->
+                                    addAll(itemSec.musicShelfRenderer?.contents.orEmpty())
+                                    itemSec.musicResponsiveListItemRenderer?.let { r ->
+                                        add(MusicShelfRenderer.Content(musicResponsiveListItemRenderer = r))
+                                    }
+                                }
+                            }
+                        }
+
+                        val multiRowItems = allShelfContents.mapNotNull { it.musicMultiRowListItemRenderer }
+                        val responsiveItems = allShelfContents.mapNotNull { it.musicResponsiveListItemRenderer }
+
+                        val episodes = buildList {
+                            if (multiRowItems.isNotEmpty()) {
+                                addAll(multiRowItems.mapNotNull { renderer ->
+                                    com.musicplayer.lytrix.innertube.pages.PodcastPage.fromMusicMultiRowListItemRenderer(renderer, podcastItem)
+                                })
+                            }
+                            if (isEmpty() && responsiveItems.isNotEmpty()) {
+                                addAll(responsiveItems.mapNotNull { renderer ->
+                                    com.musicplayer.lytrix.innertube.pages.PodcastPage.fromMusicResponsiveListItemRenderer(renderer, podcastItem)
+                                })
+                            }
+                        }
+
+                        if (episodes.isEmpty() && depth == 0 && nestedPodcastIds.isNotEmpty()) {
+                            for (nestedId in nestedPodcastIds.distinct()) {
+                                val nested = podcastInternal(nestedId, depth = 1).getOrNull()
+                                if (nested != null && nested.episodes.isNotEmpty()) {
+                                    return@runCatching nested
+                                }
+                            }
+                        }
+
+                        val page = com.musicplayer.lytrix.innertube.pages.PodcastPage(
+                            podcast = podcastItem,
+                            episodes = episodes,
+                            continuation = null,
                         )
 
-                    val secondarySection = response.contents?.twoColumnBrowseResultsRenderer?.secondaryContents?.sectionListRenderer?.contents.orEmpty()
-                    val primaryTwoColumnSection = response.contents?.twoColumnBrowseResultsRenderer?.tabs?.firstOrNull()?.tabRenderer?.content?.sectionListRenderer?.contents.orEmpty()
-                    val singleColumnSection = response.contents?.singleColumnBrowseResultsRenderer?.tabs?.firstOrNull()?.tabRenderer?.content?.sectionListRenderer?.contents.orEmpty()
-                    val generalSection = response.contents?.sectionListRenderer?.contents.orEmpty()
-
-                    val allShelfContents = mutableListOf<com.musicplayer.lytrix.innertube.models.MusicShelfRenderer.Content>()
-
-                    for (content in secondarySection + primaryTwoColumnSection + singleColumnSection + generalSection) {
-                        content.musicShelfRenderer?.contents?.let { allShelfContents.addAll(it) }
-                        content.musicPlaylistShelfRenderer?.contents?.let { allShelfContents.addAll(it) }
-                    }
-
-                    val multiRowItems = allShelfContents.mapNotNull { it.musicMultiRowListItemRenderer }
-                    val responsiveItems = allShelfContents.mapNotNull { it.musicResponsiveListItemRenderer }
-
-                    val episodes = if (multiRowItems.isNotEmpty()) {
-                        multiRowItems.mapNotNull { renderer ->
-                            com.musicplayer.lytrix.innertube.pages.PodcastPage.fromMusicMultiRowListItemRenderer(renderer, podcastItem)
+                        if (episodes.isNotEmpty()) {
+                            return@runCatching page
+                        } else if (bestPage == null || (bestPage.podcast.title.isBlank() && page.podcast.title.isNotBlank())) {
+                            bestPage = page
                         }
-                    } else {
-                        responsiveItems.mapNotNull { renderer ->
-                            com.musicplayer.lytrix.innertube.pages.PodcastPage.fromMusicResponsiveListItemRenderer(renderer, podcastItem)
-                        }
+                    } catch (e: Throwable) {
+                        lastError = e
                     }
-
-                    val page = com.musicplayer.lytrix.innertube.pages.PodcastPage(
-                        podcast = podcastItem,
-                        episodes = episodes,
-                        continuation = null,
-                    )
-
-                    if (episodes.isNotEmpty()) {
-                        return@runCatching page
-                    } else if (bestPage == null) {
-                        bestPage = page
-                    }
-                } catch (e: Throwable) {
-                    lastError = e
                 }
             }
 
@@ -1191,13 +1297,15 @@ object YouTube {
                     ?.sectionListRenderer
             val sections =
                 sectionListRender
-                    ?.contents!!
+                    ?.contents
+                    .orEmpty()
                     .mapNotNull { content ->
                         content.musicCarouselShelfRenderer?.let { HomePage.Section.fromMusicCarouselShelfRenderer(it) }
                             ?: content.musicShelfRenderer?.let { HomePage.Section.fromMusicShelfRenderer(it) }
                     }.toMutableList()
             val chips =
-                sectionListRender.header
+                sectionListRender
+                    ?.header
                     ?.chipCloudRenderer
                     ?.chips
                     ?.mapNotNull { HomePage.Chip.fromChipCloudChipRenderer(it) }
@@ -1353,22 +1461,16 @@ object YouTube {
             exception.response.status == HttpStatusCode.BadRequest
     }
 
-    private suspend fun <T> withPlaylistMutationAuthRecovery(block: suspend () -> T): T {
+    private suspend fun <T> withPlaylistMutationAuthRecovery(
+        block: suspend (effectiveAuthState: PlaybackAuthState) -> T,
+    ): T {
         val initialAuthState = authState
         return try {
-            block()
+            block(initialAuthState)
         } catch (e: Throwable) {
             if (!shouldRetryPlaylistMutationWithoutDelegatedContext(initialAuthState, e)) throw e
-            val fallbackAuthState = authState.copy(dataSyncId = null)
-            authState = fallbackAuthState
-            try {
-                block()
-            } finally {
-                val currentAuthState = authState
-                if (currentAuthState.fingerprint == fallbackAuthState.fingerprint) {
-                    authState = currentAuthState.copy(dataSyncId = initialAuthState.dataSyncId)
-                }
-            }
+            val fallbackAuthState = initialAuthState.copy(dataSyncId = null)
+            block(fallbackAuthState)
         }
     }
 
@@ -1378,12 +1480,7 @@ object YouTube {
     ): Boolean {
         val exception = failure as? ClientRequestException ?: return false
         if (exception.response.status != HttpStatusCode.Forbidden) return false
-
-        val currentAuthState = authState
-        return initialAuthState.hasPlaybackLoginContext &&
-            currentAuthState.hasPlaybackLoginContext &&
-            currentAuthState.cookie == initialAuthState.cookie &&
-            currentAuthState.dataSyncId == initialAuthState.dataSyncId
+        return initialAuthState.hasPlaybackLoginContext
     }
 
     suspend fun moodAndGenres(): Result<List<MoodAndGenres>> =
@@ -1396,7 +1493,8 @@ object YouTube {
                 ?.tabRenderer
                 ?.content
                 ?.sectionListRenderer
-                ?.contents!!
+                ?.contents
+                .orEmpty()
                 .mapNotNull(MoodAndGenres.Companion::fromSectionListRendererContent)
         }
 
@@ -2024,9 +2122,9 @@ object YouTube {
         videoId: String,
     ) = runCatchingCancellable {
         val response =
-            withPlaylistMutationAuthRecovery {
+            withPlaylistMutationAuthRecovery { effectiveAuthState ->
                 innerTube
-                    .addToPlaylist(WEB_REMIX, playlistId, videoId)
+                    .addToPlaylist(WEB_REMIX, playlistId, videoId, authState = effectiveAuthState)
                     .body<AddItemYouTubePlaylistResponse>()
             }.requireSuccessfulPlaylistEdit()
         val responseSetVideoId =
@@ -2066,9 +2164,9 @@ object YouTube {
             videoIds.chunked(batchSize).forEach { batch ->
                 val batchResponse =
                     runCatchingCancellable {
-                        withPlaylistMutationAuthRecovery {
+                        withPlaylistMutationAuthRecovery { effectiveAuthState ->
                             innerTube
-                                .addSongsToPlaylist(WEB_REMIX, playlistId, batch)
+                                .addSongsToPlaylist(WEB_REMIX, playlistId, batch, authState = effectiveAuthState)
                                 .body<AddItemYouTubePlaylistResponse>()
                         }.requireSuccessfulPlaylistEdit()
                     }
@@ -2129,8 +2227,8 @@ object YouTube {
         playlistId: String,
         addPlaylistId: String,
     ) = runCatching {
-        withPlaylistMutationAuthRecovery {
-            innerTube.addPlaylistToPlaylist(WEB_REMIX, playlistId, addPlaylistId)
+        withPlaylistMutationAuthRecovery { effectiveAuthState ->
+            innerTube.addPlaylistToPlaylist(WEB_REMIX, playlistId, addPlaylistId, authState = effectiveAuthState)
         }
     }
 
@@ -2169,8 +2267,8 @@ object YouTube {
         videoId: String,
         setVideoId: String,
     ) = runCatching {
-        withPlaylistMutationAuthRecovery {
-            innerTube.removeFromPlaylist(WEB_REMIX, playlistId, videoId, setVideoId)
+        withPlaylistMutationAuthRecovery { effectiveAuthState ->
+            innerTube.removeFromPlaylist(WEB_REMIX, playlistId, videoId, setVideoId, authState = effectiveAuthState)
         }
     }
 
@@ -2179,8 +2277,8 @@ object YouTube {
         setVideoId: String,
         successorSetVideoId: String?,
     ) = runCatching {
-        withPlaylistMutationAuthRecovery {
-            innerTube.moveSongPlaylist(WEB_REMIX, playlistId, setVideoId, successorSetVideoId)
+        withPlaylistMutationAuthRecovery { effectiveAuthState ->
+            innerTube.moveSongPlaylist(WEB_REMIX, playlistId, setVideoId, successorSetVideoId, authState = effectiveAuthState)
         }
     }
 
@@ -2188,8 +2286,8 @@ object YouTube {
         title: String,
         videoIds: List<String> = emptyList(),
     ) = runCatching {
-        withPlaylistMutationAuthRecovery {
-            innerTube.createPlaylist(WEB_REMIX, title, videoIds).body<CreatePlaylistResponse>()
+        withPlaylistMutationAuthRecovery { effectiveAuthState ->
+            innerTube.createPlaylist(WEB_REMIX, title, videoIds, authState = effectiveAuthState).body<CreatePlaylistResponse>()
         }.playlistId
     }
 
@@ -2197,8 +2295,8 @@ object YouTube {
         playlistId: String,
         name: String,
     ) = runCatching {
-        withPlaylistMutationAuthRecovery {
-            innerTube.renamePlaylist(WEB_REMIX, playlistId, name)
+        withPlaylistMutationAuthRecovery { effectiveAuthState ->
+            innerTube.renamePlaylist(WEB_REMIX, playlistId, name, authState = effectiveAuthState)
         }
     }
 
@@ -2210,14 +2308,14 @@ object YouTube {
             require(playlistId.isNotBlank())
             require(image.isNotEmpty())
 
-            withPlaylistMutationAuthRecovery {
+            withPlaylistMutationAuthRecovery { effectiveAuthState ->
                 val uploadId =
                     innerTube
-                        .startPlaylistCoverUpload(WEB_REMIX, image.size)
+                        .startPlaylistCoverUpload(WEB_REMIX, image.size, authState = effectiveAuthState)
                         .headers["x-guploader-uploadid"]
                         ?.takeIf(String::isNotBlank)
                         ?: throw IllegalStateException("Playlist cover upload session was not created")
-                val uploadResponse = innerTube.uploadPlaylistCover(WEB_REMIX, uploadId, image)
+                val uploadResponse = innerTube.uploadPlaylistCover(WEB_REMIX, uploadId, image, authState = effectiveAuthState)
                 val encryptedBlobId =
                     playlistCoverResponseJson
                         .decodeFromString<ImageUploadResponse>(uploadResponse.bodyAsText())
@@ -2226,7 +2324,7 @@ object YouTube {
                         ?: throw IllegalStateException("Playlist cover upload returned an empty blob id")
                 val editResponse =
                     innerTube
-                        .setPlaylistCustomCover(WEB_REMIX, playlistId, encryptedBlobId)
+                        .setPlaylistCustomCover(WEB_REMIX, playlistId, encryptedBlobId, authState = effectiveAuthState)
                         .body<EditPlaylistResponse>()
 
                 editResponse.playlistCoverUrl()
@@ -2237,9 +2335,9 @@ object YouTube {
     suspend fun removeCustomPlaylistCover(playlistId: String): Result<String?> =
         runCatching {
             require(playlistId.isNotBlank())
-            withPlaylistMutationAuthRecovery {
+            withPlaylistMutationAuthRecovery { effectiveAuthState ->
                 innerTube
-                    .removePlaylistCustomCover(WEB_REMIX, playlistId)
+                    .removePlaylistCustomCover(WEB_REMIX, playlistId, authState = effectiveAuthState)
                     .body<EditPlaylistResponse>()
                     .playlistCoverUrl()
             }
@@ -2247,8 +2345,8 @@ object YouTube {
 
     suspend fun deletePlaylist(playlistId: String) =
         runCatching {
-            withPlaylistMutationAuthRecovery {
-                innerTube.deletePlaylist(WEB_REMIX, playlistId)
+            withPlaylistMutationAuthRecovery { effectiveAuthState ->
+                innerTube.deletePlaylist(WEB_REMIX, playlistId, authState = effectiveAuthState)
             }
         }
 
@@ -2451,12 +2549,13 @@ object YouTube {
                         ?.tabbedRenderer
                         ?.watchNextTabbedResultsRenderer
                         ?.tabs
-                        ?.get(0)
+                        ?.firstOrNull()
                         ?.tabRenderer
                         ?.content
                         ?.musicQueueRenderer
                         ?.content
-                        ?.playlistPanelRenderer!!
+                        ?.playlistPanelRenderer
+                    ?: throw IllegalStateException("Missing playlistPanelRenderer in next() response")
             val title =
                 response.contents.singleColumnMusicWatchNextResultsRenderer
                     ?.tabbedRenderer
@@ -2770,25 +2869,32 @@ object YouTube {
                 ?.body
                 ?.transcriptBodyRenderer
                 ?.cueGroups
-                ?.joinToString(
-                    separator = "\n",
-                ) { group ->
-                    val time =
-                        group.transcriptCueGroupRenderer.cues[0]
-                            .transcriptCueRenderer.startOffsetMs
-                    val text =
-                        group.transcriptCueGroupRenderer.cues[0]
-                            .transcriptCueRenderer.cue.simpleText
-                            .trim('♪')
-                            .trim(' ')
-                    "[%02d:%02d.%03d]$text".format(time / 60000, (time / 1000) % 60, time % 1000)
-                }!!
+                ?.mapNotNull { group ->
+                    val cueRenderer = group.transcriptCueGroupRenderer.cues.firstOrNull()?.transcriptCueRenderer
+                        ?: return@mapNotNull null
+                    val time = cueRenderer.startOffsetMs
+                    val text = cueRenderer.cue.simpleText
+                        .trim('♪')
+                        .trim(' ')
+                    String.format(
+                        java.util.Locale.US,
+                        "[%02d:%02d.%03d]%s",
+                        time / 60000,
+                        (time / 1000) % 60,
+                        time % 1000,
+                        text,
+                    )
+                }
+                ?.joinToString(separator = "\n")
+                .orEmpty()
         }
 
     suspend fun visitorData(): Result<String> =
         runCatching {
+            val rawBody = innerTube.getSwJsData().bodyAsText()
+            check(rawBody.length > 5) { "sw.js_data response too short (${rawBody.length})" }
             Json
-                .parseToJsonElement(innerTube.getSwJsData().bodyAsText().substring(5))
+                .parseToJsonElement(rawBody.substring(5))
                 .jsonArray[0]
                 .jsonArray[2]
                 .jsonArray

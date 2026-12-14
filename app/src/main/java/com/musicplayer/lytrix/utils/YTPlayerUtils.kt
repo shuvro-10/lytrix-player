@@ -37,13 +37,14 @@ object YTPlayerUtils {
     private const val logTag = "YTPlayerUtils"
     private const val TAG = "YTPlayerUtils"
 
-    private val httpClient = OkHttpClient.Builder()
-        .proxy(YouTube.proxy)
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    private val httpClient = YouTube.applyNetworkConfig(
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true),
+        respectStreamBypass = true,
+    ).build()
 
     private val poTokenGenerator by lazy { PoTokenGenerator(com.musicplayer.lytrix.utils.cipher.CipherDeobfuscator.appContext) }
 
@@ -202,6 +203,8 @@ object YTPlayerUtils {
         val format: PlayerResponse.StreamingData.Format,
         val streamUrl: String,
         val streamExpiresInSeconds: Int,
+        val streamClient: String = "",
+        val streamHeaders: Map<String, String> = emptyMap(),
     )
     /**
      * Custom player response intended to use for playback.
@@ -255,17 +258,17 @@ object YTPlayerUtils {
             ),
         )
 
-        // Get signature timestamp (same as before for normal content)
+        // Get signature timestamp (prefer CipherDeobfuscator so STS matches deciphered JS)
         val signatureTimestamp = getSignatureTimestampOrNull(videoId)
         Timber.tag(logTag).d("Signature timestamp: ${signatureTimestamp.timestamp}")
         Fix403.i(
             fx, "resolve.sts",
-            Fix403.kv("sts" to signatureTimestamp.timestamp, "source" to "NewPipeExtractor"),
+            Fix403.kv("sts" to signatureTimestamp.timestamp, "source" to signatureTimestamp.source),
         )
 
         // Generate PoToken
         var poToken: PoTokenResult? = null
-        val sessionId = if (isLoggedIn) YouTube.dataSyncId else YouTube.visitorData
+        val sessionId = YouTube.currentPlaybackAuthState().sessionId?.takeIf { it.isNotBlank() }
         val mainClientNeedsPoToken = MAIN_CLIENT.useWebPoTokens
         Fix403.i(
             fx, "potoken.decide",
@@ -274,7 +277,7 @@ object YTPlayerUtils {
                 "sessionIdSource" to if (isLoggedIn) "dataSyncId" else "visitorData",
                 "sessionId" to Fix403.redact(sessionId),
                 // An EMPTY (not null) sessionId still passes the null check below and mints a
-                // token bound to "" â€” which can never be valid. Called out explicitly.
+                // token bound to "" — which can never be valid. Called out explicitly.
                 "sessionIdEmpty" to (sessionId != null && sessionId.isEmpty()),
             ),
         )
@@ -316,27 +319,35 @@ object YTPlayerUtils {
 
         // Try WEB_REMIX with signature timestamp and poToken (same as before)
         Timber.tag(logTag).d("Attempting to get player response using MAIN_CLIENT: ${MAIN_CLIENT.clientName}")
-        var mainPlayerResponse = Fix403.trapRethrow(fx, "mainClient.player") {
-            Fix403.timed(fx, "mainClient.request") {
-                YouTube.player(videoId, playlistId, MAIN_CLIENT, signatureTimestamp.timestamp, poToken?.playerRequestPoToken).getOrThrow()
+        var mainPlayerResponse: PlayerResponse? = if (skipMainClient) {
+            Fix403.trap(fx, "mainClient.player") {
+                Fix403.timed(fx, "mainClient.request") {
+                    YouTube.player(videoId, playlistId, MAIN_CLIENT, signatureTimestamp.timestamp, poToken?.playerRequestPoToken).getOrNull()
+                }
+            }
+        } else {
+            Fix403.trapRethrow(fx, "mainClient.player") {
+                Fix403.timed(fx, "mainClient.request") {
+                    YouTube.player(videoId, playlistId, MAIN_CLIENT, signatureTimestamp.timestamp, poToken?.playerRequestPoToken).getOrThrow()
+                }
             }
         }
         Fix403.i(fx, "mainClient.response", describeResponse(MAIN_CLIENT, mainPlayerResponse))
 
         // Debug uploaded track response
         if (isUploadedTrack || playlistId?.contains("MLPT") == true) {
-            println("[PLAYBACK_DEBUG] Main player response status: ${mainPlayerResponse.playabilityStatus.status}")
-            println("[PLAYBACK_DEBUG] Playability reason: ${mainPlayerResponse.playabilityStatus.reason}")
-            println("[PLAYBACK_DEBUG] Video details: title=${mainPlayerResponse.videoDetails?.title}, videoId=${mainPlayerResponse.videoDetails?.videoId}")
-            println("[PLAYBACK_DEBUG] Streaming data null? ${mainPlayerResponse.streamingData == null}")
-            println("[PLAYBACK_DEBUG] Adaptive formats count: ${mainPlayerResponse.streamingData?.adaptiveFormats?.size ?: 0}")
+            println("[PLAYBACK_DEBUG] Main player response status: ${mainPlayerResponse?.playabilityStatus?.status}")
+            println("[PLAYBACK_DEBUG] Playability reason: ${mainPlayerResponse?.playabilityStatus?.reason}")
+            println("[PLAYBACK_DEBUG] Video details: title=${mainPlayerResponse?.videoDetails?.title}, videoId=${mainPlayerResponse?.videoDetails?.videoId}")
+            println("[PLAYBACK_DEBUG] Streaming data null? ${mainPlayerResponse?.streamingData == null}")
+            println("[PLAYBACK_DEBUG] Adaptive formats count: ${mainPlayerResponse?.streamingData?.adaptiveFormats?.size ?: 0}")
         }
 
         var usedAgeRestrictedClient: YouTubeClient? = null
         val wasOriginallyAgeRestricted: Boolean
 
         // Check if WEB_REMIX response indicates age-restricted
-        val mainStatus = mainPlayerResponse.playabilityStatus.status
+        val mainStatus = mainPlayerResponse?.playabilityStatus?.status
         val isAgeRestrictedFromResponse = mainStatus in listOf("AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED", "LOGIN_REQUIRED", "CONTENT_CHECK_REQUIRED")
         wasOriginallyAgeRestricted = isAgeRestrictedFromResponse
 
@@ -354,9 +365,9 @@ object YTPlayerUtils {
 
         // If we still don't have a valid response, throw
 
-        val audioConfig = mainPlayerResponse.playerConfig?.audioConfig
-        val videoDetails = mainPlayerResponse.videoDetails
-        val playbackTracking = mainPlayerResponse.playbackTracking
+        val audioConfig = mainPlayerResponse?.playerConfig?.audioConfig
+        val videoDetails = mainPlayerResponse?.videoDetails
+        val playbackTracking = mainPlayerResponse?.playbackTracking
         var format: PlayerResponse.StreamingData.Format? = null
         var streamUrl: String? = null
         var streamExpiresInSeconds: Int? = null
@@ -364,7 +375,7 @@ object YTPlayerUtils {
         val retryMainPlayerResponse: PlayerResponse? = if (usedAgeRestrictedClient != null) mainPlayerResponse else null
 
         // Check current status
-        val currentStatus = mainPlayerResponse.playabilityStatus.status
+        val currentStatus = mainPlayerResponse?.playabilityStatus?.status
         val isAgeRestricted = currentStatus in listOf("AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED", "LOGIN_REQUIRED", "CONTENT_CHECK_REQUIRED")
 
         if (isAgeRestricted) {
@@ -374,12 +385,14 @@ object YTPlayerUtils {
         }
 
         // Check if this is a privately owned track (uploaded song)
-        val isPrivateTrack = mainPlayerResponse.videoDetails?.musicVideoType == "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK"
+        val isPrivateTrack = mainPlayerResponse?.videoDetails?.musicVideoType == "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK"
 
+        var selectedStreamClient: YouTubeClient = MAIN_CLIENT
         // For private tracks: use TVHTML5 with PoToken + n-transform
-        // For age-restricted: skip main client, start with fallbacks
+        // For age-restricted (unless WEB_CREATOR already succeeded): start with fallbacks
         // For normal content: standard order
         val startIndex = when {
+            usedAgeRestrictedClient != null -> -1
             isPrivateTrack -> PRIVATE_TRACK_STREAM_START_INDEX
             isAgeRestricted -> 0
             skipMainClient -> 0  // MAIN_CLIENT streams unplayable without PoToken
@@ -392,7 +405,7 @@ object YTPlayerUtils {
         /**
          * One entry per client tried, so the whole cascade fits on a single log line. Without it,
          * reconstructing "which clients were tried and why each was dropped" means correlating a
-         * dozen scattered debug lines â€” and the answer is the first thing you need for any 403 or
+         * dozen scattered debug lines — and the answer is the first thing you need for any 403 or
          * IO_UNSPECIFIED report.
          */
         val cascade = mutableListOf<String>()
@@ -410,10 +423,10 @@ object YTPlayerUtils {
             // decide which client to use for streams and load its player response
             val client: YouTubeClient
             if (clientIndex == -1) {
-                // try with streams from main client first (use retry response if available)
-                client = MAIN_CLIENT
+                // try with streams from main / age-restricted WEB_CREATOR client first
+                client = usedAgeRestrictedClient ?: MAIN_CLIENT
                 streamPlayerResponse = retryMainPlayerResponse ?: mainPlayerResponse
-                Timber.tag(logTag).d("Trying stream from MAIN_CLIENT: ${client.clientName}")
+                Timber.tag(logTag).d("Trying stream from pre-fetched client: ${client.clientName}")
             } else {
                 // after main client use fallback clients
                 client = STREAM_FALLBACK_CLIENTS[clientIndex]
@@ -457,17 +470,9 @@ object YTPlayerUtils {
 
             // process current client response
             if (streamPlayerResponse?.playabilityStatus?.status == "OK") {
-                Timber.tag(logTag).d("Player response status OK for client: ${if (clientIndex == -1) MAIN_CLIENT.clientName else STREAM_FALLBACK_CLIENTS[clientIndex].clientName}")
+                Timber.tag(logTag).d("Player response status OK for client: ${client.clientName}")
 
-                // Skip NewPipe for age-restricted content (NewPipe doesn't use our auth)
-                val responseToUse = if (wasOriginallyAgeRestricted) {
-                    Timber.tag(logTag).d("Skipping NewPipe for age-restricted content")
-                    streamPlayerResponse
-                } else {
-                    // Try to get streams using newPipePlayer method
-                    val newPipeResponse = streamPlayerResponse
-                    newPipeResponse ?: streamPlayerResponse
-                }
+                val responseToUse = streamPlayerResponse
 
                 format =
                     findFormat(
@@ -478,7 +483,7 @@ object YTPlayerUtils {
                     )
 
                 if (format == null) {
-                    Timber.tag(logTag).d("No suitable format found for client: ${if (clientIndex == -1) MAIN_CLIENT.clientName else STREAM_FALLBACK_CLIENTS[clientIndex].clientName}")
+                    Timber.tag(logTag).d("No suitable format found for client: ${client.clientName}")
                     cascade += "${client.clientName}=NO_FORMAT"
                     Fix403.w(
                         fx, "client.noFormat",
@@ -612,6 +617,7 @@ object YTPlayerUtils {
                     Timber.tag(TAG)
                         .i("Playback: client=${currentClient.clientName}, videoId=$videoId, private=$isPrivatelyOwned")
                     cascade += "${currentClient.clientName}=ACCEPTED(unvalidated)"
+                    selectedStreamClient = currentClient
                     Fix403.i(
                         fx, "client.accepted",
                         Fix403.kv(
@@ -629,6 +635,7 @@ object YTPlayerUtils {
                         streamUrl,
                         format.contentLength,
                         Fix403.kv("fx" to fx, "client" to currentClient.clientName, "itag" to format.itag),
+                        userAgent = currentClient.userAgent,
                     )
                 ) {
                     // working stream found
@@ -636,6 +643,7 @@ object YTPlayerUtils {
                     // Log for release builds
                     Timber.tag(TAG).i("Playback: client=${currentClient.clientName}, videoId=$videoId")
                     cascade += "${currentClient.clientName}=ACCEPTED"
+                    selectedStreamClient = currentClient
                     Fix403.i(
                         fx, "client.accepted",
                         Fix403.kv(
@@ -732,12 +740,19 @@ object YTPlayerUtils {
             println("[PLAYBACK_DEBUG] SUCCESS: Got playback data for uploaded track - format=${format.mimeType}, streamUrl=${streamUrl.take(100)}...")
         }
         PlaybackData(
-            audioConfig,
-            videoDetails,
-            playbackTracking,
-            format,
-            streamUrl,
-            streamExpiresInSeconds,
+            audioConfig = audioConfig ?: streamPlayerResponse.playerConfig?.audioConfig,
+            videoDetails = videoDetails ?: streamPlayerResponse.videoDetails,
+            playbackTracking = playbackTracking ?: streamPlayerResponse.playbackTracking,
+            format = format,
+            streamUrl = streamUrl,
+            streamExpiresInSeconds = streamExpiresInSeconds,
+            streamClient = selectedStreamClient.clientName,
+            streamHeaders = buildMap {
+                put("User-Agent", selectedStreamClient.userAgent)
+                if (selectedStreamClient.supportsCookieAuthentication) {
+                    YouTube.cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+                }
+            },
         )
     }.onFailure { e ->
         println("[PLAYBACK_DEBUG] EXCEPTION during playback for videoId=$videoId: ${e::class.simpleName}: ${e.message}")
@@ -831,7 +846,12 @@ object YTPlayerUtils {
      *
      * Remaining known discrepancy: we send `Cookie` here and ExoPlayer does not.
      */
-    private fun validateStatus(url: String, contentLength: Long? = null, label: String = ""): Boolean {
+    private fun validateStatus(
+        url: String,
+        contentLength: Long? = null,
+        label: String = "",
+        userAgent: String = MAIN_CLIENT.userAgent,
+    ): Boolean {
         Timber.tag(logTag).d("Validating stream URL status")
         try {
             // Last byte when we know the size, else the first chunk ExoPlayer will ask for.
@@ -843,6 +863,7 @@ object YTPlayerUtils {
             val requestBuilder = okhttp3.Request.Builder()
                 .head()
                 .url(url)
+                .addHeader("User-Agent", userAgent)
                 .addHeader("Range", range)
 
             YouTube.cookie?.let { cookie ->
@@ -875,16 +896,22 @@ object YTPlayerUtils {
     }
     data class SignatureTimestampResult(
         val timestamp: Int?,
-        val isAgeRestricted: Boolean
+        val isAgeRestricted: Boolean,
+        val source: String = "NewPipeExtractor",
     )
 
-    private fun getSignatureTimestampOrNull(videoId: String): SignatureTimestampResult {
+    private suspend fun getSignatureTimestampOrNull(videoId: String): SignatureTimestampResult {
         Timber.tag(logTag).d("Getting signature timestamp for videoId: $videoId")
+        val cipherSts = runCatching { CipherDeobfuscator.signatureTimestamp() }.getOrNull()
+        if (cipherSts != null) {
+            Timber.tag(logTag).d("CipherDeobfuscator STS obtained: $cipherSts")
+            return SignatureTimestampResult(cipherSts, isAgeRestricted = false, source = "CipherDeobfuscator")
+        }
         val result = NewPipeExtractor.getSignatureTimestamp(videoId)
         return result.fold(
             onSuccess = { timestamp ->
                 Timber.tag(logTag).d("Signature timestamp obtained: $timestamp")
-                SignatureTimestampResult(timestamp, isAgeRestricted = false)
+                SignatureTimestampResult(timestamp, isAgeRestricted = false, source = "NewPipeExtractor")
             },
             onFailure = { error ->
                 val isAgeRestricted = error.message?.contains("age-restricted", ignoreCase = true) == true ||
@@ -894,9 +921,8 @@ object YTPlayerUtils {
                     Timber.tag(TAG).i("Age-restricted detected early via NewPipe: videoId=$videoId")
                 } else {
                     Timber.tag(logTag).e(error, "Failed to get signature timestamp")
-                    error.printStackTrace()
                 }
-                SignatureTimestampResult(null, isAgeRestricted)
+                SignatureTimestampResult(null, isAgeRestricted, source = "failed")
             }
         )
     }
@@ -949,7 +975,8 @@ object YTPlayerUtils {
         }
     }
 
-    fun forceRefreshForVideo(videoId: String) {
-        Timber.tag(logTag).d("Force refreshing for videoId: $videoId")
+    suspend fun forceRefreshForVideo(videoId: String): Boolean {
+        Timber.tag(logTag).d("Force refreshing cipher config for videoId: $videoId")
+        return runCatching { CipherDeobfuscator.onStreamRejected() }.getOrDefault(false)
     }
 }

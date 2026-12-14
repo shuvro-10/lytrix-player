@@ -130,14 +130,16 @@ object TrashManager {
         // Try IS_TRASHED (API 30+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                val cursor = context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.IS_TRASHED), null, null, null)
-                if (cursor != null && cursor.moveToFirst()) {
-                    val isTrashed = cursor.getInt(0)
-                    cursor.close()
-                    if (isTrashed == 1) return true // Already trashed via IntentSender!
-                } else {
-                    cursor?.close()
-                }
+                val isTrashed = context.contentResolver.query(
+                    uri,
+                    arrayOf(MediaStore.MediaColumns.IS_TRASHED),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getInt(0) else 0
+                } ?: 0
+                if (isTrashed == 1) return true // Already trashed via IntentSender!
 
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.IS_TRASHED, 1)
@@ -186,6 +188,16 @@ object TrashManager {
 
     fun restoreItem(context: Context, item: TrashedItem): Boolean {
         try {
+            if (item.trashedPath.startsWith("content://")) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_TRASHED, 0)
+                    }
+                    val updated = context.contentResolver.update(Uri.parse(item.trashedPath), values, null, null)
+                    if (updated > 0) return true
+                }
+                return false
+            }
             val file = File(item.trashedPath)
             val dest = File(item.originalPath)
             if (file.exists() && file.renameTo(dest)) {
@@ -203,6 +215,11 @@ object TrashManager {
 
     fun deletePermanently(context: Context, item: TrashedItem): Boolean {
         try {
+            if (item.trashedPath.startsWith("content://")) {
+                val deleted = context.contentResolver.delete(Uri.parse(item.trashedPath), null, null)
+                if (deleted > 0) return true
+                return false
+            }
             val file = File(item.trashedPath)
             if (!file.exists() || file.delete()) {
                 val list = loadIndex(context)

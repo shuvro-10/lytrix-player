@@ -120,7 +120,7 @@ fun PlayerCoverWithGestures(
         Modifier.pointerInput(gesturesEnabled) {
             detectTapGestures(
                 onPress = {
-                    if (!isGuestState.value) {
+                    if (!isGuestState.value && durationState.value > 0L) {
                         val speedJob = coroutineScope.launch {
                             delay(350L)
                             isHoldingForSpeed = true
@@ -153,6 +153,7 @@ fun PlayerCoverWithGestures(
                         when {
                             // Left 35%: Seek Backward (-5s, -10s, etc.)
                             offset.x < leftBoundary -> {
+                                if (durationState.value <= 0L) return@detectTapGestures
                                 val now = System.currentTimeMillis()
                                 if (now - lastTapTime < 800L && lastTapDirection == "backward") {
                                     seekMultiplier++
@@ -174,6 +175,7 @@ fun PlayerCoverWithGestures(
 
                             // Right 35%: Seek Forward (+5s, +10s, etc.)
                             offset.x > rightBoundary -> {
+                                if (durationState.value <= 0L) return@detectTapGestures
                                 val now = System.currentTimeMillis()
                                 if (now - lastTapTime < 800L && lastTapDirection == "forward") {
                                     seekMultiplier++

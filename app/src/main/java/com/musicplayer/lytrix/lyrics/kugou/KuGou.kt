@@ -88,26 +88,34 @@ object KuGou {
         callback: (String) -> Unit,
     ) {
         val keyword = generateKeyword(title, artist)
-        searchSongs(keyword).data.info.forEach {
-            if (duration == -1 || abs(it.duration - duration) <= DURATION_TOLERANCE) {
-                searchLyricsByHash(it.hash).candidates.firstOrNull()?.let { candidate ->
+        runCatching {
+            searchSongs(keyword).data.info.forEach {
+                if (duration == -1 || abs(it.duration - duration) <= DURATION_TOLERANCE) {
+                    runCatching {
+                        searchLyricsByHash(it.hash).candidates.firstOrNull()?.let { candidate ->
+                            Base64.Default
+                                .decode(
+                                    downloadLyrics(candidate.id, candidate.accesskey).content,
+                                ).decodeToString()
+                                .normalize()
+                                .let(callback)
+                        }
+                    }.onFailure { err -> if (err is kotlinx.coroutines.CancellationException) throw err }
+                }
+            }
+        }.onFailure { err -> if (err is kotlinx.coroutines.CancellationException) throw err }
+        runCatching {
+            searchLyricsByKeyword(keyword, duration).candidates.forEach { candidate ->
+                runCatching {
                     Base64.Default
                         .decode(
                             downloadLyrics(candidate.id, candidate.accesskey).content,
                         ).decodeToString()
                         .normalize()
                         .let(callback)
-                }
+                }.onFailure { err -> if (err is kotlinx.coroutines.CancellationException) throw err }
             }
-        }
-        searchLyricsByKeyword(keyword, duration).candidates.forEach { candidate ->
-            Base64.Default
-                .decode(
-                    downloadLyrics(candidate.id, candidate.accesskey).content,
-                ).decodeToString()
-                .normalize()
-                .let(callback)
-        }
+        }.onFailure { err -> if (err is kotlinx.coroutines.CancellationException) throw err }
     }
 
     suspend fun getLyricsCandidate(
@@ -192,7 +200,7 @@ object KuGou {
             .replace(", ", "、")
             .replace(" & ", "、")
             .replace(".", "")
-            .replace("和", "、")
+            .replace(" 和 ", "、")
             .replace("\\(.*\\)".toRegex(), "")
             .replace("（.*）".toRegex(), "")
 
@@ -217,8 +225,8 @@ object KuGou {
                 val filteredLines = lines.drop(headCutLine)
 
                 var tailCutLine = 0
-                for (i in min(lines.size - HEAD_CUT_LIMIT, lines.lastIndex) downTo 0) {
-                    if (lines[lines.lastIndex - i].matches(BANNED_REGEX)) {
+                for (i in 0 until min(HEAD_CUT_LIMIT, filteredLines.size)) {
+                    if (filteredLines[filteredLines.lastIndex - i].matches(BANNED_REGEX)) {
                         tailCutLine = i + 1
                         break
                     }

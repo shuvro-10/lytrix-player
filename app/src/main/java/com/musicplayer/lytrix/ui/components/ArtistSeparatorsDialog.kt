@@ -44,6 +44,9 @@ fun ArtistSeparatorsDialog(
     }
     var showAddSymbolDialog by remember { mutableStateOf(false) }
     var newDelimiterInput by remember { mutableStateOf("") }
+    var splitCollabsInStats by remember {
+        mutableStateOf(ArtistSeparatorManager.isSplitCollaboratorsInStats(context))
+    }
 
     if (showAddSymbolDialog) {
         AlertDialog(
@@ -216,7 +219,43 @@ fun ArtistSeparatorsDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { splitCollabsInStats = !splitCollabsInStats },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "Split collaborators in Stats",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Off: credit only primary artist (prevents duplicate covers in Wrapped)",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = splitCollabsInStats,
+                            onCheckedChange = { splitCollabsInStats = it },
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -239,6 +278,7 @@ fun ArtistSeparatorsDialog(
                             onClick = {
                                 val finalList = separatorsList.toList()
                                 ArtistSeparatorManager.saveSeparators(context, finalList)
+                                ArtistSeparatorManager.setSplitCollaboratorsInStats(context, splitCollabsInStats)
                                 onSaved(finalList)
                                 onDismiss()
                             },

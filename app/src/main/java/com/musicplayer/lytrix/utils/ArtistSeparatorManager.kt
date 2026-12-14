@@ -10,8 +10,26 @@ import org.json.JSONArray
 object ArtistSeparatorManager {
     private const val PREF_NAME = "app_preferences"
     private const val KEY_SEPARATORS_JSON = "artist_separators_json"
+    private const val KEY_SPLIT_STATS_COLLABS = "split_collaborators_in_stats"
 
     val DEFAULT_SEPARATORS: List<String> = listOf(",", "&", "/", "•", "|", "feat.", "ft.")
+
+    fun isSplitCollaboratorsInStats(context: Context?): Boolean {
+        if (context == null) return false
+        return runCatching {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_SPLIT_STATS_COLLABS, false)
+        }.getOrDefault(false)
+    }
+
+    fun setSplitCollaboratorsInStats(context: Context, enabled: Boolean) {
+        runCatching {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_SPLIT_STATS_COLLABS, enabled)
+                .apply()
+        }
+    }
 
     fun loadSeparators(context: Context?): List<String> {
         if (context == null) return DEFAULT_SEPARATORS

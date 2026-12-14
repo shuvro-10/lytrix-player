@@ -14,9 +14,11 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.util.Xml
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.text.HtmlCompat
 import com.musicplayer.lytrix.BuildConfig
 import com.musicplayer.lytrix.MainActivity
 import com.musicplayer.lytrix.R
@@ -36,8 +38,11 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.StringReader
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import org.xmlpull.v1.XmlPullParser
 
 @Serializable
 data class GitHubRelease(
@@ -160,6 +165,8 @@ object AppUpdateManager {
 
     private const val GITHUB_REPO = "shuvro-10/lytrix-player"
     private const val RELEASES_URL = "https://api.github.com/repos/$GITHUB_REPO/releases?per_page=50"
+    private const val RELEASES_ATOM_URL = "https://github.com/$GITHUB_REPO/releases.atom"
+    private const val EXPANDED_ASSETS_BASE_URL = "https://github.com/$GITHUB_REPO/releases/expanded_assets/"
     private const val NIGHTLY_RELEASE_URL = "https://api.github.com/repos/$GITHUB_REPO/releases/tags/$NIGHTLY_TAG"
     private const val NOTIFICATION_ID = 1400
     private const val MAX_APK_BYTES = 512L * 1024 * 1024
@@ -221,6 +228,20 @@ object AppUpdateManager {
         getPrefs(context).edit().putLong("last_check_timestamp", timestamp).apply()
     }
 
+    private fun getLastCheckAttemptTimestamp(context: Context): Long =
+        getPrefs(context).getLong("last_check_attempt_timestamp", 0L)
+
+    private fun setLastCheckAttemptTimestamp(context: Context, timestamp: Long) {
+        getPrefs(context).edit().putLong("last_check_attempt_timestamp", timestamp).apply()
+    }
+
+    private fun getReleasesEtag(context: Context): String =
+        getPrefs(context).getString("releases_etag", "").orEmpty()
+
+    private fun setReleasesEtag(context: Context, etag: String) {
+        getPrefs(context).edit().putString("releases_etag", etag).apply()
+    }
+
     private fun getCachedReleasesJson(context: Context): String =
         getPrefs(context).getString("cached_releases_json", "").orEmpty()
 
@@ -256,6 +277,44 @@ object AppUpdateManager {
             }
         }
 
+    suspend fun checkIfDue(
+        context: Context,
+        notify: Boolean = false,
+    ): GitHubRelease? =
+        withContext(Dispatchers.IO) {
+            operationMutex.withLock {
+                val now = System.currentTimeMillis()
+                val lastAttempt = getLastCheckAttemptTimestamp(context)
+                if (lastAttempt in 1..now && now - lastAttempt < CHECK_INTERVAL_MILLIS) {
+                    if (mutableReleases.value.isEmpty()) {
+                        val cachedList = getCachedReleasesJson(context)
+                        if (cachedList.isNotEmpty()) {
+                            runCatching {
+                                mutableReleases.value = json.decodeFromString<List<GitHubRelease>>(cachedList)
+                            }
+                        }
+                    }
+                    val cached = runCatching {
+                        json.decodeFromString<GitHubRelease>(getCachedAvailableUpdateJson(context))
+                    }.getOrNull()
+                    when (val active = mutableState.value) {
+                        is AppUpdateState.Downloading -> if (active.release.updateKey == cached?.updateKey) return@withLock cached
+                        is AppUpdateState.Downloaded -> if (active.release.updateKey == cached?.updateKey && active.file.isFile) return@withLock cached
+                        is AppUpdateState.Error -> if (active.failure == UpdateFailure.INSTALL) return@withLock cached
+                        else -> Unit
+                    }
+                    mutableState.value =
+                        if (cached == null) {
+                            AppUpdateState.UpToDate(getLastCheckTimestamp(context).takeIf { it > 0L } ?: lastAttempt)
+                        } else {
+                            AppUpdateState.Available(cached)
+                        }
+                    return@withLock cached
+                }
+            }
+            check(context, notify = notify)
+        }
+
     suspend fun check(
         context: Context,
         notify: Boolean = false,
@@ -275,21 +334,12 @@ object AppUpdateManager {
                 }
 
                 mutableState.value = AppUpdateState.Checking
+                if (!crashRecovery) {
+                    setLastCheckAttemptTimestamp(context, System.currentTimeMillis())
+                }
 
                 runCatching {
-                    val request =
-                        Request.Builder()
-                            .url(RELEASES_URL)
-                            .header("Accept", "application/vnd.github+json")
-                            .header("X-GitHub-Api-Version", "2022-11-28")
-                            .header("User-Agent", "Lytrix-Player/$currentVersion")
-                            .build()
-
-                    val allReleases =
-                        client.newCall(request).execute().use { response ->
-                            check(response.isSuccessful) { "GitHub returned ${response.code}" }
-                            json.decodeFromString<List<GitHubRelease>>(checkNotNull(response.body).string())
-                        }
+                    val allReleases = fetchReleasesWithFallback(context)
 
                     val publicReleases =
                         allReleases
@@ -318,7 +368,8 @@ object AppUpdateManager {
                         notifyAvailable(context, update)
                     }
                     update
-                }.getOrElse {
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
                     val cachedJson = getCachedAvailableUpdateJson(context)
                     val cached = runCatching { json.decodeFromString<GitHubRelease>(cachedJson) }.getOrNull()
                     mutableState.value = cached?.let(AppUpdateState::Available) ?: AppUpdateState.Error(UpdateFailure.CHECK)
@@ -326,6 +377,179 @@ object AppUpdateManager {
                 }
             }
         }
+
+    private fun fetchReleasesWithFallback(context: Context): List<GitHubRelease> {
+        val cachedJson = getCachedReleasesJson(context)
+        val cachedEtag = getReleasesEtag(context)
+        val requestBuilder =
+            Request.Builder()
+                .url(RELEASES_URL)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("User-Agent", "Lytrix-Player/$currentVersion")
+        if (cachedEtag.isNotBlank() && cachedJson.isNotEmpty()) {
+            requestBuilder.header("If-None-Match", cachedEtag)
+        }
+
+        val apiResult = runCatching {
+            client.newCall(requestBuilder.build()).execute().use { response ->
+                if (response.code == 304 && cachedJson.isNotEmpty()) {
+                    return@use json.decodeFromString<List<GitHubRelease>>(cachedJson)
+                }
+                check(response.isSuccessful) { "GitHub returned ${response.code}" }
+                response.header("ETag")?.takeIf { it.isNotBlank() }?.let { etag ->
+                    setReleasesEtag(context, etag)
+                }
+                json.decodeFromString<List<GitHubRelease>>(checkNotNull(response.body).string())
+            }
+        }
+        apiResult.getOrNull()?.let { return it }
+
+        // Fallback to public GitHub releases.atom + expanded_assets HTML when api.github.com is rate-limited (403/429) or blocked
+        return fetchReleasesFromWebFallback()
+    }
+
+    private fun fetchReleasesFromWebFallback(): List<GitHubRelease> {
+        val atomRequest =
+            Request.Builder()
+                .url(RELEASES_ATOM_URL)
+                .header("User-Agent", "Lytrix-Player/$currentVersion")
+                .build()
+        val atomXml = client.newCall(atomRequest).execute().use { response ->
+            check(response.isSuccessful) { "Releases Atom returned ${response.code}" }
+            checkNotNull(response.body).string()
+        }
+        val parsed = parseReleasesAtom(atomXml)
+        // Fetch APK assets for the latest few releases (covers stable & nightly without hitting api.github.com)
+        return parsed.mapIndexed { index, release ->
+            if (index < 3 && release.tagName.isNotBlank()) {
+                val assets = runCatching { fetchExpandedAssets(release.tagName) }.getOrDefault(emptyList())
+                if (assets.isNotEmpty()) release.copy(assets = assets) else release
+            } else {
+                release
+            }
+        }
+    }
+
+    internal fun parseReleasesAtom(atomXml: String): List<GitHubRelease> {
+        val releases = mutableListOf<GitHubRelease>()
+        val parser = Xml.newPullParser().apply {
+            setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            setInput(StringReader(atomXml))
+        }
+        var inEntry = false
+        var tagName = ""
+        var title = ""
+        var updated = ""
+        var htmlUrl = ""
+        var bodyHtml = ""
+
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "entry" -> {
+                        inEntry = true
+                        tagName = ""
+                        title = ""
+                        updated = ""
+                        htmlUrl = ""
+                        bodyHtml = ""
+                    }
+                    "link" -> if (inEntry) {
+                        val href = parser.getAttributeValue(null, "href").orEmpty()
+                        if (href.contains("/releases/tag/")) {
+                            htmlUrl = href
+                            tagName = href.substringAfterLast("/releases/tag/")
+                        }
+                    }
+                    "id" -> if (inEntry && tagName.isBlank()) {
+                        val idText = parser.nextText().trim()
+                        if (idText.contains("/")) {
+                            tagName = idText.substringAfterLast("/")
+                        }
+                    }
+                    "title" -> if (inEntry) {
+                        title = parser.nextText().trim()
+                    }
+                    "updated" -> if (inEntry) {
+                        updated = parser.nextText().trim()
+                    }
+                    "content" -> if (inEntry) {
+                        bodyHtml = parser.nextText()
+                    }
+                }
+                XmlPullParser.END_TAG -> if (parser.name == "entry" && inEntry) {
+                    inEntry = false
+                    if (tagName.isNotBlank()) {
+                        val decodedBody =
+                            if (bodyHtml.isBlank()) null
+                            else HtmlCompat.fromHtml(bodyHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+                        val isNightlyTag = tagName.equals(NIGHTLY_TAG, ignoreCase = true) || tagName.contains("nightly", ignoreCase = true)
+                        val isPre = isNightlyTag || (ReleaseVersion.parse(tagName)?.prerelease?.isNotEmpty() == true)
+                        releases += GitHubRelease(
+                            tagName = tagName,
+                            name = title.ifBlank { tagName },
+                            body = decodedBody,
+                            draft = false,
+                            prerelease = isPre,
+                            publishedAt = updated.ifBlank { null },
+                            htmlUrl = htmlUrl.ifBlank { "https://github.com/$GITHUB_REPO/releases/tag/$tagName" },
+                        )
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return releases
+    }
+
+    private fun fetchExpandedAssets(tagName: String): List<GitHubReleaseAsset> {
+        val encodedTag = URLEncoder.encode(tagName, "UTF-8").replace("+", "%20")
+        val request =
+            Request.Builder()
+                .url("$EXPANDED_ASSETS_BASE_URL$encodedTag")
+                .header("User-Agent", "Lytrix-Player/$currentVersion")
+                .build()
+        val html = client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return emptyList()
+            response.body?.string().orEmpty()
+        }
+        return parseExpandedAssetsHtml(html)
+    }
+
+    internal fun parseExpandedAssetsHtml(html: String): List<GitHubReleaseAsset> {
+        val assets = mutableListOf<GitHubReleaseAsset>()
+        val rowRegex = Regex("""<li\b[^>]*>([\s\S]*?)</li>""")
+        val hrefRegex = Regex("""href="(/[^"]+/releases/download/[^"]+\.apk)"""", RegexOption.IGNORE_CASE)
+        val digestRegex = Regex("""sha256:[0-9a-fA-F]{64}""")
+        val sizeRegex = Regex("""(\d+(?:\.\d+)?)\s*(GB|MB|KB|Bytes)""", RegexOption.IGNORE_CASE)
+
+        for (rowMatch in rowRegex.findAll(html)) {
+            val block = rowMatch.groupValues[1]
+            val hrefMatch = hrefRegex.find(block) ?: continue
+            val path = hrefMatch.groupValues[1]
+            val name = path.substringAfterLast('/')
+            val digest = digestRegex.find(block)?.value
+            val sizeBytes = sizeRegex.find(block)?.let { sm ->
+                val value = sm.groupValues[1].toDoubleOrNull() ?: 0.0
+                when (sm.groupValues[2].lowercase()) {
+                    "gb" -> (value * 1024 * 1024 * 1024).toLong()
+                    "mb" -> (value * 1024 * 1024).toLong()
+                    "kb" -> (value * 1024).toLong()
+                    else -> value.toLong()
+                }
+            } ?: 0L
+            assets += GitHubReleaseAsset(
+                name = name,
+                state = "uploaded",
+                size = sizeBytes,
+                digest = digest,
+                downloadUrl = "https://github.com$path",
+            )
+        }
+        return assets
+    }
 
     suspend fun download(
         context: Context,
@@ -347,7 +571,7 @@ object AppUpdateManager {
             }
 
             runCatching {
-                check(asset.size in 1..MAX_APK_BYTES) { "Invalid update size" }
+                check(asset.size in 0..MAX_APK_BYTES) { "Invalid update size" }
                 val updateDir = File(context.cacheDir, "updates").apply { mkdirs() }
                 updateDir.listFiles()?.forEach(File::delete)
                 val partial = File(updateDir, "Lytrix-${release.version}.apk.part")
@@ -390,10 +614,19 @@ object AppUpdateManager {
                 }
 
                 check(partial.renameTo(output)) { "Could not finalize update file" }
-                mutableState.value = AppUpdateState.Downloaded(release, output, verified = !skipVerification)
-            }.onFailure {
+                mutableState.value = AppUpdateState.Downloaded(
+                    release = release,
+                    file = output,
+                    verified = !skipVerification && asset.digest != null,
+                )
+            }.onFailure { error ->
+                if (error is CancellationException && activeDownload?.isCanceled() != true) {
+                    mutableState.value = AppUpdateState.Available(release)
+                    activeDownload = null
+                    throw error
+                }
                 mutableState.value =
-                    if (activeDownload?.isCanceled() == true) {
+                    if (activeDownload?.isCanceled() == true || error is CancellationException) {
                         AppUpdateState.Available(release)
                     } else {
                         AppUpdateState.Error(UpdateFailure.DOWNLOAD, release)
@@ -554,7 +787,7 @@ object AppUpdateManager {
 
         val notification =
             NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_notification_lytrix)
                 .setContentTitle("Lytrix ${release.version} is available")
                 .setContentText("Tap to review release notes and install the update.")
                 .setContentIntent(pendingIntent)

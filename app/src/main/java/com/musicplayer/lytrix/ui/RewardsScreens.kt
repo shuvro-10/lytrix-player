@@ -94,72 +94,84 @@ fun ShopScreen(onBack: () -> Unit) {
         if (!com.musicplayer.lytrix.ui.AdManager.isNetworkAvailable(context)) {
             isOffline = true
             isLoading = false
-            return@LaunchedEffect
         }
+    }
+
+    DisposableEffect(Unit) {
         val user = FirebaseAuth.getInstance().currentUser
-        if (user != null) {
-            val database = FirebaseDatabase.getInstance().reference
-            database.child("users").child(user.uid).child("coins")
-                .addValueEventListener(object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        coinBalance = getSafeInt(snapshot)
-                        isLoading = false
-                    }
-                    override fun onCancelled(error: DatabaseError) { isLoading = false }
-                })
-
-            database.child("users").child(user.uid).child("coin_history").limitToLast(30)
-                .addValueEventListener(object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        val list = mutableListOf<CoinHistory>()
-                        for (child in snapshot.children) {
-                            val title = child.child("title").getValue(String::class.java) ?: "Unknown"
-                            val amount = getSafeInt(child.child("amount"))
-                            val time = child.child("timestamp").getValue(Any::class.java)?.let {
-                                when(it) { is Long -> it; is Int -> it.toLong(); is String -> it.toLongOrNull(); else -> null }
-                            } ?: 0L
-                            list.add(CoinHistory(title, amount, time))
-                        }
-                        historyList = list.sortedByDescending { it.timestamp }
-                    }
-                    override fun onCancelled(error: DatabaseError) {}
-                })
-
-            database.child("shop_config").addListenerForSingleValueEvent(object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    if (snapshot.exists()) {
-                        adRewardCoins = getSafeInt(snapshot.child("ad_reward_coins")).takeIf { it > 0 } ?: 100
-                        prices = mapOf(
-                            "p1" to (getSafeInt(snapshot.child("pack_1_coins")).takeIf { it > 0 } ?: 400),
-                            "p2" to (getSafeInt(snapshot.child("pack_2_coins")).takeIf { it > 0 } ?: 1000),
-                            "p3" to (getSafeInt(snapshot.child("pack_3_coins")).takeIf { it > 0 } ?: 2000),
-                            "p4" to (getSafeInt(snapshot.child("pack_4_coins")).takeIf { it > 0 } ?: 4000),
-                            "p5" to (getSafeInt(snapshot.child("pack_5_coins")).takeIf { it > 0 } ?: 8000),
-                            "p6" to (getSafeInt(snapshot.child("pack_6_coins")).takeIf { it > 0 } ?: 4000)
-                        )
-                    }
-                }
-                override fun onCancelled(error: DatabaseError) {}
-            })
-
-            database.child("daily_tasks").addValueEventListener(object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    if (snapshot.exists()) {
-                        val loadedTasks = mutableListOf<LiveTask>()
-                        for (i in 1..6) {
-                            if (snapshot.hasChild("task_${i}_title")) {
-                                val title = snapshot.child("task_${i}_title").getValue(String::class.java) ?: ""
-                                val coins = getSafeInt(snapshot.child("task_${i}_coins"))
-                                loadedTasks.add(LiveTask("task_$i", title, coins))
-                            }
-                        }
-                        liveTasks = loadedTasks
-                    }
-                }
-                override fun onCancelled(error: DatabaseError) {}
-            })
-        } else {
+        if (user == null) {
             isLoading = false
+            return@DisposableEffect onDispose {}
+        }
+        val database = FirebaseDatabase.getInstance().reference
+        val coinsRef = database.child("users").child(user.uid).child("coins")
+        val coinsListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                coinBalance = getSafeInt(snapshot)
+                isLoading = false
+            }
+            override fun onCancelled(error: DatabaseError) { isLoading = false }
+        }
+        coinsRef.addValueEventListener(coinsListener)
+
+        val historyQuery = database.child("users").child(user.uid).child("coin_history").limitToLast(30)
+        val historyListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val list = mutableListOf<CoinHistory>()
+                for (child in snapshot.children) {
+                    val title = child.child("title").getValue(String::class.java) ?: "Unknown"
+                    val amount = getSafeInt(child.child("amount"))
+                    val time = child.child("timestamp").getValue(Any::class.java)?.let {
+                        when(it) { is Long -> it; is Int -> it.toLong(); is String -> it.toLongOrNull(); else -> null }
+                    } ?: 0L
+                    list.add(CoinHistory(title, amount, time))
+                }
+                historyList = list.sortedByDescending { it.timestamp }
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        historyQuery.addValueEventListener(historyListener)
+
+        database.child("shop_config").addListenerForSingleValueEvent(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                if (snapshot.exists()) {
+                    adRewardCoins = getSafeInt(snapshot.child("ad_reward_coins")).takeIf { it > 0 } ?: 100
+                    prices = mapOf(
+                        "p1" to (getSafeInt(snapshot.child("pack_1_coins")).takeIf { it > 0 } ?: 400),
+                        "p2" to (getSafeInt(snapshot.child("pack_2_coins")).takeIf { it > 0 } ?: 1000),
+                        "p3" to (getSafeInt(snapshot.child("pack_3_coins")).takeIf { it > 0 } ?: 2000),
+                        "p4" to (getSafeInt(snapshot.child("pack_4_coins")).takeIf { it > 0 } ?: 4000),
+                        "p5" to (getSafeInt(snapshot.child("pack_5_coins")).takeIf { it > 0 } ?: 8000),
+                        "p6" to (getSafeInt(snapshot.child("pack_6_coins")).takeIf { it > 0 } ?: 4000)
+                    )
+                }
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        })
+
+        val tasksRef = database.child("daily_tasks")
+        val tasksListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                if (snapshot.exists()) {
+                    val loadedTasks = mutableListOf<LiveTask>()
+                    for (i in 1..6) {
+                        if (snapshot.hasChild("task_${i}_title")) {
+                            val title = snapshot.child("task_${i}_title").getValue(String::class.java) ?: ""
+                            val coins = getSafeInt(snapshot.child("task_${i}_coins"))
+                            loadedTasks.add(LiveTask("task_$i", title, coins))
+                        }
+                    }
+                    liveTasks = loadedTasks
+                }
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        tasksRef.addValueEventListener(tasksListener)
+
+        onDispose {
+            coinsRef.removeEventListener(coinsListener)
+            historyQuery.removeEventListener(historyListener)
+            tasksRef.removeEventListener(tasksListener)
         }
     }
 
@@ -683,17 +695,27 @@ fun ReferralScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         try { performSilentSync(context) } catch (e: Exception) {}
         if (!com.musicplayer.lytrix.ui.AdManager.isNetworkAvailable(context)) { isOffline = true; return@LaunchedEffect }
+    }
+
+    DisposableEffect(Unit) {
         val user = FirebaseAuth.getInstance().currentUser
-        if (user != null) {
-            val code = "LYT-" + user.uid.take(6).uppercase()
-            inviteCode = code
-            val database = FirebaseDatabase.getInstance().reference
-            database.child("referral_codes").child(code).setValue(user.uid)
-            database.child("users").child(user.uid).child("invite_count").addValueEventListener(object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) { inviteCount = getSafeInt(snapshot) }
-                override fun onCancelled(error: DatabaseError) {}
-            })
-        } else { inviteCode = "LOGIN_REQUIRED" }
+        if (user == null) {
+            inviteCode = "LOGIN_REQUIRED"
+            return@DisposableEffect onDispose {}
+        }
+        val code = "LYT-" + user.uid.take(6).uppercase()
+        inviteCode = code
+        val database = FirebaseDatabase.getInstance().reference
+        database.child("referral_codes").child(code).setValue(user.uid)
+        val inviteRef = database.child("users").child(user.uid).child("invite_count")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) { inviteCount = getSafeInt(snapshot) }
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        inviteRef.addValueEventListener(listener)
+        onDispose {
+            inviteRef.removeEventListener(listener)
+        }
     }
 
     val isDark = LocalIsDarkTheme.current

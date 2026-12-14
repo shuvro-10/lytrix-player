@@ -33,34 +33,59 @@ class HomeTest {
 
     @Test
     fun testChandSifarishMatcherResolution() {
-        kotlinx.coroutines.runBlocking {
-            val officialQuery = com.musicplayer.lytrix.innertube.MusicVideoMatcher.buildVideoSearchQuery(
-                title = "Chand Sifarish",
-                artistNames = listOf("Shaan", "Kailash Kher"),
-                includeOfficial = true
-            )
-            assertEquals("chand sifarish Shaan Kailash Kher official video", officialQuery)
+        val officialQuery = com.musicplayer.lytrix.innertube.MusicVideoMatcher.buildVideoSearchQuery(
+            title = "Chand Sifarish",
+            artistNames = listOf("Shaan", "Kailash Kher"),
+            includeOfficial = true
+        )
+        assertEquals("chand sifarish Shaan Kailash Kher official video", officialQuery)
 
-            val searchResult = com.musicplayer.lytrix.innertube.YouTube.search(
-                officialQuery,
-                com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_VIDEO
-            ).getOrNull()
+        val ugcEndpoint = com.musicplayer.lytrix.innertube.models.WatchEndpoint(
+            videoId = "Lz2Xw7NSm8I",
+            watchEndpointMusicSupportedConfigs = com.musicplayer.lytrix.innertube.models.WatchEndpoint.WatchEndpointMusicSupportedConfigs(
+                com.musicplayer.lytrix.innertube.models.WatchEndpoint.WatchEndpointMusicSupportedConfigs.WatchEndpointMusicConfig(
+                    com.musicplayer.lytrix.innertube.models.WatchEndpoint.WatchEndpointMusicSupportedConfigs.WatchEndpointMusicConfig.MUSIC_VIDEO_TYPE_UGC
+                )
+            ),
+        )
+        val omvEndpoint = com.musicplayer.lytrix.innertube.models.WatchEndpoint(
+            videoId = "zWEOx7TSM6I",
+            watchEndpointMusicSupportedConfigs = com.musicplayer.lytrix.innertube.models.WatchEndpoint.WatchEndpointMusicSupportedConfigs(
+                com.musicplayer.lytrix.innertube.models.WatchEndpoint.WatchEndpointMusicSupportedConfigs.WatchEndpointMusicConfig(
+                    com.musicplayer.lytrix.innertube.models.WatchEndpoint.WatchEndpointMusicSupportedConfigs.WatchEndpointMusicConfig.MUSIC_VIDEO_TYPE_OMV
+                )
+            ),
+        )
+        val liveConcertClip = com.musicplayer.lytrix.innertube.models.SongItem(
+            id = "Lz2Xw7NSm8I",
+            title = "Chand Sifarish (Live Performance)",
+            artists = listOf(com.musicplayer.lytrix.innertube.models.Artist(name = "Shaan", id = null)),
+            duration = 147,
+            thumbnail = "https://i.ytimg.com/vi/Lz2Xw7NSm8I/hqdefault.jpg",
+            endpoint = ugcEndpoint,
+        )
+        val officialVideo = com.musicplayer.lytrix.innertube.models.SongItem(
+            id = "zWEOx7TSM6I",
+            title = "Chand Sifarish | Official Video | Fanaa | Shaan, Kailash Kher",
+            artists = listOf(
+                com.musicplayer.lytrix.innertube.models.Artist(name = "Shaan", id = null),
+                com.musicplayer.lytrix.innertube.models.Artist(name = "Kailash Kher", id = null),
+            ),
+            duration = 277,
+            thumbnail = "https://i.ytimg.com/vi/zWEOx7TSM6I/hqdefault.jpg",
+            endpoint = omvEndpoint,
+        )
 
-            val candidates = searchResult?.items?.filterIsInstance<com.musicplayer.lytrix.innertube.models.SongItem>().orEmpty()
-            val bestMatch = com.musicplayer.lytrix.innertube.MusicVideoMatcher.findBestMatch(
-                trackTitle = "Chand Sifarish",
-                trackArtistNames = listOf("Shaan", "Kailash Kher"),
-                trackDurationSec = 275L, // 4:35 audio
-                candidates = candidates
-            )
+        val bestMatch = com.musicplayer.lytrix.innertube.MusicVideoMatcher.findBestMatch(
+            trackTitle = "Chand Sifarish",
+            trackArtistNames = listOf("Shaan", "Kailash Kher"),
+            trackDurationSec = 275L,
+            candidates = listOf(liveConcertClip, officialVideo),
+        )
 
-            println("Best match ID: ${bestMatch?.id}, title: ${bestMatch?.title}, duration: ${bestMatch?.duration}")
-            org.junit.Assert.assertNotNull(bestMatch)
-            // Must NOT be the live concert show (147s, Lz2Xw7NSm8I)
-            org.junit.Assert.assertNotEquals("Lz2Xw7NSm8I", bestMatch?.id)
-            // Must be the official music video with duration ~277s
-            org.junit.Assert.assertEquals("zWEOx7TSM6I", bestMatch?.id)
-        }
+        org.junit.Assert.assertNotNull(bestMatch)
+        org.junit.Assert.assertNotEquals("Lz2Xw7NSm8I", bestMatch?.id)
+        org.junit.Assert.assertEquals("zWEOx7TSM6I", bestMatch?.id)
     }
 }
 

@@ -158,7 +158,11 @@ internal object WidgetBitmapHelper {
     fun createRoundedAppIcon(context: Context, cornerRadiusPx: Float, targetSize: Int = 220): Bitmap {
         val raw = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
         val c = Canvas(raw)
-        val icon = context.packageManager.getApplicationIcon(context.packageName)
+        val selectedRes = runCatching {
+            com.musicplayer.lytrix.appicon.AppIconManager.getCurrentIcon(context).launcherIconRes
+        }.getOrNull()
+        val icon = selectedRes?.let { ContextCompat.getDrawable(context, it) }
+            ?: context.packageManager.getApplicationIcon(context.packageName)
         icon.setBounds(0, 0, targetSize, targetSize)
         icon.draw(c)
         val rounded = createRoundedBitmap(raw, cornerRadiusPx, targetSize)

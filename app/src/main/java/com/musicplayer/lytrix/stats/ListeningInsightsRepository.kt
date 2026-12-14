@@ -20,6 +20,12 @@ enum class StatsPeriod(val label: String, val daysBack: Int?) {
     ALL_TIME("All Time", null)
 }
 
+enum class WrappedSourceFilter(val label: String) {
+    ALL("All"),
+    ONLINE("Online"),
+    OFFLINE("Offline"),
+}
+
 enum class ListeningBand(val title: String, val subtitle: String, val hoursWindow: String) {
     EARLY_BIRD("Early Bird", "Your playlists wake up before the rest of the world.", "5 AM – 11 AM"),
     DAYTIME("Daytime Cruiser", "Music keeps your afternoon moving in rhythm.", "12 PM – 4 PM"),
@@ -42,12 +48,17 @@ data class RankedTrackStat(
     val playCount: Int,
     val avgDurationSec: Int,
     val artworkUrl: String?,
+    val songId: String = "",
+    val source: String = "",
+    val uriString: String = "",
+    val playTimeMs: Long = 0L,
 )
 
 data class RankedArtistStat(
     val artist: String,
     val playCount: Int,
     val artworkUrl: String?,
+    val playTimeMs: Long = 0L,
 )
 
 data class WidgetPlaylistSummary(
@@ -80,7 +91,12 @@ data class ListeningInsightsData(
     val archetype: ListenerArchetype,
     val topTracks: List<RankedTrackStat>,
     val topArtists: List<RankedArtistStat>,
-    val playlists: List<WidgetPlaylistSummary>
+    val playlists: List<WidgetPlaylistSummary>,
+    val dailyPlaysMap: Map<LocalDate, Int> = emptyMap(),
+    val longestStreakStart: LocalDate? = null,
+    val longestStreakEnd: LocalDate? = null,
+    val biggestDayDate: LocalDate? = null,
+    val measuredPlaysCount: Int = 0,
 )
 
 /**
@@ -96,11 +112,22 @@ object ListeningInsightsRepository {
         val timestampMs: Long,
         val durationSec: Int,
         val artworkUrl: String?,
+        val songId: String = "",
+        val source: String = "",
+        val uriString: String = "",
+    )
+
+    private data class LocalMediaMetadata(
+        val durationsById: Map<Long, Int>,
+        val durationsByKey: Map<String, Int>,
+        val artById: Map<Long, String>,
+        val artByKey: Map<String, String>,
     )
 
     suspend fun load(
         context: Context,
-        period: StatsPeriod = StatsPeriod.ALL_TIME
+        period: StatsPeriod = StatsPeriod.ALL_TIME,
+        sourceFilter: WrappedSourceFilter = WrappedSourceFilter.ALL,
     ): ListeningInsightsData = withContext(Dispatchers.IO) {
         val db = AppDatabase.getDatabase(context)
         val detailedPrefs = context.getSharedPreferences("detailed_playtime", Context.MODE_PRIVATE)
@@ -108,7 +135,6 @@ object ListeningInsightsRepository {
         val videoMs = detailedPrefs.getLong("video_ms", 0L)
         val weeklyPrefMs = detailedPrefs.getLong("weekly_ms", 0L)
 
-        val nowMs = System.currentTimeMillis()
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val todayStartMs = today.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -117,62 +143,98 @@ object ListeningInsightsRepository {
             today.minusDays((days - 1).toLong()).atStartOfDay(zone).toInstant().toEpochMilli()
         } ?: 0L
 
-        val playtimeRows = runCatching { db.playtimeDao().getAllPlaytime() }.getOrDefault(emptyList())
-        val totalDbMs = playtimeRows.sumOf { it.durationPlayedMs }
-        val totalMs = maxOf(totalDbMs, audioMs + videoMs)
-        val periodPlayMs = if (cutoffMs == 0L) {
-            totalMs
+        val playtimeRows = if (sourceFilter == WrappedSourceFilter.ALL) {
+            runCatching { db.playtimeDao().getAllPlaytime() }.getOrDefault(emptyList())
         } else {
-            val dbPeriod = playtimeRows.filter { it.timestampMs >= cutoffMs }.sumOf { it.durationPlayedMs }
-            if (period == StatsPeriod.LAST_7_DAYS) maxOf(dbPeriod, weeklyPrefMs) else dbPeriod
+            emptyList()
         }
-        val todayMs = playtimeRows.filter { it.timestampMs >= todayStartMs }.sumOf { it.durationPlayedMs }
-        val weekMs = maxOf(
-            playtimeRows.filter { it.timestampMs >= weekStartMs }.sumOf { it.durationPlayedMs },
-            weeklyPrefMs
-        )
 
-        // Daily aggregation from playtime rows + history timestamps
         val dailyMsMap = HashMap<LocalDate, Long>()
+        val dailyPlaysMap = HashMap<LocalDate, Int>()
         playtimeRows.forEach { row ->
             val d = Instant.ofEpochMilli(row.timestampMs).atZone(zone).toLocalDate()
             dailyMsMap[d] = (dailyMsMap[d] ?: 0L) + row.durationPlayedMs
+            dailyPlaysMap[d] = (dailyPlaysMap[d] ?: 0) + 1
         }
 
         val onlineHistory = runCatching { db.onlineHistoryDao().getAllOnlineHistory().first() }.getOrDefault(emptyList())
         val audioHistory = runCatching { db.audioHistoryDao().getAllAudioHistory() }.getOrDefault(emptyList())
-        val (localDurationsById, localDurationsByKey) = loadLocalMediaDurationsSec(context)
+        val localMeta = loadLocalMediaMetadata(context)
+        val customArtPrefs = runCatching {
+            context.getSharedPreferences("custom_album_arts", Context.MODE_PRIVATE)
+        }.getOrNull()
 
-        val combinedEvents = buildList {
-            onlineHistory.forEach { e ->
-                add(
-                    RawPlayEvent(
-                        title = e.title.trim(),
-                        artist = cleanArtistText(e.artist),
-                        timestampMs = e.timestamp,
-                        durationSec = (e.duration / 1000L).toInt().coerceAtLeast(0),
-                        artworkUrl = e.imageUrl.takeIf { it.isNotBlank() }
-                    )
-                )
+        val onlineEvents = onlineHistory.map { e ->
+            RawPlayEvent(
+                title = e.title.trim(),
+                artist = cleanArtistText(e.artist),
+                timestampMs = e.timestamp,
+                durationSec = (e.duration / 1000L).toInt().coerceAtLeast(0),
+                artworkUrl = e.imageUrl.takeIf { it.isNotBlank() },
+                songId = e.songId,
+                source = e.source,
+                uriString = e.uriString,
+            )
+        }
+        val localEvents = audioHistory.map { e ->
+            val resolvedTitle = e.title.trim()
+            val resolvedArtist = cleanArtistText(e.artist)
+            val key = "${resolvedTitle.lowercase(Locale.ROOT)}||${resolvedArtist.lowercase(Locale.ROOT)}"
+            val sec = (e.durationMs / 1000L).toInt().takeIf { it > 0 }
+                ?: localMeta.durationsById[e.songId]
+                ?: localMeta.durationsByKey[key]
+                ?: 0
+            val localArt = localMeta.artById[e.songId]
+                ?: localMeta.artByKey[key]
+                ?: runCatching { customArtPrefs?.getString(e.songId.toString(), null) }.getOrNull()?.takeIf { it.isNotBlank() }
+            val localUri = runCatching {
+                android.content.ContentUris.withAppendedId(
+                    android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    e.songId
+                ).toString()
+            }.getOrDefault("")
+            RawPlayEvent(
+                title = resolvedTitle,
+                artist = resolvedArtist,
+                timestampMs = e.timestamp,
+                durationSec = sec,
+                artworkUrl = localArt,
+                songId = e.songId.toString(),
+                source = "LOCAL",
+                uriString = localUri,
+            )
+        }
+
+        val combinedEvents = when (sourceFilter) {
+            WrappedSourceFilter.ALL -> onlineEvents + localEvents
+            WrappedSourceFilter.ONLINE -> onlineEvents
+            WrappedSourceFilter.OFFLINE -> localEvents + onlineEvents.filter { it.uriString.startsWith("file://") }
+        }
+
+        val totalMs: Long
+        val periodPlayMs: Long
+        val todayMs: Long
+        val weekMs: Long
+        if (sourceFilter == WrappedSourceFilter.ALL) {
+            val totalDbMs = playtimeRows.sumOf { it.durationPlayedMs }
+            totalMs = maxOf(totalDbMs, audioMs + videoMs)
+            periodPlayMs = if (cutoffMs == 0L) {
+                totalMs
+            } else {
+                val dbPeriod = playtimeRows.filter { it.timestampMs >= cutoffMs }.sumOf { it.durationPlayedMs }
+                if (period == StatsPeriod.LAST_7_DAYS) maxOf(dbPeriod, weeklyPrefMs) else dbPeriod
             }
-            audioHistory.forEach { e ->
-                val resolvedTitle = e.title.trim()
-                val resolvedArtist = cleanArtistText(e.artist)
-                val key = "${resolvedTitle.lowercase(Locale.ROOT)}||${resolvedArtist.lowercase(Locale.ROOT)}"
-                val sec = (e.durationMs / 1000L).toInt().takeIf { it > 0 }
-                    ?: localDurationsById[e.songId]
-                    ?: localDurationsByKey[key]
-                    ?: 0
-                add(
-                    RawPlayEvent(
-                        title = resolvedTitle,
-                        artist = resolvedArtist,
-                        timestampMs = e.timestamp,
-                        durationSec = sec,
-                        artworkUrl = null
-                    )
-                )
-            }
+            todayMs = playtimeRows.filter { it.timestampMs >= todayStartMs }.sumOf { it.durationPlayedMs }
+            weekMs = maxOf(
+                playtimeRows.filter { it.timestampMs >= weekStartMs }.sumOf { it.durationPlayedMs },
+                weeklyPrefMs
+            )
+        } else {
+            fun RawPlayEvent.estimatedMs(): Long = durationSec.coerceAtLeast(0).toLong() * 1000L
+            totalMs = combinedEvents.sumOf { it.estimatedMs() }
+            periodPlayMs = if (cutoffMs == 0L) totalMs else combinedEvents.filter { it.timestampMs >= cutoffMs }.sumOf { it.estimatedMs() }
+            todayMs = combinedEvents.filter { it.timestampMs >= todayStartMs }.sumOf { it.estimatedMs() }
+            weekMs = combinedEvents.filter { it.timestampMs >= weekStartMs }.sumOf { it.estimatedMs() }
         }
 
         // Seed active days from play events if playtime_stats didn't capture a quick skip/track
@@ -180,23 +242,31 @@ object ListeningInsightsRepository {
         combinedEvents.forEach { ev ->
             val d = Instant.ofEpochMilli(ev.timestampMs).atZone(zone).toLocalDate()
             activeDates.add(d)
-            if (d !in dailyMsMap) dailyMsMap[d] = (ev.durationSec.coerceAtLeast(180) * 1000L)
+            dailyPlaysMap[d] = (dailyPlaysMap[d] ?: 0) + 1
+            val eventMs = ev.durationSec.coerceAtLeast(0).toLong() * 1000L
+            if (sourceFilter != WrappedSourceFilter.ALL) {
+                dailyMsMap[d] = (dailyMsMap[d] ?: 0L) + eventMs
+            } else if (d !in dailyMsMap) {
+                dailyMsMap[d] = eventMs
+            }
         }
 
-        val filteredEvents = if (cutoffMs == 0L) combinedEvents else combinedEvents.filter { it.timestampMs >= cutoffMs }
-        val eventsForStats = if (filteredEvents.isNotEmpty()) filteredEvents else combinedEvents
+        val eventsForStats = if (cutoffMs == 0L) combinedEvents else combinedEvents.filter { it.timestampMs >= cutoffMs }
 
         val playsByHour = IntArray(24)
         eventsForStats.forEach { ev ->
             val h = Instant.ofEpochMilli(ev.timestampMs).atZone(zone).hour
             if (h in 0..23) playsByHour[h]++
         }
-        // Fallback to playtime timestamps if play history list was cleared
-        if (playsByHour.sum() == 0) {
-            playtimeRows.forEach { row ->
-                val h = Instant.ofEpochMilli(row.timestampMs).atZone(zone).hour
-                if (h in 0..23) playsByHour[h]++
-            }
+        // Fallback to playtime timestamps for the same period if play history list was cleared
+        if (playsByHour.sum() == 0 && sourceFilter == WrappedSourceFilter.ALL) {
+            playtimeRows
+                .asSequence()
+                .filter { cutoffMs == 0L || it.timestampMs >= cutoffMs }
+                .forEach { row ->
+                    val h = Instant.ofEpochMilli(row.timestampMs).atZone(zone).hour
+                    if (h in 0..23) playsByHour[h]++
+                }
         }
 
         val peakHour = playsByHour.indices.maxByOrNull { playsByHour[it] } ?: 20
@@ -217,18 +287,25 @@ object ListeningInsightsRepository {
                 val sample = group.maxByOrNull { it.artworkUrl?.length ?: 0 } ?: group.first()
                 val validDurs = group.map { it.durationSec }.filter { it > 0 }
                 val avgDur = if (validDurs.isNotEmpty()) validDurs.average().toInt() else 0
+                val totalTrackMs = group.sumOf { (it.durationSec.takeIf { d -> d > 0 } ?: avgDur) * 1000L }
+                val playable = group.firstOrNull { it.uriString.isNotBlank() || it.songId.isNotBlank() } ?: sample
                 RankedTrackStat(
                     title = sample.title,
                     artist = sample.artist.ifBlank { "Unknown Artist" },
                     playCount = group.size,
                     avgDurationSec = avgDur,
-                    artworkUrl = group.firstNotNullOfOrNull { it.artworkUrl }
+                    artworkUrl = group.firstNotNullOfOrNull { it.artworkUrl },
+                    songId = playable.songId,
+                    source = playable.source,
+                    uriString = playable.uriString,
+                    playTimeMs = totalTrackMs,
                 )
             }
             .sortedByDescending { it.playCount }
             .take(15)
 
         // Aggregate Top Artists using configurable ArtistSeparatorManager tokens
+        val splitCollabs = com.musicplayer.lytrix.utils.ArtistSeparatorManager.isSplitCollaboratorsInStats(context)
         val artistCounts = HashMap<String, MutableList<RawPlayEvent>>()
         eventsForStats.forEach { ev ->
             val primary = com.musicplayer.lytrix.utils.ArtistSeparatorManager.splitArtists(context, ev.artist)
@@ -236,18 +313,26 @@ object ListeningInsightsRepository {
                 if (ev.artist.isNotBlank()) {
                     artistCounts.getOrPut(ev.artist) { mutableListOf() }.add(ev)
                 }
-            } else {
+            } else if (splitCollabs) {
                 primary.take(2).forEach { name ->
                     artistCounts.getOrPut(name) { mutableListOf() }.add(ev)
                 }
+            } else {
+                artistCounts.getOrPut(primary.first()) { mutableListOf() }.add(ev)
             }
         }
         val topArtists = artistCounts.entries
             .map { (name, list) ->
+                val totalArtistMs = list.sumOf { it.durationSec.coerceAtLeast(0) * 1000L }
+                val soloArt = list.firstOrNull { ev ->
+                    !ev.artworkUrl.isNullOrBlank() &&
+                        com.musicplayer.lytrix.utils.ArtistSeparatorManager.splitArtists(context, ev.artist).size <= 1
+                }?.artworkUrl
                 RankedArtistStat(
                     artist = name,
                     playCount = list.size,
-                    artworkUrl = list.firstNotNullOfOrNull { it.artworkUrl }
+                    artworkUrl = soloArt ?: list.firstNotNullOfOrNull { it.artworkUrl },
+                    playTimeMs = totalArtistMs,
                 )
             }
             .sortedByDescending { it.playCount }
@@ -255,9 +340,12 @@ object ListeningInsightsRepository {
 
         // Compute streaks & biggest listening day
         val (currentStreak, longestStreak) = computeStreaks(activeDates, today)
+        val (longestStart, longestEnd) = computeLongestStreakBounds(activeDates)
         val biggestEntry = dailyMsMap.entries.maxByOrNull { it.value }
-        val biggestLabel = biggestEntry?.key?.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()))
+        val biggestDate = biggestEntry?.key
+        val biggestLabel = biggestDate?.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()))
         val biggestMinutes = ((biggestEntry?.value ?: 0L) / 60_000L).toInt()
+        val measuredPlays = eventsForStats.count { it.durationSec > 0 }.coerceAtLeast(if (totalMs > 0L) eventsForStats.size else 0)
 
         val uniqueTracksCount = trackGroups.size
         val uniqueArtistsCount = artistCounts.size
@@ -299,7 +387,12 @@ object ListeningInsightsRepository {
             archetype = archetype,
             topTracks = topTracks,
             topArtists = topArtists,
-            playlists = playlists
+            playlists = playlists,
+            dailyPlaysMap = dailyPlaysMap,
+            longestStreakStart = longestStart,
+            longestStreakEnd = longestEnd,
+            biggestDayDate = biggestDate,
+            measuredPlaysCount = measuredPlays,
         )
     }
 
@@ -318,7 +411,7 @@ object ListeningInsightsRepository {
         val likedCount = runCatching {
             val onlineLiked = context.getSharedPreferences("online_liked_songs", Context.MODE_PRIVATE)
                 .getStringSet("liked_ids", emptySet())?.size ?: 0
-            val localLiked = db.favoriteDao().getAllFavoriteSongIds().first().size
+            val localLiked = db.songMetadataDao().getAllFavoriteSongIds().first().size
             onlineLiked + localLiked
         }.getOrDefault(0)
         result.add(WidgetPlaylistSummary(id = "-1", title = "Liked Songs", trackCount = likedCount, type = "liked"))
@@ -370,15 +463,23 @@ object ListeningInsightsRepository {
         return result.distinctBy { "${it.type}_${it.id}_${it.title}" }.take(6)
     }
 
-    private fun loadLocalMediaDurationsSec(context: Context): Pair<Map<Long, Int>, Map<String, Int>> {
-        val byId = HashMap<Long, Int>()
-        val byKey = HashMap<String, Int>()
+    private fun loadLocalMediaMetadata(context: Context): LocalMediaMetadata {
+        val durationsById = HashMap<Long, Int>()
+        val durationsByKey = HashMap<String, Int>()
+        val artById = HashMap<Long, String>()
+        val artByKey = HashMap<String, String>()
+        val customArtPrefs = runCatching {
+            context.getSharedPreferences("custom_album_arts", Context.MODE_PRIVATE)
+        }.getOrNull()
+        val albumArtBaseUri = android.net.Uri.parse("content://media/external/audio/albumart")
+
         runCatching {
             val projection = arrayOf(
                 android.provider.MediaStore.Audio.Media._ID,
                 android.provider.MediaStore.Audio.Media.TITLE,
                 android.provider.MediaStore.Audio.Media.ARTIST,
-                android.provider.MediaStore.Audio.Media.DURATION
+                android.provider.MediaStore.Audio.Media.DURATION,
+                android.provider.MediaStore.Audio.Media.ALBUM_ID,
             )
             context.contentResolver.query(
                 android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -391,22 +492,38 @@ object ListeningInsightsRepository {
                 val titleIdx = cursor.getColumnIndex(android.provider.MediaStore.Audio.Media.TITLE)
                 val artistIdx = cursor.getColumnIndex(android.provider.MediaStore.Audio.Media.ARTIST)
                 val durIdx = cursor.getColumnIndex(android.provider.MediaStore.Audio.Media.DURATION)
+                val albumIdIdx = cursor.getColumnIndex(android.provider.MediaStore.Audio.Media.ALBUM_ID)
                 while (cursor.moveToNext()) {
+                    val songId = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
                     val durMs = if (durIdx >= 0) cursor.getLong(durIdx) else 0L
                     val sec = (durMs / 1000L).toInt()
-                    if (sec <= 0) continue
-                    if (idIdx >= 0) {
-                        byId[cursor.getLong(idIdx)] = sec
+                    val t = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty().trim().lowercase(Locale.ROOT) else ""
+                    val a = cleanArtistText(if (artistIdx >= 0) cursor.getString(artistIdx).orEmpty() else "").lowercase(Locale.ROOT)
+                    val key = if (t.isNotBlank()) "$t||$a" else ""
+
+                    if (sec > 0) {
+                        if (songId >= 0L) durationsById[songId] = sec
+                        if (key.isNotEmpty()) durationsByKey[key] = sec
                     }
-                    if (titleIdx >= 0) {
-                        val t = cursor.getString(titleIdx).orEmpty().trim().lowercase(Locale.ROOT)
-                        val a = cleanArtistText(if (artistIdx >= 0) cursor.getString(artistIdx).orEmpty() else "").lowercase(Locale.ROOT)
-                        if (t.isNotBlank()) byKey["$t||$a"] = sec
+
+                    val customArt = if (songId >= 0L) {
+                        runCatching { customArtPrefs?.getString(songId.toString(), null) }.getOrNull()
+                    } else null
+                    val albumId = if (albumIdIdx >= 0) cursor.getLong(albumIdIdx) else -1L
+                    val resolvedArt = customArt?.takeIf { it.isNotBlank() } ?: if (albumId > 0L) {
+                        runCatching {
+                            android.content.ContentUris.withAppendedId(albumArtBaseUri, albumId).toString()
+                        }.getOrNull()
+                    } else null
+
+                    if (!resolvedArt.isNullOrBlank()) {
+                        if (songId >= 0L) artById[songId] = resolvedArt
+                        if (key.isNotEmpty()) artByKey[key] = resolvedArt
                     }
                 }
             }
         }
-        return byId to byKey
+        return LocalMediaMetadata(durationsById, durationsByKey, artById, artByKey)
     }
 
     private fun resolveUserName(context: Context): String {
@@ -441,6 +558,30 @@ object ListeningInsightsRepository {
             }
         }
         return current to longest
+    }
+
+    private fun computeLongestStreakBounds(dates: Set<LocalDate>): Pair<LocalDate?, LocalDate?> {
+        if (dates.isEmpty()) return null to null
+        val sorted = dates.sorted()
+        var bestStart = sorted.first()
+        var bestEnd = sorted.first()
+        var bestLen = 1
+        var curStart = sorted.first()
+        var curLen = 1
+        for (i in 1 until sorted.size) {
+            if (sorted[i - 1].plusDays(1) == sorted[i]) {
+                curLen++
+                if (curLen > bestLen) {
+                    bestLen = curLen
+                    bestStart = curStart
+                    bestEnd = sorted[i]
+                }
+            } else {
+                curStart = sorted[i]
+                curLen = 1
+            }
+        }
+        return bestStart to bestEnd
     }
 
     private fun cleanArtistText(raw: String): String {
