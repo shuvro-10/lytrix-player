@@ -177,6 +177,10 @@ fun M3ExpressiveNowPlayingFullScreen(
     val dataStore = remember { DataStoreManager(context) }
     val gesturesEnabled by dataStore.playerGesturesEnabledFlow.collectAsState(initial = true)
     val isTransitionEnabled by dataStore.nextSongTransitionAnimationFlow.collectAsState(initial = true)
+    val isNaturalTransitionEnabled = com.musicplayer.lytrix.ui.component.shouldAllowNaturalTrackTransition(
+        isTransitionEnabled = isTransitionEnabled,
+        repeatMode = repeatMode,
+    )
     val isGuest = rememberIsListenTogetherGuest(viewModel)
     val isAppOnlineSong = viewModel.isSongOnline(song)
     val isYtSong = remember(song.filePath, song.albumArtUriString, song.uriString) { isYouTubeSong(song) }
@@ -245,9 +249,13 @@ fun M3ExpressiveNowPlayingFullScreen(
     val scrollState = rememberScrollState()
     var hasRequestedBelowFold by remember(song.id, song.originalId) { mutableStateOf(false) }
     LaunchedEffect(scrollState.value, song.id, song.originalId) {
-        if (scrollState.value > 40 && !hasRequestedBelowFold && isYtSong) {
-            hasRequestedBelowFold = true
-            viewModel.loadNowPlayingRecommendations(song)
+        if (scrollState.value > 40 && isYtSong) {
+            if (!hasRequestedBelowFold) {
+                hasRequestedBelowFold = true
+                viewModel.loadNowPlayingRecommendations(song)
+            } else {
+                viewModel.retryPendingNowPlayingRecommendationsIfOnline(song)
+            }
         }
     }
 
@@ -691,6 +699,7 @@ fun M3ExpressiveNowPlayingFullScreen(
                                         durationMs = duration,
                                         isPlaying = isPlaying,
                                         isTransitionEnabled = isTransitionEnabled,
+                                        isNaturalTransitionEnabled = isNaturalTransitionEnabled,
                                         artData = artData,
                                         nextArtData = nextArtData,
                                         manualSkipTrigger = manualSkipTrigger,
@@ -1301,6 +1310,7 @@ fun M3ExpressiveNowPlayingFullScreen(
                                     durationMs = duration,
                                     isPlaying = isPlaying,
                                     isTransitionEnabled = isTransitionEnabled,
+                                    isNaturalTransitionEnabled = isNaturalTransitionEnabled,
                                     artData = artData,
                                     nextArtData = nextArtData,
                                     manualSkipTrigger = manualSkipTrigger,

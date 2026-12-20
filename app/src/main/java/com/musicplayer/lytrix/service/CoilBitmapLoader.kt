@@ -68,12 +68,38 @@ class CoilBitmapLoader(
                 .build()
 
             val result = applicationContext.imageLoader.execute(request)
-            val resolvedResult = if (result is ErrorResult && uri.scheme?.startsWith("http", ignoreCase = true) == true) {
+            var resolvedResult = if (result is ErrorResult && uri.scheme?.startsWith("http", ignoreCase = true) == true) {
                 com.musicplayer.lytrix.feature.radio.LiveRadioArtworkLoader
                     .get(applicationContext)
                     .execute(request)
             } else {
                 result
+            }
+            if (resolvedResult is ErrorResult) {
+                val uriText = uri.toString()
+                val ytFallback = when {
+                    uriText.contains("i.ytimg.com/vi/") || uriText.contains("img.youtube.com/vi/") -> {
+                        uriText
+                            .replace("maxresdefault.jpg", "hqdefault.jpg")
+                            .replace("sddefault.jpg", "hqdefault.jpg")
+                            .replace("hq720.jpg", "hqdefault.jpg")
+                            .takeIf { it != uriText }
+                    }
+                    uriText.startsWith("http://", ignoreCase = true) ->
+                        "https://" + uriText.removePrefix("http://")
+                    else -> null
+                }
+                if (ytFallback != null) {
+                    val fallbackRequest = ImageRequest.Builder(applicationContext)
+                        .data(ytFallback)
+                        .allowHardware(false)
+                        .size(maxDimensionPx, maxDimensionPx)
+                        .build()
+                    val retryResult = applicationContext.imageLoader.execute(fallbackRequest)
+                    if (retryResult is SuccessResult) {
+                        resolvedResult = retryResult
+                    }
+                }
             }
 
             when (resolvedResult) {

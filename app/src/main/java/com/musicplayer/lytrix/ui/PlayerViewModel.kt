@@ -81,6 +81,12 @@ class PlayerViewModel : ViewModel() {
 
     companion object {
         var activeInstance: PlayerViewModel? = null
+
+        internal fun nextRepeatMode(currentMode: Int): Int = when (currentMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
     }
 
     private fun loadOnlineQueue(context: Context) {
@@ -705,13 +711,7 @@ class PlayerViewModel : ViewModel() {
             val currentMediaId = controller.currentMediaItem?.mediaId ?: return@launch
             val isPlaying = controller.isPlaying
             val pos = controller.currentPosition
-            val mediaItems = currentList.map { s ->
-                androidx.media3.common.MediaItem.Builder()
-                    .setMediaId(s.id.toString())
-                    .setUri(s.uriString)
-                    .setMediaMetadata(buildQueueMediaMetadata(s))
-                    .build()
-            }
+            val mediaItems = currentList.map { s -> buildSongMediaItem(s) }
 
             val newIndex = currentList.indexOfFirst { it.id.toString() == currentMediaId }
             if (newIndex >= 0) {
@@ -1018,6 +1018,28 @@ class PlayerViewModel : ViewModel() {
         val raw = song.albumArtUriString
         if (!raw.isNullOrBlank() && !raw.startsWith("file://")) {
             builder.setArtworkUri(android.net.Uri.parse(raw))
+        }
+        return builder.build()
+    }
+
+    private fun buildSongMediaItem(
+        song: Song,
+        overrideUri: String = song.uriString,
+        metadata: androidx.media3.common.MediaMetadata = buildQueueMediaMetadata(song),
+    ): androidx.media3.common.MediaItem {
+        val builder = androidx.media3.common.MediaItem.Builder()
+            .setMediaId(song.id.toString())
+            .setUri(overrideUri)
+            .setMediaMetadata(metadata)
+        val cacheKey = com.musicplayer.lytrix.storage.SongAudioCacheManager.customCacheKeyForSong(
+            uriString = overrideUri,
+            filePath = song.filePath,
+            mediaType = song.mediaType,
+            songId = song.id,
+            originalId = song.originalId,
+        )
+        if (!cacheKey.isNullOrBlank()) {
+            builder.setCustomCacheKey(cacheKey)
         }
         return builder.build()
     }
@@ -1471,6 +1493,13 @@ class PlayerViewModel : ViewModel() {
                 }
             }
         }
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(_myRoomStatus, metroManager.roomRole) { status, role ->
+                status == "approved" || status == "pending" || role == MetroRoomRole.GUEST
+            }.collect { locked ->
+                com.musicplayer.lytrix.service.PlaybackService.isListenTogetherGuestLocked = locked
+            }
+        }
         future.addListener({
             try {
                 val controller = future.get()
@@ -1515,6 +1544,19 @@ class PlayerViewModel : ViewModel() {
                             metroSleepTimer.onEndOfMediaItem()
                         }
                         lastCountedSongId = null
+                        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                            _currentPosition.value = controller.currentPosition.coerceAtLeast(0L)
+                            _duration.value = controller.duration.takeIf {
+                                it != androidx.media3.common.C.TIME_UNSET && it > 0L
+                            } ?: _duration.value
+                            if (_isVideoModeActive.value) {
+                                videoPlayer?.let { vp ->
+                                    vp.seekTo(0L)
+                                    vp.playWhenReady = controller.playWhenReady
+                                }
+                            }
+                            return
+                        }
                         val was1to1VideoPlaying = _isVideoModeActive.value &&
                             (_isPlaying.value || videoPlayer?.playWhenReady == true) &&
                             (_currentSong.value?.let { !isSong16by9(it) } == true)
@@ -1622,6 +1664,34 @@ class PlayerViewModel : ViewModel() {
                         ).toInt().coerceIn(-12, 12)
                     }
 
+                    override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                        if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) return
+                        val count = controller.mediaItemCount
+                        if (count <= 0) return
+                        val currentQueue = _currentQueueList.value
+                        var needsRebuild = currentQueue.size != count
+                        if (!needsRebuild) {
+                            for (i in 0 until count) {
+                                if (currentQueue[i].id.toString() != controller.getMediaItemAt(i).mediaId) {
+                                    needsRebuild = true
+                                    break
+                                }
+                            }
+                        }
+                        if (needsRebuild) {
+                            val songsById = _songsList.value.associateBy { it.id.toString() }
+                            val rebuilt = (0 until count).mapNotNull { i ->
+                                val item = controller.getMediaItemAt(i)
+                                songsById[item.mediaId]
+                                    ?: com.musicplayer.lytrix.service.NotificationLikeHelper.songFromMediaItem(item)
+                            }
+                            if (rebuilt.isNotEmpty()) {
+                                _currentQueueList.value = rebuilt
+                            }
+                        }
+                        syncCurrentMediaItem(controller)
+                    }
+
                 })
                 if (controller.mediaItemCount == 0) {
                     if (_currentQueueList.value.isNotEmpty()) {
@@ -1644,13 +1714,7 @@ class PlayerViewModel : ViewModel() {
     private fun setPlaylist(songs: List<Song>) {
         _currentQueueList.value = songs
         val controller = mediaController ?: return
-        val mediaItems = songs.map { song ->
-            androidx.media3.common.MediaItem.Builder()
-                .setMediaId(song.id.toString())
-                .setUri(song.uriString)
-                .setMediaMetadata(buildQueueMediaMetadata(song))
-                .build()
-        }
+        val mediaItems = songs.map { song -> buildSongMediaItem(song) }
 
         val context = appContext
         var startIndex = 0
@@ -1794,8 +1858,10 @@ class PlayerViewModel : ViewModel() {
         if (_currentQueueList.value.isEmpty() && controller.mediaItemCount > 0) {
             val q = mutableListOf<Song>()
             for (i in 0 until controller.mediaItemCount) {
-                val mediaId = controller.getMediaItemAt(i).mediaId
-                _songsList.value.find { it.id.toString() == mediaId }?.let { q.add(it) }
+                val item = controller.getMediaItemAt(i)
+                val matched = _songsList.value.find { it.id.toString() == item.mediaId }
+                    ?: com.musicplayer.lytrix.service.NotificationLikeHelper.songFromMediaItem(item)
+                if (matched != null) q.add(matched)
             }
 
             if (q.isNotEmpty()) _currentQueueList.value = q
@@ -1816,6 +1882,7 @@ class PlayerViewModel : ViewModel() {
                 null
             } else {
                 _songsList.value.find { it.id.toString() == currentMediaId }
+                    ?: com.musicplayer.lytrix.service.NotificationLikeHelper.songFromMediaItem(currentMediaItem)
             }
         val isColdReattachToServiceVideo = previousSongId == null &&
             song != null &&
@@ -2219,13 +2286,7 @@ class PlayerViewModel : ViewModel() {
         }
 
         if (!queueMatches) {
-            val mediaItems = listToPlay.map { s ->
-                androidx.media3.common.MediaItem.Builder()
-                    .setMediaId(s.id.toString())
-                    .setUri(s.uriString)
-                    .setMediaMetadata(buildQueueMediaMetadata(s))
-                    .build()
-            }
+            val mediaItems = listToPlay.map { s -> buildSongMediaItem(s) }
 
             controller.setMediaItems(mediaItems, index, startPos)
             lastSentQueueList = listToPlay
@@ -2355,8 +2416,9 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun toggleShuffle() {
+        if (shouldBlockGuestPlayback()) return
         val controller = mediaController ?: return
-        controller.shuffleModeEnabled = !_shuffleModeEnabled.value
+        controller.shuffleModeEnabled = !controller.shuffleModeEnabled
     }
 
     override fun onCleared() {
@@ -2408,14 +2470,9 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun toggleRepeat() {
+        if (shouldBlockGuestPlayback()) return
         val controller = mediaController ?: return
-        val nextMode = when (_repeatMode.value) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
-        }
-
-        controller.repeatMode = nextMode
+        controller.repeatMode = nextRepeatMode(controller.repeatMode)
     }
 
     fun setSearchQuery(query: String) {
@@ -3225,11 +3282,12 @@ class PlayerViewModel : ViewModel() {
             if (controller.getMediaItemAt(i).mediaId == targetSong.id.toString()) {
                 val existingItem = controller.getMediaItemAt(i)
                 val isCurrent = controller.currentMediaItemIndex == i
-                val rebuilt = androidx.media3.common.MediaItem.Builder()
-                    .setMediaId(updatedSong.id.toString())
-                    .setUri(if (replaceMediaUri) updatedSong.uriString else (existingItem.localConfiguration?.uri?.toString() ?: updatedSong.uriString))
-                    .setMediaMetadata(buildSafeMediaMetadata(updatedSong, includeArtworkData = isCurrent))
-                    .build()
+                val targetUri = if (replaceMediaUri) updatedSong.uriString else (existingItem.localConfiguration?.uri?.toString() ?: updatedSong.uriString)
+                val rebuilt = buildSongMediaItem(
+                    song = updatedSong,
+                    overrideUri = targetUri,
+                    metadata = buildSafeMediaMetadata(updatedSong, includeArtworkData = isCurrent),
+                )
                 val wasPlaying = controller.isPlaying
                 controller.replaceMediaItem(i, rebuilt)
                 if (replaceMediaUri && isCurrent) {
@@ -4137,11 +4195,7 @@ class PlayerViewModel : ViewModel() {
             ?.takeIf { it.isNotBlank() }
             ?: com.musicplayer.lytrix.feature.radio.LiveRadioArtworkResolver.cachedArtworkFor(station).orEmpty()
         val updatedSong = station.toLytrixSong(stream = nextStreamUrl, artwork = existingArt)
-        val item = androidx.media3.common.MediaItem.Builder()
-            .setMediaId(updatedSong.id.toString())
-            .setUri(updatedSong.uriString)
-            .setMediaMetadata(buildQueueMediaMetadata(updatedSong))
-            .build()
+        val item = buildSongMediaItem(updatedSong)
         _currentQueueList.value = _currentQueueList.value.map { if (it.id == updatedSong.id) updatedSong else it }
         if (_currentSong.value?.id == updatedSong.id) {
             _currentSong.value = updatedSong
@@ -5478,6 +5532,57 @@ class PlayerViewModel : ViewModel() {
     val isNowPlayingRelatedLoading: kotlinx.coroutines.flow.StateFlow<Boolean> = _isNowPlayingRelatedLoading.asStateFlow()
     private var nowPlayingRelatedJob: kotlinx.coroutines.Job? = null
 
+    @Volatile
+    private var pendingRelatedRetrySong: Song? = null
+    @Volatile
+    private var lastRelatedAttemptAtMs: Long = 0L
+    @Volatile
+    private var relatedNetworkCallbackRegistered: Boolean = false
+
+    private fun ensureRelatedNetworkRecoveryCallback() {
+        val ctx = appContext ?: return
+        if (relatedNetworkCallbackRegistered) return
+        synchronized(this) {
+            if (relatedNetworkCallbackRegistered) return
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
+            val request = android.net.NetworkRequest.Builder()
+                .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(
+                    network: android.net.Network,
+                    networkCapabilities: android.net.NetworkCapabilities,
+                ) {
+                    val hasNet = networkCapabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        networkCapabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    if (!hasNet) return
+                    val pending = pendingRelatedRetrySong ?: return
+                    if (_currentSong.value?.id != pending.id) return
+                    if (_isNowPlayingRelatedLoading.value) return
+                    if (System.currentTimeMillis() - lastRelatedAttemptAtMs < 8_000L) return
+                    viewModelScope.launch(Dispatchers.Main) {
+                        retryPendingNowPlayingRecommendationsIfOnline(pending)
+                    }
+                }
+            }
+            runCatching {
+                cm.registerNetworkCallback(request, callback)
+                relatedNetworkCallbackRegistered = true
+            }
+        }
+    }
+
+    fun retryPendingNowPlayingRecommendationsIfOnline(song: Song) {
+        val pending = pendingRelatedRetrySong ?: return
+        if (pending.id != song.id) return
+        if (_isNowPlayingRelatedLoading.value) return
+        val ctx = appContext ?: return
+        if (!isDeviceOnline(ctx)) return
+        if (System.currentTimeMillis() - lastRelatedAttemptAtMs < 8_000L) return
+        pendingRelatedRetrySong = null
+        loadNowPlayingRecommendations(song, forceRefresh = true)
+    }
+
     fun extractYouTubeVideoId(song: Song): String? {
         val orig = song.originalId?.trim()
         if (!orig.isNullOrBlank() && orig.length == 11 && !orig.contains(" ")) return orig
@@ -5508,7 +5613,6 @@ class PlayerViewModel : ViewModel() {
             .firstOrNull { it.isNotBlank() }
             ?.trim() ?: rawArtistName
         val currentSongTitle = song.title
-        val songArt = song.albumArtUriString
         var videoId = extractYouTubeVideoId(song)
         val now = System.currentTimeMillis()
         if (!forceRefresh && !videoId.isNullOrBlank()) {
@@ -5517,12 +5621,25 @@ class PlayerViewModel : ViewModel() {
                 (now - cached.timestamp) < CACHE_EXPIRATION_MS &&
                 (cached.moreFromArtist.isNotEmpty() || cached.similarTracks.isNotEmpty())
             ) {
+                pendingRelatedRetrySong = null
                 _nowPlayingRelatedData.value = cached.copy(songKey = song.id.toString())
                 _isNowPlayingRelatedLoading.value = false
                 return
             }
         }
 
+        // Guard against offline spam: skip network work when offline and mark once for automatic recovery
+        val ctx = appContext
+        if (ctx != null && !isDeviceOnline(ctx)) {
+            pendingRelatedRetrySong = song
+            lastRelatedAttemptAtMs = now
+            ensureRelatedNetworkRecoveryCallback()
+            _isNowPlayingRelatedLoading.value = false
+            _nowPlayingRelatedData.value = null
+            return
+        }
+
+        lastRelatedAttemptAtMs = now
         nowPlayingRelatedJob?.cancel()
         _isNowPlayingRelatedLoading.value = true
         _nowPlayingRelatedData.value = null
@@ -5564,7 +5681,7 @@ class PlayerViewModel : ViewModel() {
                         ?.firstOrNull { it.title.contains(targetArtistName, ignoreCase = true) || targetArtistName.contains(it.title, ignoreCase = true) }
                     val data = NowPlayingRelatedData(
                         artistName = targetArtistName,
-                        artistThumbnail = matchedArtist?.thumbnail ?: songArt,
+                        artistThumbnail = matchedArtist?.thumbnail?.takeIf { it.isNotBlank() },
                         artistSubscribers = matchedArtist?.subscriberCountText ?: "Artist",
                         artistBrowseId = matchedArtist?.id,
                         moreFromArtist = fallbackTracks.take(8),
@@ -5573,11 +5690,15 @@ class PlayerViewModel : ViewModel() {
                         songKey = song.id.toString()
                     )
                     if (data.moreFromArtist.isNotEmpty() || data.similarTracks.isNotEmpty()) {
+                        pendingRelatedRetrySong = null
                         nowPlayingRelatedCache[targetId] = data
-                    }
-                    val activeSongId = _currentSong.value?.id
-                    if (activeSongId == null || activeSongId == song.id) {
-                        _nowPlayingRelatedData.value = data
+                        val activeSongId = _currentSong.value?.id
+                        if (activeSongId == null || activeSongId == song.id) {
+                            _nowPlayingRelatedData.value = data
+                        }
+                    } else {
+                        pendingRelatedRetrySong = song
+                        ensureRelatedNetworkRecoveryCallback()
                     }
                     _isNowPlayingRelatedLoading.value = false
                     return@launch
@@ -5720,7 +5841,7 @@ class PlayerViewModel : ViewModel() {
                     }
                 }
 
-                val finalArtistThumbnail = resolvedArtistItem?.thumbnail?.takeIf { it.isNotBlank() } ?: songArt
+                val finalArtistThumbnail = resolvedArtistItem?.thumbnail?.takeIf { it.isNotBlank() }
                 val finalArtistSubscribers = when {
                     !resolvedArtistItem?.monthlyListenerCountText.isNullOrBlank() -> {
                         val count = resolvedArtistItem!!.monthlyListenerCountText!!.trim()
@@ -5756,13 +5877,21 @@ class PlayerViewModel : ViewModel() {
                     songKey = song.id.toString()
                 )
                 if (finalMoreTracks.isNotEmpty() || finalSimilarTracks.isNotEmpty()) {
+                    pendingRelatedRetrySong = null
                     nowPlayingRelatedCache[targetId] = data
-                }
-                val activeSongId = _currentSong.value?.id
-                if (activeSongId == null || activeSongId == song.id) {
-                    _nowPlayingRelatedData.value = data
+                    val activeSongId = _currentSong.value?.id
+                    if (activeSongId == null || activeSongId == song.id) {
+                        _nowPlayingRelatedData.value = data
+                    }
+                } else {
+                    pendingRelatedRetrySong = song
+                    ensureRelatedNetworkRecoveryCallback()
                 }
             } catch (e: Exception) {
+                if (e !is kotlinx.coroutines.CancellationException) {
+                    pendingRelatedRetrySong = song
+                    ensureRelatedNetworkRecoveryCallback()
+                }
                 android.util.Log.e("PlayerViewModel", "loadNowPlayingRecommendations error: ${e.message}", e)
             } finally {
                 _isNowPlayingRelatedLoading.value = false
@@ -6762,12 +6891,7 @@ class PlayerViewModel : ViewModel() {
 
                 if (prevSongs.isNotEmpty()) {
                     val resumePosMs = controller.currentPosition.coerceAtLeast(0L)
-                    val prevMediaItems = prevSongs.map { song ->
-                        androidx.media3.common.MediaItem.Builder()
-                            .setMediaId(song.id.toString()).setUri(song.uriString)
-                            .setMediaMetadata(buildQueueMediaMetadata(song))
-                            .build()
-                    }
+                    val prevMediaItems = prevSongs.map { song -> buildSongMediaItem(song) }
 
                     // আগের গানগুলো index 0 এ insert করো (current song index 0 এ আছে, ওগুলো সামনে যাবে)
                     controller.addMediaItems(0, prevMediaItems)
@@ -6800,10 +6924,7 @@ class PlayerViewModel : ViewModel() {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     val controller = mediaController ?: return@withContext
                     if (controller.currentMediaItem?.mediaId != firstAppSong.id.toString()) return@withContext
-                    val mediaItem = androidx.media3.common.MediaItem.Builder()
-                        .setMediaId(nextAppSong.id.toString()).setUri(nextAppSong.uriString)
-                        .setMediaMetadata(buildQueueMediaMetadata(nextAppSong))
-                        .build()
+                    val mediaItem = buildSongMediaItem(nextAppSong)
                     val currentList = _currentQueueList.value.toMutableList()
                     currentList.add(nextAppSong)
                     _currentQueueList.value = currentList
@@ -6933,13 +7054,7 @@ class PlayerViewModel : ViewModel() {
                 }
                 val currentList = _currentQueueList.value.toMutableList()
                 val insertAt = (controller.currentMediaItemIndex + 1).coerceIn(0, currentList.size)
-                val items = songs.map { s ->
-                    androidx.media3.common.MediaItem.Builder()
-                        .setMediaId(s.id.toString())
-                        .setUri(s.uriString)
-                        .setMediaMetadata(buildQueueMediaMetadata(s))
-                        .build()
-                }
+                val items = songs.map { s -> buildSongMediaItem(s) }
                 currentList.addAll(insertAt, songs)
                 _currentQueueList.value = currentList
                 controller.addMediaItems(insertAt, items)
@@ -8585,10 +8700,7 @@ class PlayerViewModel : ViewModel() {
                 )
                 withContext(Dispatchers.Main) {
                     val controller = mediaController ?: return@withContext
-                    val mediaItem = androidx.media3.common.MediaItem.Builder()
-                        .setMediaId(appSong.id.toString())
-                        .setUri(appSong.uriString)
-                        .setMediaMetadata(buildQueueMediaMetadata(appSong)).build()
+                    val mediaItem = buildSongMediaItem(appSong)
                     val currentList = _currentQueueList.value.toMutableList()
                     val currentIndex = controller.currentMediaItemIndex
                     if (currentIndex >= 0 && currentIndex < currentList.size) {

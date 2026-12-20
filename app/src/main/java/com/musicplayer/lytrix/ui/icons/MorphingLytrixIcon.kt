@@ -56,8 +56,10 @@ fun MorphingMetroIcon(
         label = "metroIconBounce",
     )
 
+    val currentIcon = if (selected) filledIcon else outlinedIcon
+
     AnimatedContent(
-        targetState = selected,
+        targetState = selected to currentIcon,
         transitionSpec = {
             (fadeIn(tween(180)) + scaleIn(initialScale = 0.82f, animationSpec = spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium)))
                 .togetherWith(fadeOut(tween(130)) + scaleOut(targetScale = 0.88f))
@@ -67,9 +69,9 @@ fun MorphingMetroIcon(
             scaleY = scale
         },
         label = "metroIconMorph",
-    ) { isSelected ->
+    ) { (_, icon) ->
         Icon(
-            imageVector = if (isSelected) filledIcon else outlinedIcon,
+            imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
         )

@@ -102,6 +102,11 @@ private const val DECK_OFFSET = 0.24f
 private val DEG_TO_RAD = (PI / 180.0).toFloat()
 private val SquircleShape = RoundedCornerShape(20.dp)
 
+fun shouldAllowNaturalTrackTransition(
+    isTransitionEnabled: Boolean,
+    repeatMode: Int,
+): Boolean = isTransitionEnabled && repeatMode != Player.REPEAT_MODE_ONE
+
 /**
  * Squircle (rounded rect, exact same geometry as RoundedCornerShape) that morphs into a
  * 16-lobed flower. Only the lobes rotate - the image inside never rotates, so no
@@ -486,6 +491,7 @@ fun NextSongTransitionArt(
     durationMs: Long,
     isPlaying: Boolean,
     isTransitionEnabled: Boolean,
+    isNaturalTransitionEnabled: Boolean = isTransitionEnabled,
     artData: Any?,
     nextArtData: Any?,
     manualSkipTrigger: Int,
@@ -571,7 +577,7 @@ fun NextSongTransitionArt(
     val activeSess = if (abort) null else sess
 
     val remainingMs = (durationMs - currentPositionMs).coerceAtLeast(0L)
-    val naturalWindow = isTransitionEnabled && nextSong != null && durationMs > 20_000L &&
+    val naturalWindow = isNaturalTransitionEnabled && nextSong != null && durationMs > 20_000L &&
             remainingMs in 1L..NATURAL_WINDOW_MS
 
     val endSession: suspend () -> Unit = {
@@ -593,7 +599,10 @@ fun NextSongTransitionArt(
             }
         }
         if (session != null) {
-            split.animateTo(1f, tween(2500, easing = FastOutSlowInEasing))
+            val splitDurationMs = ((latestDuration - latestPos).toFloat() - TAKEOVER_MS)
+                .coerceIn(250f, 2500f)
+                .toInt()
+            split.animateTo(1f, tween(splitDurationMs, easing = FastOutSlowInEasing))
             while ((latestDuration - latestPos).toFloat() > TAKEOVER_MS) delay(100)
 
             var clock = latestPos.toFloat()

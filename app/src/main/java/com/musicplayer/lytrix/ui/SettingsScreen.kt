@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -98,6 +99,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import com.musicplayer.lytrix.BuildConfig
+import com.musicplayer.lytrix.ui.screens.settings.StorageSettingsScreen
 import com.musicplayer.lytrix.ui.screens.settings.UpdatesScreen
 import com.musicplayer.lytrix.ui.screens.settings.UpdateDetailsScreen
 
@@ -108,6 +110,11 @@ fun SettingsNavGraph(
     playerViewModel: PlayerViewModel,
     onNavigateBack: () -> Unit,
     onNavigateToOnlineSettings: () -> Unit = {},
+    onNavigateToLogin: () -> Unit = {},
+    onNavigateToAiSettings: () -> Unit = {},
+    onNavigateToPrivacySettings: () -> Unit = {},
+    onNavigateToSpotifyLogin: () -> Unit = {},
+    onNavigateToArtworkSettings: () -> Unit = {},
     onOpenSleepTimer: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -124,7 +131,54 @@ fun SettingsNavGraph(
                 playerViewModel = playerViewModel,
                 onNavigateBack = onNavigateBack,
                 onNavigateToOnlineSettings = onNavigateToOnlineSettings,
+                onNavigateToAiSettings = onNavigateToAiSettings,
+                onNavigateToPrivacySettings = onNavigateToPrivacySettings,
+                onNavigateToArtworkSettings = onNavigateToArtworkSettings,
                 onOpenSleepTimer = onOpenSleepTimer
+            )
+        }
+        composable("settings_youtube") {
+            OnlineSettingsScreen(
+                initialSubPage = OnlineSettingsSubPage.YOUTUBE,
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToLogin = onNavigateToLogin,
+                onNavigateToAiSettings = onNavigateToAiSettings,
+                onNavigateToPrivacySettings = onNavigateToPrivacySettings,
+                onNavigateToSpotifyLogin = onNavigateToSpotifyLogin,
+                onNavigateToArtworkSettings = onNavigateToArtworkSettings,
+            )
+        }
+        composable("settings_spotify") {
+            OnlineSettingsScreen(
+                initialSubPage = OnlineSettingsSubPage.SPOTIFY,
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToLogin = onNavigateToLogin,
+                onNavigateToAiSettings = onNavigateToAiSettings,
+                onNavigateToPrivacySettings = onNavigateToPrivacySettings,
+                onNavigateToSpotifyLogin = onNavigateToSpotifyLogin,
+                onNavigateToArtworkSettings = onNavigateToArtworkSettings,
+            )
+        }
+        composable("settings_streaming") {
+            OnlineSettingsScreen(
+                initialSubPage = OnlineSettingsSubPage.STREAMING,
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToLogin = onNavigateToLogin,
+                onNavigateToAiSettings = onNavigateToAiSettings,
+                onNavigateToPrivacySettings = onNavigateToPrivacySettings,
+                onNavigateToSpotifyLogin = onNavigateToSpotifyLogin,
+                onNavigateToArtworkSettings = onNavigateToArtworkSettings,
+            )
+        }
+        composable("settings_releases_downloads") {
+            OnlineSettingsScreen(
+                initialSubPage = OnlineSettingsSubPage.RELEASES_DOWNLOADS,
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToLogin = onNavigateToLogin,
+                onNavigateToAiSettings = onNavigateToAiSettings,
+                onNavigateToPrivacySettings = onNavigateToPrivacySettings,
+                onNavigateToSpotifyLogin = onNavigateToSpotifyLogin,
+                onNavigateToArtworkSettings = onNavigateToArtworkSettings,
             )
         }
         composable("settings_theme") {
@@ -180,6 +234,16 @@ fun SettingsNavGraph(
                 playerViewModel = playerViewModel
             )
         }
+        composable("settings_storage") {
+            StorageSettingsScreen(
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+        composable("settings_android_auto") {
+            com.musicplayer.lytrix.ui.screens.settings.AndroidAutoSettingsScreen(
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
         composable("settings_about") {
             AboutScreen(
                 onNavigateBack = { navController.popBackStack() },
@@ -227,6 +291,9 @@ fun SettingsMainScreen(
     playerViewModel: PlayerViewModel,
     onNavigateBack: () -> Unit,
     onNavigateToOnlineSettings: () -> Unit = {},
+    onNavigateToAiSettings: () -> Unit = {},
+    onNavigateToPrivacySettings: () -> Unit = {},
+    onNavigateToArtworkSettings: () -> Unit = {},
     onOpenSleepTimer: () -> Unit
 ) {
     BackHandler { onNavigateBack() }
@@ -307,17 +374,93 @@ fun SettingsMainScreen(
 
     var searchQuery by remember { mutableStateOf("") }
 
-    val sections = remember(themeMode, premiumStatus, isPremiumUser, isAdFreeState, langDisplay, sleepDisplay) {
+    // Live status for unified online integrations & streaming toggles
+    val ytPrefManager = remember { YoutubePreferencesManager(context) }
+    val ytCookieState by ytPrefManager.cookie.collectAsState(initial = "")
+    val ytAccountNameState by ytPrefManager.accountName.collectAsState(initial = "")
+    val isYtLoggedIn = remember(ytCookieState) {
+        ytCookieState.isNotBlank() && "SAPISID" in com.musicplayer.lytrix.innertube.utils.parseCookieString(ytCookieState)
+    }
+
+    val spotifyPrefManager = remember { com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.getInstance(context) }
+    val isSpotifyLoggedIn by spotifyPrefManager.isLoggedIn.collectAsState(initial = false)
+    val spotifyAccountName by spotifyPrefManager.accountName.collectAsState(initial = "")
+
+    val onlineAppPrefs = remember { context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE) }
+    val downloadPrefs = remember { context.getSharedPreferences("download_settings", Context.MODE_PRIVATE) }
+    var onlinePrefTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(onlineAppPrefs, downloadPrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            onlinePrefTick++
+        }
+        onlineAppPrefs.registerOnSharedPreferenceChangeListener(listener)
+        downloadPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose {
+            onlineAppPrefs.unregisterOnSharedPreferenceChangeListener(listener)
+            downloadPrefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
+
+    val streamingSummary = remember(onlinePrefTick) {
+        buildList {
+            if (onlineAppPrefs.getBoolean("preload_next_stream", true)) add("Preloader On")
+            if (onlineAppPrefs.getBoolean("video_background_preload", true)) add("Video Buffer")
+            if (onlineAppPrefs.getBoolean("sponsorblock_enabled", false)) add("SponsorBlock")
+        }.joinToString(" • ").ifEmpty { "Preloading, Sticky Video & SponsorBlock" }
+    }
+    val alertsDownloadsSummary = remember(onlinePrefTick) {
+        val alertsOn = com.musicplayer.lytrix.sync.NewReleaseChecker.isEnabled(context)
+        val autoExportOn = downloadPrefs.getBoolean("auto_export_to_storage", false)
+        buildList {
+            add(if (alertsOn) "Release alerts on" else "Release alerts off")
+            if (autoExportOn) add("Auto export MP3")
+        }.joinToString(" • ")
+    }
+
+    val sections = remember(
+        themeMode,
+        premiumStatus,
+        isPremiumUser,
+        isAdFreeState,
+        langDisplay,
+        sleepDisplay,
+        isYtLoggedIn,
+        ytAccountNameState,
+        isSpotifyLoggedIn,
+        spotifyAccountName,
+        streamingSummary,
+        alertsDownloadsSummary,
+        onNavigateToArtworkSettings,
+        onNavigateToAiSettings,
+        onNavigateToPrivacySettings,
+    ) {
         listOf(
             MetrolistSettingsSection(
-                title = "Account & Rewards",
+                title = "Accounts & Sync",
                 items = listOf(
                     MetrolistSettingsEntry(
-                        icon = TablerIcons.ChartBar,
-                        title = "Statistics",
-                        subtitle = "Listening time, activity & Wrapped",
-                        keywords = "stats statistics history playtime wrapped listening hours heatmap hourly receiptify",
-                        onClick = { navController.navigate("settings_playtime") },
+                        icon = TablerIcons.BrandYoutube,
+                        title = "YouTube Account",
+                        subtitle = if (isYtLoggedIn) {
+                            "${ytAccountNameState.ifBlank { "Signed in" }} • Sync & token"
+                        } else {
+                            "Login, paste cookie token & library sync"
+                        },
+                        keywords = "youtube account login token cookie sapisid logout sync more content",
+                        tint = Color(0xFFFF4E45),
+                        onClick = { navController.navigate("settings_youtube") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.BrandSpotify,
+                        title = "Spotify Integration",
+                        subtitle = if (isSpotifyLoggedIn) {
+                            "${spotifyAccountName.ifBlank { "Connected" }} • Lyrics & playlists"
+                        } else {
+                            "Connect for Spotify Lyrics, Canvas & Playlists"
+                        },
+                        keywords = "spotify login sp_dc lyrics canvas playlists connect",
+                        tint = Color(0xFF1DB954),
+                        onClick = { navController.navigate("settings_spotify") },
                     ),
                     MetrolistSettingsEntry(
                         icon = TablerIcons.CloudUpload,
@@ -325,6 +468,13 @@ fun SettingsMainScreen(
                         subtitle = "Cloud sync & local export",
                         keywords = "backup restore export import cloud sync json",
                         onClick = { navController.navigate("settings_backup") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.ChartBar,
+                        title = "Statistics",
+                        subtitle = "Listening time, activity & Wrapped",
+                        keywords = "stats statistics history playtime wrapped listening hours heatmap hourly receiptify",
+                        onClick = { navController.navigate("settings_playtime") },
                     ),
                     MetrolistSettingsEntry(
                         icon = TablerIcons.BuildingStore,
@@ -353,6 +503,13 @@ fun SettingsMainScreen(
                         onClick = { navController.navigate("settings_theme") },
                     ),
                     MetrolistSettingsEntry(
+                        icon = TablerIcons.Photo,
+                        title = "Artwork & Canvas",
+                        subtitle = "Animated covers, Spotify Canvas & artist visuals",
+                        keywords = "artwork canvas animated cover itunes spotify apple artist video",
+                        onClick = onNavigateToArtworkSettings,
+                    ),
+                    MetrolistSettingsEntry(
                         icon = TablerIcons.Crown,
                         title = "Premium",
                         subtitle = premiumStatus,
@@ -364,7 +521,7 @@ fun SettingsMainScreen(
                         icon = TablerIcons.Ban,
                         title = "Ad-free",
                         subtitle = adFreeSubtitle,
-                        keywords = "ads remove ad-free banner watch",
+                        keywords = "ads remove ad-free banner watch pass",
                         tint = Color(0xFFFFB74D),
                         onClick = {
                             if (isPremiumUser) {
@@ -381,24 +538,71 @@ fun SettingsMainScreen(
                         keywords = "hidden files folders hide unhide",
                         onClick = { navController.navigate("settings_hidden") },
                     ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Language,
+                        title = "Language",
+                        subtitle = langDisplay,
+                        keywords = "language english bengali hindi bangla",
+                        onClick = { navController.navigate("settings_language") },
+                    ),
                 ),
             ),
             MetrolistSettingsSection(
-                title = "General",
+                title = "Streaming & Online",
                 items = listOf(
                     MetrolistSettingsEntry(
-                        icon = TablerIcons.Cloud,
-                        title = "YouTube & Online Settings",
-                        subtitle = "Audio quality, streaming, cache & SponsorBlock",
-                        keywords = "youtube spotify online quality cache canvas lyrics sponsorblock preloader download",
-                        onClick = onNavigateToOnlineSettings,
+                        icon = TablerIcons.Bolt,
+                        title = "Streaming & SponsorBlock",
+                        subtitle = streamingSummary,
+                        keywords = "next stream preloader video buffer preload sticky video sponsorblock auto skip intro outro toast categories",
+                        onClick = { navController.navigate("settings_streaming") },
                     ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Bell,
+                        title = "Releases & Auto-Export",
+                        subtitle = alertsDownloadsSummary,
+                        keywords = "release alerts subscribed artists feed auto export mp3 id3",
+                        onClick = { navController.navigate("settings_releases_downloads") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Wand,
+                        title = "AI Lyrics Translation",
+                        subtitle = "Translate lyrics & Gemini assistant settings",
+                        keywords = "ai lyrics translation gemini language assistant",
+                        onClick = onNavigateToAiSettings,
+                    ),
+                ),
+            ),
+            MetrolistSettingsSection(
+                title = "Playback, Storage & Privacy",
+                items = listOf(
                     MetrolistSettingsEntry(
                         icon = TablerIcons.AdjustmentsHorizontal,
                         title = "Preferences",
                         subtitle = "Playback, equalizer, AOD & gestures",
-                        keywords = "preferences equalizer crossfade gapless normalization skip silence aod sleep timer gestures",
+                        keywords = "preferences equalizer crossfade gapless normalization skip silence aod sleep timer gestures background",
                         onClick = { navController.navigate("settings_preference") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Database,
+                        title = "Storage",
+                        subtitle = "Downloaded tracks, song, image & canvas cache",
+                        keywords = "storage cache song image canvas artwork clear space limit downloads disable",
+                        onClick = { navController.navigate("settings_storage") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = Icons.Rounded.DirectionsCar,
+                        title = "Android Auto",
+                        subtitle = "Pinned playlists, playback mode & voice search",
+                        keywords = "android auto car driving pinned playlists quick add voice search assistant radio",
+                        onClick = { navController.navigate("settings_android_auto") },
+                    ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Shield,
+                        title = "Privacy",
+                        subtitle = "Online & local history, not interested & diagnostics",
+                        keywords = "privacy pause clear search listen video history online local not interested screenshot crash",
+                        onClick = onNavigateToPrivacySettings,
                     ),
                     MetrolistSettingsEntry(
                         icon = TablerIcons.Trash,
@@ -406,13 +610,6 @@ fun SettingsMainScreen(
                         subtitle = "Restore deleted songs",
                         keywords = "trash deleted restore",
                         onClick = { navController.navigate("settings_trash") },
-                    ),
-                    MetrolistSettingsEntry(
-                        icon = TablerIcons.Language,
-                        title = "Language",
-                        subtitle = langDisplay,
-                        keywords = "language english bengali hindi bangla",
-                        onClick = { navController.navigate("settings_language") },
                     ),
                 ),
             ),
@@ -464,9 +661,9 @@ fun SettingsMainScreen(
             add(MetrolistSettingsEntry(TablerIcons.DeviceMobile, "Keep screen on", "Preferences • Stay on while on the player screen", "keep screen awake player", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Lock, "Lock screen playing", "Preferences • Show now playing on lock screen", "lock screen player notification", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Wand, "Next song track transition", "Preferences • Animated flower deck transition", "transition animation next song flower deck", onClick = { navController.navigate("settings_preference") }))
-            add(MetrolistSettingsEntry(TablerIcons.History, "Pause & Clear listen history", "Preferences • Privacy tracking controls for local playback", "pause clear listen history privacy tracking", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(Icons.Rounded.TouchApp, "Player gestures", "Preferences • Double tap cover to seek/play, swipe to skip", "gestures double tap swipe cover seek", onClick = { navController.navigate("settings_preference") }))
-            add(MetrolistSettingsEntry(TablerIcons.Video, "Video Playback History", "Preferences • Keep track of recently watched videos", "video history recently watched", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerPlay, "Continuous Background Play & Wake Lock", "Preferences • Prevent background interruption & task clear", "continuous background play battery optimization cpu awake stop music task clear play together", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Bolt, "Gapless Playback & Crossfade", "Preferences • Smooth transitions between tracks", "gapless playback crossfade fade duration", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.AdjustmentsHorizontal, "Parametric Equalizer & AutoEq", "Preferences • 10-band EQ & headphone profiles", "equalizer eq bass boost autoeq parametric audio", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Volume, "Volume normalization", "Preferences • Balance loudness & target loudness level", "volume normalization loudness balance", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.PlayerTrackNext, "Skip silence", "Preferences • Trim silent passages & dead air", "skip silence dead air trim podcast", onClick = { navController.navigate("settings_preference") }))
@@ -475,14 +672,27 @@ fun SettingsMainScreen(
             add(MetrolistSettingsEntry(TablerIcons.Users, "Artist Separators", "Preferences • Configure multi-artist split tokens", "artist separators split feat", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Apps, "App Icon Style", "Themes & Floating • Change launcher icon appearance", "app icon launcher logo style winter christmas classic", onClick = { navController.navigate("settings_theme") }))
 
-            // YouTube & Online Settings inner items
-            add(MetrolistSettingsEntry(TablerIcons.BrandYoutube, "YouTube Music Account", "Online Settings • Sign in / token cookie & auto-sync", "youtube login cookie sapisid account sync", onClick = onNavigateToOnlineSettings))
-            add(MetrolistSettingsEntry(TablerIcons.Bolt, "Next Stream & Smart Video Preloader", "Online Settings • Pre-resolve tracks & buffer videos", "preloader gapless buffer stream speed", onClick = onNavigateToOnlineSettings))
-            add(MetrolistSettingsEntry(TablerIcons.Cut, "SponsorBlock Auto-Skip", "Online Settings • Auto-skip sponsors, intros, outros & toast", "sponsorblock skip intro outro segments category", onClick = onNavigateToOnlineSettings))
-            add(MetrolistSettingsEntry(TablerIcons.BellRinging, "Artist New Release Alerts", "Online Settings • Notify when subscribed artists drop music", "release alerts notification subscribe artist", onClick = onNavigateToOnlineSettings))
-            add(MetrolistSettingsEntry(TablerIcons.Download, "Auto Export to Storage", "Online Settings • Save ID3-tagged MP3 to Music/Lytrix", "download export id3 mp3 storage cache quality", onClick = onNavigateToOnlineSettings))
-            add(MetrolistSettingsEntry(TablerIcons.Wand, "AI & Gemini Settings", "Online Settings • Smart mood playlists & assistant", "ai gemini assistant recommendations", onClick = onNavigateToOnlineSettings))
-            add(MetrolistSettingsEntry(TablerIcons.Photo, "Artwork & Metadata Settings", "Online Settings • Cover quality & iTunes/Spotify artwork", "artwork cover album metadata canvas", onClick = onNavigateToOnlineSettings))
+            // Privacy inner items (Online + Local separated clearly)
+            add(MetrolistSettingsEntry(TablerIcons.PlayerPause, "Pause & Clear Online Listen History", "Privacy • Separate controls for YouTube, JioSaavn & online tracks", "pause clear online listen history youtube jiosaavn", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.Search, "Pause & Clear Online Search History", "Privacy • Manage online music search query history", "pause clear online search history query", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.EyeOff, "Not Interested Songs", "Privacy • Manage hidden recommendations", "not interested hidden songs hide recommendations", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.History, "Pause & Clear Local Listen History", "Privacy • Separate controls for local device songs", "pause clear local offline listen history device recently most played", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.Video, "Local Video Playback History", "Privacy • Keep track of recently watched device videos", "local video playback history videos tab", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.Shield, "Disable Screenshot & Crash Reporting", "Privacy • Screen security & anonymous crash reports", "disable screenshot secure flag crash reporting diagnostics", onClick = onNavigateToPrivacySettings))
+
+            // Streaming, Online & Storage inner items
+            add(MetrolistSettingsEntry(Icons.Rounded.DirectionsCar, "Android Auto Driving Playlists & Voice Search", "Android Auto • Quick add playlist, pinned playlists & song mode", "android auto car driving pinned playlists quick add voice search conflict song playback mode", onClick = { navController.navigate("settings_android_auto") }))
+            add(MetrolistSettingsEntry(TablerIcons.Login, "YouTube Login & Cookie Token", "YouTube Account • Sign in or edit SAPISID token", "youtube login cookie sapisid token", onClick = { navController.navigate("settings_youtube") }))
+            add(MetrolistSettingsEntry(TablerIcons.Refresh, "More content & Auto-sync", "YouTube Account • Personalized browse & library sync", "more content auto sync youtube", onClick = { navController.navigate("settings_youtube") }))
+            add(MetrolistSettingsEntry(TablerIcons.Music, "Enable Spotify Lyrics & Playlists", "Spotify Integration • Synced lyrics & Discover playlists", "spotify lyrics playlists discover sp_dc", onClick = { navController.navigate("settings_spotify") }))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerSkipForward, "Next Stream Preloader", "Streaming & SponsorBlock • Pre-resolve upcoming tracks", "preloader next stream gapless youtube", onClick = { navController.navigate("settings_streaming") }))
+            add(MetrolistSettingsEntry(TablerIcons.Video, "Smart Video Pre-loading & Sticky Video Mode", "Streaming & SponsorBlock • Background video buffer & sticky video", "smart video preload buffer sticky video mode", onClick = { navController.navigate("settings_streaming") }))
+            add(MetrolistSettingsEntry(TablerIcons.Cut, "SponsorBlock Auto-Skip & Categories", "Streaming & SponsorBlock • Auto-skip sponsors, intros, outros & toast", "sponsorblock skip intro outro segments category", onClick = { navController.navigate("settings_streaming") }))
+            add(MetrolistSettingsEntry(TablerIcons.BellRinging, "Artist New Release Alerts & Feed", "Releases & Auto-Export • Notify when subscribed artists drop music", "release alerts notification subscribe artist feed", onClick = { navController.navigate("settings_releases_downloads") }))
+            add(MetrolistSettingsEntry(TablerIcons.Download, "Auto Export to Music/Lytrix", "Releases & Auto-Export • Save ID3-tagged MP3 automatically", "download export id3 mp3 auto", onClick = { navController.navigate("settings_releases_downloads") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "AI & Gemini Settings", "AI Lyrics Translation • Smart translation & assistant", "ai gemini assistant recommendations lyrics", onClick = onNavigateToAiSettings))
+            add(MetrolistSettingsEntry(TablerIcons.Photo, "Artwork, Canvas & Artist Motion", "Artwork & Canvas • Animated covers, Spotify Canvas & Apple artist visuals", "artwork cover album metadata canvas apple motion artist images videos", onClick = onNavigateToArtworkSettings))
+            add(MetrolistSettingsEntry(TablerIcons.Database, "Song, Image & Canvas Cache Limits", "Storage • Manage limits (0 Disable / Unlimited), clear caches & downloads", "storage song cache image cache canvas cache clear downloads disable unlimited", onClick = { navController.navigate("settings_storage") }))
 
             // Backup, Feedback, Updates & About
             add(MetrolistSettingsEntry(TablerIcons.CloudUpload, "Cloud Sync & JSON Backup", "Backup & restore • Save or restore playlists & history", "cloud firebase json export import restore", onClick = { navController.navigate("settings_backup") }))
@@ -982,12 +1192,6 @@ fun PreferenceScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    val privacyManager = remember { PrivacyPreferencesManager(context) }
-    val pauseLocalListenHistory by privacyManager.pauseLocalListenHistory.collectAsState(
-        initial = PrivacyPreferencesManager.isPauseLocalListenHistory(context)
-    )
-    var showClearLocalDialog by remember { mutableStateOf(false) }
-
     val dataStoreManager = remember { DataStoreManager(context) }
     val keepScreenOn by dataStoreManager.keepScreenOnFlow.collectAsState(initial = false)
     val lockScreenPlaying by dataStoreManager.lockScreenPlayingFlow.collectAsState(initial = false)
@@ -995,7 +1199,6 @@ fun PreferenceScreen(
     val playerGesturesEnabled by dataStoreManager.playerGesturesEnabledFlow.collectAsState(initial = true)
 
     val prefs = remember { context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE) }
-    var showVideoHistory by remember { mutableStateOf(prefs.getBoolean("show_video_history", true)) }
     var keepCpuAwake by remember { mutableStateOf(prefs.getBoolean("keep_cpu_awake", false)) }
     var stopMusicOnTaskClear by remember { mutableStateOf(prefs.getBoolean("stop_music_on_task_clear", false)) }
     var playTogether by remember { mutableStateOf(prefs.getBoolean("play_together", false)) }
@@ -1112,28 +1315,6 @@ fun PreferenceScreen(
             ),
         )
 
-        SettingsSubScreenGroup(
-            title = "Privacy settings",
-            items = listOf(
-                preferenceSwitchItem(
-                    title = "Pause listen history",
-                    description = "Pause tracking listening history for local songs",
-                    icon = TablerIcons.PlayerPause,
-                    checked = pauseLocalListenHistory,
-                    onCheckedChange = { checked ->
-                        coroutineScope.launch { privacyManager.setPauseLocalListenHistory(checked) }
-                    },
-                ),
-                preferenceActionItem(
-                    title = "Clear listen history",
-                    description = "Clear listening history for local songs",
-                    icon = TablerIcons.Trash,
-                    trailingIcon = null,
-                    onClick = { showClearLocalDialog = true },
-                ),
-            ),
-        )
-
         val eqSummary = if (playerViewModel != null) {
             val eqEnabledState by playerViewModel.isEqEnabled.collectAsState()
             val eqModeState by playerViewModel.eqMode.collectAsState()
@@ -1155,18 +1336,6 @@ fun PreferenceScreen(
                     icon = Icons.Rounded.TouchApp,
                     checked = playerGesturesEnabled,
                     onCheckedChange = { coroutineScope.launch { dataStoreManager.setPlayerGesturesEnabled(it) } },
-                )
-            )
-            add(
-                preferenceSwitchItem(
-                    title = "Video Playback History",
-                    description = "Keep track of your recently watched videos on the videos page",
-                    icon = TablerIcons.History,
-                    checked = showVideoHistory,
-                    onCheckedChange = {
-                        showVideoHistory = it
-                        prefs.edit().putBoolean("show_video_history", it).apply()
-                    },
                 )
             )
             add(
@@ -1459,42 +1628,6 @@ fun PreferenceScreen(
                     onClick = { showSeparatorsDialog = true },
                 ),
             ),
-        )
-    }
-
-    if (showClearLocalDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearLocalDialog = false },
-            title = {
-                Text(
-                    "Clear listen history",
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    "Are you sure you want to clear listening history for local songs? This will reset Recently Played and Most Played for all local tracks.",
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f)
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearLocalDialog = false
-                        playerViewModel?.clearLocalListenHistory(context)
-                        Toast.makeText(context, "Local listen history cleared", Toast.LENGTH_SHORT).show()
-                    }
-                ) {
-                    Text("Clear", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearLocalDialog = false }) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
-                }
-            },
-            containerColor = MaterialTheme.colorScheme.surface
         )
     }
 

@@ -211,4 +211,34 @@ object NotificationLikeHelper {
         LytrixWidgetUpdater.scheduleUpdate(appCtx, immediate = true)
         return result
     }
+
+    fun songFromMediaItem(item: MediaItem?): com.musicplayer.lytrix.model.Song? {
+        if (item == null) return null
+        val extras = item.mediaMetadata.extras
+        val uriString = extras?.getString(EXTRA_URI)
+            ?: item.localConfiguration?.uri?.toString()
+            ?: ""
+        if (uriString.isBlank() && item.mediaId.isBlank()) return null
+        val originalId = extras?.getString(EXTRA_ORIGINAL_ID)?.ifBlank { null }
+        val rawSongId = extras?.getLong(EXTRA_SONG_ID, 0L)?.takeIf { it != 0L }
+            ?: item.mediaId.toLongOrNull()
+            ?: (originalId ?: uriString.ifBlank { item.mediaId }).hashCode().toLong()
+        val artwork = extras?.getString(EXTRA_ARTWORK)?.ifBlank { null }
+            ?: item.mediaMetadata.artworkUri?.toString()?.ifBlank { null }
+        return com.musicplayer.lytrix.model.Song(
+            id = rawSongId,
+            title = item.mediaMetadata.title?.toString()?.ifBlank { null } ?: "Unknown",
+            artist = item.mediaMetadata.artist?.toString()?.ifBlank { null } ?: "Unknown Artist",
+            album = extras?.getString(EXTRA_ALBUM)?.ifBlank { null }
+                ?: item.mediaMetadata.albumTitle?.toString()?.ifBlank { null }
+                ?: "",
+            duration = item.mediaMetadata.durationMs?.takeIf { it > 0L } ?: 0L,
+            uriString = uriString,
+            albumArtUriString = artwork,
+            filePath = extras?.getString(EXTRA_FILE_PATH),
+            originalId = originalId,
+            channelId = extras?.getString(EXTRA_CHANNEL_ID),
+            mediaType = extras?.getString(EXTRA_MEDIA_TYPE),
+        )
+    }
 }

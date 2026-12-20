@@ -1012,4 +1012,121 @@ class BugFixesVerificationTest {
         val startupApi33 = com.musicplayer.lytrix.onboarding.OnboardingPreferences.startupPermissionsForSdk(33).toSet()
         assertTrue(android.Manifest.permission.POST_NOTIFICATIONS in startupApi33)
     }
+
+    @Test
+    fun nextRepeatMode_cyclesOffAllOneOff() {
+        assertEquals(
+            androidx.media3.common.Player.REPEAT_MODE_ALL,
+            com.musicplayer.lytrix.ui.PlayerViewModel.nextRepeatMode(androidx.media3.common.Player.REPEAT_MODE_OFF)
+        )
+        assertEquals(
+            androidx.media3.common.Player.REPEAT_MODE_ONE,
+            com.musicplayer.lytrix.ui.PlayerViewModel.nextRepeatMode(androidx.media3.common.Player.REPEAT_MODE_ALL)
+        )
+        assertEquals(
+            androidx.media3.common.Player.REPEAT_MODE_OFF,
+            com.musicplayer.lytrix.ui.PlayerViewModel.nextRepeatMode(androidx.media3.common.Player.REPEAT_MODE_ONE)
+        )
+    }
+
+    @Test
+    fun shouldTriggerCrossfade_isBlockedUnderRepeatModeOne() {
+        assertFalse(
+            com.musicplayer.lytrix.service.PlaybackService.shouldTriggerCrossfade(
+                crossfadeEnabled = true,
+                isPlaying = true,
+                isCrossfading = false,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE,
+                hasNextMediaItem = true,
+                pauseAtEndOfMediaItems = false,
+            )
+        )
+        assertTrue(
+            com.musicplayer.lytrix.service.PlaybackService.shouldTriggerCrossfade(
+                crossfadeEnabled = true,
+                isPlaying = true,
+                isCrossfading = false,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL,
+                hasNextMediaItem = true,
+                pauseAtEndOfMediaItems = false,
+            )
+        )
+    }
+
+    @Test
+    fun shouldAllowNaturalTrackTransition_respectsRepeatModeOne() {
+        assertFalse(
+            com.musicplayer.lytrix.ui.component.shouldAllowNaturalTrackTransition(
+                isTransitionEnabled = true,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE,
+            )
+        )
+        assertTrue(
+            com.musicplayer.lytrix.ui.component.shouldAllowNaturalTrackTransition(
+                isTransitionEnabled = true,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL,
+            )
+        )
+        assertTrue(
+            com.musicplayer.lytrix.ui.component.shouldAllowNaturalTrackTransition(
+                isTransitionEnabled = true,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+            )
+        )
+        assertFalse(
+            com.musicplayer.lytrix.ui.component.shouldAllowNaturalTrackTransition(
+                isTransitionEnabled = false,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL,
+            )
+        )
+    }
+
+    @Test
+    fun shouldKeepPlaybackAliveOnTaskRemoved_guardsAllActiveModes() {
+        assertFalse(
+            com.musicplayer.lytrix.service.PlaybackService.shouldKeepPlaybackAliveOnTaskRemoved(
+                stopMusicOnClear = true,
+                playWhenReady = true,
+                isPlaying = true,
+                isCrossfading = true,
+                isVideoAudioActive = true,
+            )
+        )
+        assertTrue(
+            com.musicplayer.lytrix.service.PlaybackService.shouldKeepPlaybackAliveOnTaskRemoved(
+                stopMusicOnClear = false,
+                playWhenReady = true,
+                isPlaying = false,
+                isCrossfading = false,
+                isVideoAudioActive = false,
+            )
+        )
+        assertTrue(
+            com.musicplayer.lytrix.service.PlaybackService.shouldKeepPlaybackAliveOnTaskRemoved(
+                stopMusicOnClear = false,
+                playWhenReady = false,
+                isPlaying = false,
+                isCrossfading = true,
+                isVideoAudioActive = false,
+            )
+        )
+        assertTrue(
+            com.musicplayer.lytrix.service.PlaybackService.shouldKeepPlaybackAliveOnTaskRemoved(
+                stopMusicOnClear = false,
+                playWhenReady = false,
+                isPlaying = false,
+                isCrossfading = false,
+                isVideoAudioActive = true,
+            )
+        )
+        assertFalse(
+            com.musicplayer.lytrix.service.PlaybackService.shouldKeepPlaybackAliveOnTaskRemoved(
+                stopMusicOnClear = false,
+                playWhenReady = false,
+                isPlaying = false,
+                isCrossfading = false,
+                isVideoAudioActive = false,
+            )
+        )
+    }
 }

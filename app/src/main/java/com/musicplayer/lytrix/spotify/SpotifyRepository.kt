@@ -175,7 +175,12 @@ object SpotifyRepository {
             put("enableWatchFeedEntrypoint", false)
         }
 
-        val json = executeGql(token, "fetchPlaylist", vars) ?: return@withContext emptyList()
+        var json = executeGql(token, "fetchPlaylist", vars)
+        if (json == null) {
+            SpotifyHashSync.sync(context)
+            json = executeGql(token, "fetchPlaylist", vars)
+        }
+        if (json == null) return@withContext emptyList()
         val songs = mutableListOf<JioSaavnSong>()
 
         try {

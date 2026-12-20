@@ -43,13 +43,13 @@ fun NotInterestedSongsScreen(
 
     var showClearAllDialog by remember { mutableStateOf(false) }
 
-    val appBg = Color(0xFF070504)
-    val cardBg = Color(0xFF161210)
-    val iconBg = Color(0xFF2A1F1B)
-    val iconTint = Color(0xFFD6B5A6)
-    val textColor = Color(0xFFF7EBE5)
-    val headerColor = Color(0xFFD6B5A6)
-    val dialogRed = Color(0xFFE57373)
+    val appBg = MaterialTheme.colorScheme.background
+    val cardBg = MaterialTheme.colorScheme.surfaceContainer
+    val iconBg = MaterialTheme.colorScheme.primaryContainer
+    val iconTint = MaterialTheme.colorScheme.onPrimaryContainer
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val headerColor = MaterialTheme.colorScheme.primary
+    val dialogRed = MaterialTheme.colorScheme.error
 
     if (showClearAllDialog) {
         AlertDialog(

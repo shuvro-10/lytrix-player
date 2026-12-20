@@ -4389,8 +4389,39 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                     {
                                         Toast.makeText(context, "Syncing from Spotify...", Toast.LENGTH_SHORT).show()
                                         scope.launch(Dispatchers.IO) {
-                                            com.musicplayer.lytrix.spotify.SpotifyRepository.fetchPlaylistTracks(context, savedSourceId, selectedPlaylistName)
-                                            refreshTriggerLocal++
+                                            val synced = if (selectedPlaylistName.equals("Liked Songs", ignoreCase = true) ||
+                                                savedSourceId.equals("collection", ignoreCase = true)
+                                            ) {
+                                                com.musicplayer.lytrix.spotify.SpotifyRepository.fetchLikedSongs(context)
+                                            } else {
+                                                com.musicplayer.lytrix.spotify.SpotifyRepository.fetchPlaylistTracks(
+                                                    context,
+                                                    savedSourceId,
+                                                    selectedPlaylistName
+                                                )
+                                            }
+                                            val hasToken = if (synced.isEmpty()) {
+                                                !com.musicplayer.lytrix.spotify.SpotifyAuth
+                                                    .ensureValidToken(context)
+                                                    .isNullOrBlank()
+                                            } else true
+                                            withContext(Dispatchers.Main) {
+                                                if (synced.isNotEmpty()) {
+                                                    refreshTriggerLocal++
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Synced ${synced.size} tracks from Spotify",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                } else {
+                                                    val msg = if (!hasToken) {
+                                                        "Spotify session expired — reconnect Spotify in Settings"
+                                                    } else {
+                                                        "Could not sync from Spotify"
+                                                    }
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
                                         }
                                     }
                                 } else null,

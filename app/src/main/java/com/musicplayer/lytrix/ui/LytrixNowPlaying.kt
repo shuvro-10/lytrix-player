@@ -146,6 +146,10 @@ fun MeldNowPlayingFullScreen(
 
     val dataStoreManager = remember { DataStoreManager(context) }
     val isTransitionEnabled by dataStoreManager.nextSongTransitionAnimationFlow.collectAsState(initial = true)
+    val isNaturalTransitionEnabled = com.musicplayer.lytrix.ui.component.shouldAllowNaturalTrackTransition(
+        isTransitionEnabled = isTransitionEnabled,
+        repeatMode = repeatMode,
+    )
     val playerGesturesEnabled by dataStoreManager.playerGesturesEnabledFlow.collectAsState(initial = true)
     val myRoomStatus by viewModel.myRoomStatus.collectAsState()
     val metroRoomRole by viewModel.metroManager.roomRole.collectAsState()
@@ -255,9 +259,13 @@ fun MeldNowPlayingFullScreen(
 
     // 🌟 Lazy load: Only triggers when user scrolls down! (Shared between Portrait & Landscape)
     LaunchedEffect(scrollState.value, song.id, song.originalId) {
-        if (scrollState.value > 40 && !hasRequestedBelowTheFold && isYtSong) {
-            hasRequestedBelowTheFold = true
-            viewModel.loadNowPlayingRecommendations(song)
+        if (scrollState.value > 40 && isYtSong) {
+            if (!hasRequestedBelowTheFold) {
+                hasRequestedBelowTheFold = true
+                viewModel.loadNowPlayingRecommendations(song)
+            } else {
+                viewModel.retryPendingNowPlayingRecommendationsIfOnline(song)
+            }
         }
     }
 
@@ -660,6 +668,7 @@ fun MeldNowPlayingFullScreen(
                                 durationMs = duration,
                                 isPlaying = isPlaying,
                                 isTransitionEnabled = isTransitionEnabled,
+                                isNaturalTransitionEnabled = isNaturalTransitionEnabled,
                                 artData = artData,
                                 nextArtData = nextArtData,
                                 manualSkipTrigger = manualSkipTrigger,
@@ -750,10 +759,15 @@ fun MeldNowPlayingFullScreen(
                                             .background(Color.White.copy(alpha = 0.08f))
                                             .border(1.dp, Color.White.copy(alpha = 0.28f), middleShape)
                                     )
-                                    .clickable { onToggleShuffle() },
+                                    .clickable(enabled = !isGuest) { onToggleShuffle() },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle", tint = if (isShuffleActive) contentColorOnAccent else Color.White, modifier = Modifier.size(20.dp))
+                                Icon(
+                                    Icons.Rounded.Shuffle,
+                                    contentDescription = "Shuffle",
+                                    tint = if (isShuffleActive) contentColorOnAccent else Color.White.copy(alpha = if (isGuest) 0.35f else 1f),
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
 
                             Box(
@@ -779,13 +793,13 @@ fun MeldNowPlayingFullScreen(
                                             .background(Color.White.copy(alpha = 0.08f))
                                             .border(1.dp, Color.White.copy(alpha = 0.28f), repeatShape)
                                     )
-                                    .clickable { onToggleRepeat() },
+                                    .clickable(enabled = !isGuest) { onToggleRepeat() },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = if (repeatMode == 1) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                                     contentDescription = "Repeat",
-                                    tint = if (isRepeatActive) contentColorOnAccent else Color.White,
+                                    tint = if (isRepeatActive) contentColorOnAccent else Color.White.copy(alpha = if (isGuest) 0.35f else 1f),
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -1177,7 +1191,8 @@ fun MeldNowPlayingFullScreen(
                                         outlinedIcon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Rounded.Shuffle,
                                         contentDescription = "Shuffle",
                                         checked = shuffleEnabled,
-                                        onClick = onToggleShuffle
+                                        enabled = !isGuest,
+                                        onClick = { if (!isGuest) onToggleShuffle() }
                                     ),
                                     com.musicplayer.lytrix.ui.component.MetroToolbarAction(
                                         outlinedIcon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Equalizer,
@@ -1189,7 +1204,8 @@ fun MeldNowPlayingFullScreen(
                                         outlinedIcon = if (repeatMode == 1) com.musicplayer.lytrix.ui.icons.LytrixIcons.Rounded.RepeatOne else com.musicplayer.lytrix.ui.icons.LytrixIcons.Rounded.Repeat,
                                         contentDescription = "Repeat",
                                         checked = repeatMode != 0,
-                                        onClick = onToggleRepeat
+                                        enabled = !isGuest,
+                                        onClick = { if (!isGuest) onToggleRepeat() }
                                     ),
                                 ),
                                 activeContainerColor = effectiveAccent,
@@ -1665,6 +1681,7 @@ fun MeldNowPlayingFullScreen(
                         durationMs = duration,
                         isPlaying = isPlaying,
                         isTransitionEnabled = isTransitionEnabled,
+                        isNaturalTransitionEnabled = isNaturalTransitionEnabled,
                         artData = artData,
                         nextArtData = nextArtData,
                         manualSkipTrigger = manualSkipTrigger,
@@ -2112,7 +2129,8 @@ fun MeldNowPlayingFullScreen(
                             outlinedIcon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Rounded.Shuffle,
                             contentDescription = "Shuffle",
                             checked = shuffleEnabled,
-                            onClick = onToggleShuffle
+                            enabled = !isGuest,
+                            onClick = { if (!isGuest) onToggleShuffle() }
                         ),
                         com.musicplayer.lytrix.ui.component.MetroToolbarAction(
                             outlinedIcon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Equalizer,
@@ -2124,7 +2142,8 @@ fun MeldNowPlayingFullScreen(
                             outlinedIcon = if (repeatMode == 1) com.musicplayer.lytrix.ui.icons.LytrixIcons.Rounded.RepeatOne else com.musicplayer.lytrix.ui.icons.LytrixIcons.Rounded.Repeat,
                             contentDescription = "Repeat",
                             checked = repeatMode != 0,
-                            onClick = onToggleRepeat
+                            enabled = !isGuest,
+                            onClick = { if (!isGuest) onToggleRepeat() }
                         ),
                     ),
                     activeContainerColor = effectiveAccent,
@@ -2248,7 +2267,7 @@ fun MeldNowPlayingBelowTheFold(
     val targetArtistName = relatedData?.artistName?.ifBlank { song.artist } ?: song.artist
     var artistMotionUrl by remember(targetArtistName) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(targetArtistName, isHeroVideoEnabled, heroVideoResolution) {
+    LaunchedEffect(targetArtistName, isHeroVideoEnabled, heroVideoResolution, relatedData?.artistName) {
         if (isHeroVideoEnabled && targetArtistName.isNotBlank()) {
             artistMotionUrl = withContext(Dispatchers.IO) {
                 AppleMusicAnimatedArtwork.getArtistMotionUrl(context, targetArtistName, heroVideoResolution)

@@ -75,6 +75,7 @@ data class MetroToolbarAction(
     val filledIcon: ImageVector = outlinedIcon,
     val contentDescription: String,
     val checked: Boolean = false,
+    val enabled: Boolean = true,
     val text: String? = null,
     val onClick: () -> Unit,
 )
@@ -119,8 +120,10 @@ fun MetroConnectedPlayerToolbar(
                     }
                     ToggleButton(
                         checked = action.checked,
+                        enabled = action.enabled,
                         interactionSource = interactionSource,
                         onCheckedChange = {
+                            if (!action.enabled) return@ToggleButton
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             action.onClick()
                         },
@@ -167,6 +170,7 @@ fun MetroConnectedPlayerToolbar(
                 },
                 menuContent = { menuState ->
                     DropdownMenuItem(
+                        enabled = action.enabled,
                         leadingIcon = {
                             Icon(
                                 imageVector = if (action.checked) action.filledIcon else action.outlinedIcon,
@@ -181,7 +185,7 @@ fun MetroConnectedPlayerToolbar(
                         },
                         onClick = {
                             menuState.dismiss()
-                            action.onClick()
+                            if (action.enabled) action.onClick()
                         },
                     )
                 },

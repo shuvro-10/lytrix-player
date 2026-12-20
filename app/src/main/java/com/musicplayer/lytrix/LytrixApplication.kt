@@ -1,7 +1,9 @@
 package com.musicplayer.lytrix
 
 import android.app.Application
+import android.content.Context
 import android.os.Build
+import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.GifDecoder
@@ -9,6 +11,8 @@ import coil.decode.ImageDecoderDecoder
 import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import coil.request.CachePolicy
+import com.musicplayer.lytrix.storage.StoragePreferences
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -24,44 +28,60 @@ class LytrixApplication : Application(), ImageLoaderFactory {
             private set
 
         fun instanceOrNull(): LytrixApplication? = if (::instance.isInitialized) instance else null
-    }
 
-    override fun newImageLoader(): ImageLoader {
-        val imageHttpClient = OkHttpClient.Builder()
-            .dispatcher(
-                Dispatcher().apply {
-                    maxRequests = 64
-                    maxRequestsPerHost = 20
-                },
-            )
-            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
+        fun buildImageLoader(context: Context): ImageLoader {
+            val appContext = context.applicationContext
+            val imageHttpClient = OkHttpClient.Builder()
+                .dispatcher(
+                    Dispatcher().apply {
+                        maxRequests = 64
+                        maxRequestsPerHost = 20
+                    },
+                )
+                .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
 
-        return ImageLoader.Builder(this)
-            .okHttpClient(imageHttpClient)
-            .components {
-                add(com.musicplayer.lytrix.utils.ArtworkSizingInterceptor())
-                add(com.musicplayer.lytrix.utils.VideoArtworkFallbackInterceptor())
-                add(VideoFrameDecoder.Factory())
-                if (Build.VERSION.SDK_INT >= 28) {
-                    add(ImageDecoderDecoder.Factory())
-                } else {
-                    add(GifDecoder.Factory())
+            val imageCacheLimitMb = StoragePreferences.getImageCacheLimitMb(appContext)
+            val builder = ImageLoader.Builder(appContext)
+                .okHttpClient(imageHttpClient)
+                .components {
+                    add(com.musicplayer.lytrix.utils.ArtworkSizingInterceptor())
+                    add(com.musicplayer.lytrix.utils.VideoArtworkFallbackInterceptor())
+                    add(VideoFrameDecoder.Factory())
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        add(ImageDecoderDecoder.Factory())
+                    } else {
+                        add(GifDecoder.Factory())
+                    }
+                }
+                .memoryCache { MemoryCache.Builder(appContext).maxSizePercent(0.25).build() }
+                .respectCacheHeaders(false)
+
+            if (imageCacheLimitMb <= 0) {
+                builder.diskCachePolicy(CachePolicy.DISABLED)
+                builder.diskCache(null)
+            } else {
+                builder.diskCache {
+                    DiskCache.Builder()
+                        .directory(appContext.cacheDir.resolve("image_cache"))
+                        .maxSizeBytes(imageCacheLimitMb.toLong() * 1024L * 1024L)
+                        .build()
                 }
             }
-            .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.25).build() }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(250L * 1024L * 1024L)
-                    .build()
+            return builder.build()
+        }
+
+        fun rebuildImageLoader(context: Context) {
+            runCatching {
+                Coil.setImageLoader(buildImageLoader(context.applicationContext))
             }
-            .respectCacheHeaders(false)
-            .build()
+        }
     }
+
+    override fun newImageLoader(): ImageLoader = buildImageLoader(this)
 
     private fun isCrashProcess(): Boolean {
         val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

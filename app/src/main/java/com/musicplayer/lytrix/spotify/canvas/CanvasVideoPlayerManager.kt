@@ -16,13 +16,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.musicplayer.lytrix.artwork.YouTubeCanvasClip
+import com.musicplayer.lytrix.storage.SongAudioCacheManager
+import com.musicplayer.lytrix.storage.StoragePreferences
 import kotlinx.coroutines.*
 import java.io.File
 
 @OptIn(UnstableApi::class)
 object CanvasVideoPlayerManager {
     private const val TAG = "CanvasVideoPlayer"
-    private const val MAX_CACHE_SIZE = 100L * 1024 * 1024 // 100 MB LRU disk cache
 
     @Volatile
     private var simpleCache: SimpleCache? = null
@@ -46,7 +47,8 @@ object CanvasVideoPlayerManager {
         simpleCache?.let { return it }
         val appContext = context.applicationContext
         val cacheDir = File(appContext.cacheDir, "canvas_video_cache")
-        val evictor = LeastRecentlyUsedCacheEvictor(MAX_CACHE_SIZE)
+        val limitMb = StoragePreferences.getCanvasCacheLimitMb(appContext).coerceAtLeast(1)
+        val evictor = LeastRecentlyUsedCacheEvictor(limitMb.toLong() * 1024L * 1024L)
         val databaseProvider = StandaloneDatabaseProvider(appContext)
         val cache = SimpleCache(cacheDir, evictor, databaseProvider)
         simpleCache = cache
@@ -54,14 +56,20 @@ object CanvasVideoPlayerManager {
     }
 
     @Synchronized
-    fun getCacheDataSourceFactory(context: Context): CacheDataSource.Factory {
-        cacheDataSourceFactory?.let { return it }
+    fun getCacheDataSourceFactory(context: Context): androidx.media3.datasource.DataSource.Factory {
         val appContext = context.applicationContext
-        val cache = getCache(appContext)
         val upstreamFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("Lytrix/1.0")
             .setConnectTimeoutMs(10000)
             .setReadTimeoutMs(15000)
+
+        if (StoragePreferences.getCanvasCacheLimitMb(appContext) <= 0) {
+            cacheDataSourceFactory = null
+            return upstreamFactory
+        }
+
+        cacheDataSourceFactory?.let { return it }
+        val cache = getCache(appContext)
 
         val factory = CacheDataSource.Factory()
             .setCache(cache)
@@ -70,6 +78,23 @@ object CanvasVideoPlayerManager {
 
         cacheDataSourceFactory = factory
         return factory
+    }
+
+    fun currentCacheSizeBytesOrNull(): Long? =
+        simpleCache?.cacheSpace?.coerceAtLeast(0L)
+
+    @Synchronized
+    fun onCanvasCacheLimitUpdated(context: Context, newLimitMb: Int) {
+        val cache = simpleCache ?: return
+        if (newLimitMb <= 0) {
+            cacheDataSourceFactory = null
+            if (activePlayer == null) {
+                runCatching { cache.release() }
+                simpleCache = null
+            }
+        } else {
+            SongAudioCacheManager.trimCacheToMaxBytes(cache, newLimitMb.toLong() * 1024L * 1024L)
+        }
     }
 
     @Synchronized

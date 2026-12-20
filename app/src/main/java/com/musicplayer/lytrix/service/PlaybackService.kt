@@ -16,13 +16,16 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ForwardingTimeline
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import com.musicplayer.lytrix.MainActivity
 import com.musicplayer.lytrix.R
 import com.musicplayer.lytrix.eq.LytrixEqualizerService
@@ -44,7 +47,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
 
     companion object {
         const val PLAYBACK_NOTIFICATION_CHANNEL_ID = "lytrix_playback_channel"
@@ -52,6 +55,17 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_TOGGLE_LIKE = "com.musicplayer.lytrix.action.NOTIFICATION_TOGGLE_LIKE"
         const val ACTION_TOGGLE_REPEAT = "com.musicplayer.lytrix.action.NOTIFICATION_TOGGLE_REPEAT"
         const val ACTION_TOGGLE_SHUFFLE = "com.musicplayer.lytrix.action.NOTIFICATION_TOGGLE_SHUFFLE"
+        const val ACTION_QUICK_ADD = com.musicplayer.lytrix.car.AndroidAutoSettings.ACTION_QUICK_ADD_TO_PLAYLIST
+
+        @Volatile
+        var isListenTogetherGuestLocked: Boolean = false
+
+        fun notifyAutomotiveLibraryChanged() {
+            activeInstance?.let { service ->
+                service.notifyAutomotiveLibraryChildrenChanged()
+                service.refreshNotificationButtons()
+            }
+        }
 
         val streamQualityMap = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -429,6 +443,30 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        internal fun shouldKeepPlaybackAliveOnTaskRemoved(
+            stopMusicOnClear: Boolean,
+            playWhenReady: Boolean,
+            isPlaying: Boolean,
+            isCrossfading: Boolean,
+            isVideoAudioActive: Boolean,
+        ): Boolean =
+            !stopMusicOnClear && (playWhenReady || isPlaying || isCrossfading || isVideoAudioActive)
+
+        internal fun shouldTriggerCrossfade(
+            crossfadeEnabled: Boolean,
+            isPlaying: Boolean,
+            isCrossfading: Boolean,
+            repeatMode: Int,
+            hasNextMediaItem: Boolean,
+            pauseAtEndOfMediaItems: Boolean,
+        ): Boolean =
+            crossfadeEnabled &&
+                isPlaying &&
+                !isCrossfading &&
+                repeatMode != Player.REPEAT_MODE_ONE &&
+                hasNextMediaItem &&
+                !pauseAtEndOfMediaItems
+
         fun setPauseAtEndOfMediaItems(enabled: Boolean) {
             val run = {
                 activeInstance?.mainPlayer?.pauseAtEndOfMediaItems = enabled
@@ -553,7 +591,10 @@ class PlaybackService : MediaSessionService() {
     private val inFlightResolutions = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<CachedStream?>>()
     private val BLACKLIST_EXPIRY_MS = 1000 * 60 * 60 * 2L // 2 hours
 
-    private var mediaSession: MediaSession? = null
+    private var mediaSession: MediaLibrarySession? = null
+    private val automotiveLibrary by lazy {
+        com.musicplayer.lytrix.car.AutomotiveMediaLibrary(applicationContext)
+    }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var monitorJob: Job? = null
@@ -1113,7 +1154,12 @@ class PlaybackService : MediaSessionService() {
 
         val resolvingFactory =
             androidx.media3.datasource.ResolvingDataSource.Factory(upstreamFactory, resolver)
-        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(resolvingFactory)
+        val conditionalCacheFactory =
+            com.musicplayer.lytrix.storage.SongAudioCacheManager.wrapWithConditionalCache(
+                context = this,
+                upstreamFactory = resolvingFactory,
+            )
+        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(conditionalCacheFactory)
     }
     private val prefsListener =
         SharedPreferences.OnSharedPreferenceChangeListener { sharedPreferences, key ->
@@ -1202,6 +1248,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!is1to1VideoAudioActive) return
+                if (isPlaying) ensureExplicitlyStarted()
                 sessionPlayerWrapper?.notifyIsPlayingChanged(isPlaying)
                 updatePlaybackWakeLock()
                 currentDreamSnapshot()
@@ -1633,6 +1680,11 @@ class PlaybackService : MediaSessionService() {
                 var errorSource = uri?.scheme
                 if (ytVideoId != null) {
                     streamUrlCache.remove(ytVideoId)
+                    com.musicplayer.lytrix.storage.SongAudioCacheManager.evictResourceForError(
+                        context = this@PlaybackService,
+                        uri = uri,
+                        customKey = currentItem?.localConfiguration?.customCacheKey,
+                    )
                     val failedEngine = streamEngineMap.remove(ytVideoId)
                     val failedClient = streamClientMap.remove(ytVideoId)
                     errorSource = failedEngine ?: uri?.scheme
@@ -1704,6 +1756,11 @@ class PlaybackService : MediaSessionService() {
                         detail = "${error.errorCodeName}: ${error.message.orEmpty()}",
                         error = error,
                     )
+                    com.musicplayer.lytrix.storage.SongAudioCacheManager.evictResourceForError(
+                        context = this@PlaybackService,
+                        uri = uri,
+                        customKey = currentItem?.localConfiguration?.customCacheKey,
+                    )
                     val isRadioItem = currentItem?.mediaMetadata?.extras?.getString(NotificationLikeHelper.EXTRA_MEDIA_TYPE) == "RADIO" ||
                         currentItem?.mediaMetadata?.extras?.getString(NotificationLikeHelper.EXTRA_FILE_PATH) == "ONLINE_RADIO"
                     val radioRetryHandled = isRadioItem && currentItem != null &&
@@ -1752,6 +1809,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    ensureExplicitlyStarted()
                     clearPlaybackError()
                     overlapPlayer?.play()
                 } else {
@@ -1860,66 +1918,228 @@ class PlaybackService : MediaSessionService() {
         val cmdToggleLike = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
         val cmdToggleRepeat = SessionCommand(ACTION_TOGGLE_REPEAT, Bundle.EMPTY)
         val cmdToggleShuffle = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
+        val cmdQuickAdd = SessionCommand(ACTION_QUICK_ADD, Bundle.EMPTY)
 
         val wrapper = SessionForwardingPlayer(exoPlayer)
         sessionPlayerWrapper = wrapper
 
-        mediaSession = MediaSession.Builder(this, wrapper)
+        mediaSession = MediaLibrarySession.Builder(this, wrapper, object : MediaLibrarySession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ): MediaSession.ConnectionResult {
+                val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                    .add(cmdToggleLike)
+                    .add(cmdToggleRepeat)
+                    .add(cmdToggleShuffle)
+                    .add(cmdQuickAdd)
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(commands)
+                    .build()
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle,
+            ): ListenableFuture<SessionResult> {
+                val player = mainPlayer
+                when (customCommand.customAction) {
+                    ACTION_TOGGLE_LIKE -> {
+                        val item = player?.currentMediaItem
+                        serviceScope.launch(Dispatchers.IO) {
+                            NotificationLikeHelper.toggleMediaItemLike(this@PlaybackService, item)
+                            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                                refreshNotificationButtons()
+                            }
+                        }
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    ACTION_TOGGLE_REPEAT -> {
+                        if (player != null) {
+                            player.repeatMode = when (player.repeatMode) {
+                                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                                else -> Player.REPEAT_MODE_OFF
+                            }
+                        }
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    ACTION_TOGGLE_SHUFFLE -> {
+                        if (player != null) {
+                            player.shuffleModeEnabled = !player.shuffleModeEnabled
+                        }
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    ACTION_QUICK_ADD -> {
+                        val item = player?.currentMediaItem
+                        serviceScope.launch(Dispatchers.IO) {
+                            val outcome = automotiveLibrary.quickAddMediaItemToConfiguredPlaylist(item)
+                            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                                android.widget.Toast.makeText(
+                                    this@PlaybackService,
+                                    outcome.message,
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                notifyAutomotiveLibraryChildrenChanged()
+                                refreshNotificationButtons()
+                            }
+                        }
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                }
+                return super.onCustomCommand(session, controller, customCommand, args)
+            }
+
+            override fun onGetLibraryRoot(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                params: LibraryParams?,
+            ): ListenableFuture<LibraryResult<androidx.media3.common.MediaItem>> = launchFuture {
+                val rootItem = automotiveLibrary.item(com.musicplayer.lytrix.car.AutomotiveMediaIds.ROOT)
+                if (rootItem != null) {
+                    LibraryResult.ofItem(rootItem, params)
+                } else {
+                    LibraryResult.ofError(SessionError.ERROR_UNKNOWN)
+                }
+            }
+
+            override fun onGetChildren(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                parentId: String,
+                page: Int,
+                pageSize: Int,
+                params: LibraryParams?,
+            ): ListenableFuture<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>> = launchFuture {
+                val items = automotiveLibrary.children(parentId, page, pageSize)
+                LibraryResult.ofItemList(ImmutableList.copyOf(items), params)
+            }
+
+            override fun onGetItem(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                mediaId: String,
+            ): ListenableFuture<LibraryResult<androidx.media3.common.MediaItem>> = launchFuture {
+                val found = automotiveLibrary.item(mediaId)
+                if (found != null) {
+                    LibraryResult.ofItem(found, null)
+                } else {
+                    LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                }
+            }
+
+            override fun onSearch(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                query: String,
+                params: LibraryParams?,
+            ): ListenableFuture<LibraryResult<Void>> = launchFuture {
+                val songs = automotiveLibrary.searchSongs(query)
+                session.notifySearchResultChanged(browser, query, songs.size, params)
+                LibraryResult.ofVoid(params)
+            }
+
+            override fun onGetSearchResult(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                query: String,
+                page: Int,
+                pageSize: Int,
+                params: LibraryParams?,
+            ): ListenableFuture<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>> = launchFuture {
+                val items = automotiveLibrary.getSearchResultItems(query, page, pageSize)
+                LibraryResult.ofItemList(ImmutableList.copyOf(items), params)
+            }
+
+            override fun onSetMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: MutableList<androidx.media3.common.MediaItem>,
+                startIndex: Int,
+                startPositionMs: Long,
+            ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                val isInternalOrPreResolved = controller.packageName == packageName ||
+                    (mediaItems.isNotEmpty() && mediaItems.all {
+                        it.localConfiguration?.uri != null &&
+                            !it.mediaId.startsWith(com.musicplayer.lytrix.car.AutomotiveMediaIds.SONG_PREFIX)
+                    })
+                if (isInternalOrPreResolved) {
+                    return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+                }
+                if (isListenTogetherGuestLocked) {
+                    return Futures.immediateFailedFuture(
+                        UnsupportedOperationException("Guest playback is locked in Listen Together")
+                    )
+                }
+                return launchFuture {
+                    val queue = automotiveLibrary.resolveSetMediaItems(mediaItems, startIndex)
+                        ?: throw IllegalStateException("No playable items found")
+                    val resolvedItems = queue.songs.map { automotiveLibrary.toPlayableMediaItem(it) }
+                    if (resolvedItems.isEmpty()) {
+                        throw IllegalStateException("Resolved queue is empty")
+                    }
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        mainPlayer?.shuffleModeEnabled = queue.shuffle
+                    }
+                    val safeIndex = queue.startIndex.coerceIn(0, resolvedItems.lastIndex)
+                    val safePos = if (startPositionMs != C.TIME_UNSET && startPositionMs > 0L) startPositionMs else 0L
+                    MediaSession.MediaItemsWithStartPosition(resolvedItems, safeIndex, safePos)
+                }
+            }
+
+            override fun onAddMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: MutableList<androidx.media3.common.MediaItem>,
+            ): ListenableFuture<MutableList<androidx.media3.common.MediaItem>> {
+                val isInternalOrPreResolved = controller.packageName == packageName ||
+                    (mediaItems.isNotEmpty() && mediaItems.all {
+                        it.localConfiguration?.uri != null &&
+                            !it.mediaId.startsWith(com.musicplayer.lytrix.car.AutomotiveMediaIds.SONG_PREFIX)
+                    })
+                if (isInternalOrPreResolved) {
+                    return super.onAddMediaItems(mediaSession, controller, mediaItems)
+                }
+                if (isListenTogetherGuestLocked) {
+                    return Futures.immediateFuture(mutableListOf())
+                }
+                return launchFuture {
+                    automotiveLibrary.resolveAddMediaItems(mediaItems).toMutableList()
+                }
+            }
+
+            override fun onPlaybackResumption(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = launchFuture {
+                val lastSongId = prefs.getString("last_song_id", null)?.takeIf { it.isNotBlank() }
+                val seedId = lastSongId ?: com.musicplayer.lytrix.car.AutomotiveMediaIds.HOME
+                val queue = automotiveLibrary.resolveSetMediaItems(
+                    mediaItems = listOf(
+                        androidx.media3.common.MediaItem.Builder().setMediaId(seedId).build()
+                    ),
+                    startIndex = 0,
+                ) ?: automotiveLibrary.resolveSetMediaItems(
+                    mediaItems = listOf(
+                        androidx.media3.common.MediaItem.Builder()
+                            .setMediaId(com.musicplayer.lytrix.car.AutomotiveMediaIds.HOME)
+                            .build()
+                    ),
+                    startIndex = 0,
+                ) ?: throw IllegalStateException("Nothing available to resume")
+                val resolvedItems = queue.songs.map { automotiveLibrary.toPlayableMediaItem(it) }
+                MediaSession.MediaItemsWithStartPosition(
+                    resolvedItems,
+                    queue.startIndex.coerceIn(0, resolvedItems.lastIndex),
+                    0L,
+                )
+            }
+        })
             .setBitmapLoader(CoilBitmapLoader.createSessionBitmapLoader(this, serviceScope))
             .setSessionActivity(sessionActivityIntent)
-            .setCallback(object : MediaSession.Callback {
-                override fun onConnect(
-                    session: MediaSession,
-                    controller: MediaSession.ControllerInfo,
-                ): MediaSession.ConnectionResult {
-                    val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                        .add(cmdToggleLike)
-                        .add(cmdToggleRepeat)
-                        .add(cmdToggleShuffle)
-                        .build()
-                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                        .setAvailableSessionCommands(commands)
-                        .build()
-                }
-
-                override fun onCustomCommand(
-                    session: MediaSession,
-                    controller: MediaSession.ControllerInfo,
-                    customCommand: SessionCommand,
-                    args: Bundle,
-                ): ListenableFuture<SessionResult> {
-                    val player = mainPlayer
-                    when (customCommand.customAction) {
-                        ACTION_TOGGLE_LIKE -> {
-                            val item = player?.currentMediaItem
-                            serviceScope.launch(Dispatchers.IO) {
-                                NotificationLikeHelper.toggleMediaItemLike(this@PlaybackService, item)
-                                kotlinx.coroutines.withContext(Dispatchers.Main) {
-                                    refreshNotificationButtons()
-                                }
-                            }
-                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                        }
-                        ACTION_TOGGLE_REPEAT -> {
-                            if (player != null) {
-                                player.repeatMode = when (player.repeatMode) {
-                                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                                    else -> Player.REPEAT_MODE_OFF
-                                }
-                            }
-                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                        }
-                        ACTION_TOGGLE_SHUFFLE -> {
-                            if (player != null) {
-                                player.shuffleModeEnabled = !player.shuffleModeEnabled
-                            }
-                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                        }
-                    }
-                    return super.onCustomCommand(session, controller, customCommand, args)
-                }
-            })
             .build()
 
         refreshNotificationButtons()
@@ -1927,6 +2147,27 @@ class PlaybackService : MediaSessionService() {
         startPlaybackMonitor()
         scheduleNextTrackPreload()
         com.musicplayer.lytrix.widget.LytrixWidgetUpdater.scheduleUpdate(this, immediate = true)
+    }
+
+    private fun <T> launchFuture(block: suspend () -> T): ListenableFuture<T> {
+        val future = SettableFuture.create<T>()
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                future.set(block())
+            } catch (t: Throwable) {
+                future.setException(t)
+            }
+        }
+        return future
+    }
+
+    fun notifyAutomotiveLibraryChildrenChanged() {
+        val session = mediaSession ?: return
+        val params = LibraryParams.Builder().build()
+        session.notifyChildrenChanged(com.musicplayer.lytrix.car.AutomotiveMediaIds.ROOT, Int.MAX_VALUE, params)
+        session.notifyChildrenChanged(com.musicplayer.lytrix.car.AutomotiveMediaIds.COLLECTIONS, Int.MAX_VALUE, params)
+        session.notifyChildrenChanged(com.musicplayer.lytrix.car.AutomotiveMediaIds.PINNED_PLAYLISTS, Int.MAX_VALUE, params)
+        session.notifyChildrenChanged(com.musicplayer.lytrix.car.AutomotiveMediaIds.PLAYLISTS, Int.MAX_VALUE, params)
     }
 
     private var notificationButtonsJob: Job? = null
@@ -2000,9 +2241,39 @@ class PlaybackService : MediaSessionService() {
                 .setEnabled(item != null)
                 .build()
 
-            session.setMediaButtonPreferences(
-                ImmutableList.of(likeButton, repeatButton, shuffleButton)
-            )
+            val buttons = buildList {
+                add(likeButton)
+                add(repeatButton)
+                add(shuffleButton)
+                if (item != null) {
+                    val itemExtras = item.mediaMetadata.extras
+                    val filePath = itemExtras?.getString(NotificationLikeHelper.EXTRA_FILE_PATH)
+                    val uriString = itemExtras?.getString(NotificationLikeHelper.EXTRA_URI)
+                        ?: item.localConfiguration?.uri?.toString().orEmpty()
+                    val mediaType = itemExtras?.getString(NotificationLikeHelper.EXTRA_MEDIA_TYPE)
+                    val isLiveRadio = filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
+                        mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
+                    val isOnlineTrack = NotificationLikeHelper.isOnlineSource(filePath, uriString)
+                    val activeQuickAdd = com.musicplayer.lytrix.car.AndroidAutoSettings
+                        .getConfig(this@PlaybackService)
+                        .quickAddTargetForTrack(
+                            isOnlineTrack = isOnlineTrack,
+                            isLiveRadio = isLiveRadio,
+                        )
+                    if (activeQuickAdd != null) {
+                        add(
+                            CommandButton.Builder(CommandButton.ICON_PLAYLIST_ADD)
+                                .setCustomIconResId(R.drawable.ic_notification_playlist_add)
+                                .setDisplayName("Quick add")
+                                .setSessionCommand(SessionCommand(ACTION_QUICK_ADD, Bundle.EMPTY))
+                                .setSlots(CommandButton.SLOT_OVERFLOW)
+                                .setEnabled(true)
+                                .build()
+                        )
+                    }
+                }
+            }
+            session.setMediaButtonPreferences(ImmutableList.copyOf(buttons))
         }
     }
 
@@ -2054,7 +2325,15 @@ class PlaybackService : MediaSessionService() {
 
                 val crossfadeEnabled = prefs.getBoolean("crossfade", false)
 
-                if (crossfadeEnabled && player.isPlaying && !isCrossfading && player.hasNextMediaItem() && !player.pauseAtEndOfMediaItems) {
+                if (shouldTriggerCrossfade(
+                        crossfadeEnabled = crossfadeEnabled,
+                        isPlaying = player.isPlaying,
+                        isCrossfading = isCrossfading,
+                        repeatMode = player.repeatMode,
+                        hasNextMediaItem = player.hasNextMediaItem(),
+                        pauseAtEndOfMediaItems = player.pauseAtEndOfMediaItems,
+                    )
+                ) {
                     val durationSec = prefs.getFloat("crossfade_duration", 4f)
                     val crossfadeMs = (durationSec * 1000).toLong()
                     val remainingTime = player.duration - player.currentPosition
@@ -2126,13 +2405,51 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+    @Volatile
+    private var isServiceExplicitlyStarted = false
+
+    private fun ensureExplicitlyStarted() {
+        if (isServiceExplicitlyStarted) return
+        runCatching {
+            startService(Intent(this, PlaybackService::class.java))
+            isServiceExplicitlyStarted = true
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == com.musicplayer.lytrix.car.AndroidAutoSettings.ACTION_REFRESH_AUTOMOTIVE_LIBRARY) {
+            notifyAutomotiveLibraryChildrenChanged()
+            refreshNotificationButtons()
+            return if (::prefs.isInitialized && prefs.getBoolean("stop_music_on_task_clear", false)) {
+                START_NOT_STICKY
+            } else {
+                START_STICKY
+            }
+        }
+        val stopMusicOnClear = ::prefs.isInitialized && prefs.getBoolean("stop_music_on_task_clear", false)
+        if (intent == null && stopMusicOnClear) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        isServiceExplicitlyStarted = true
+        super.onStartCommand(intent, flags, startId)
+        return if (stopMusicOnClear) START_NOT_STICKY else START_STICKY
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
         return mediaSession
     }
 
     override fun onTaskRemoved(rootIntent: android.content.Intent?) {
         val stopMusicOnClear = ::prefs.isInitialized && prefs.getBoolean("stop_music_on_task_clear", false)
-        val shouldCleanRoom = stopMusicOnClear || mainPlayer?.isPlaying != true
+        val keepAlive = shouldKeepPlaybackAliveOnTaskRemoved(
+            stopMusicOnClear = stopMusicOnClear,
+            playWhenReady = mainPlayer?.playWhenReady == true,
+            isPlaying = mainPlayer?.isPlaying == true,
+            isCrossfading = isCrossfading,
+            isVideoAudioActive = is1to1VideoAudioActive || serviceVideoModeActive,
+        )
+        val shouldCleanRoom = stopMusicOnClear || !keepAlive
         if (shouldCleanRoom) {
             try {
                 // 🔒 5-Minute Grace with Instant Abandonment Cleanup:
@@ -2219,6 +2536,11 @@ class PlaybackService : MediaSessionService() {
             stopSelf()
             return
         }
+        if (keepAlive) {
+            ensureExplicitlyStarted()
+            updatePlaybackWakeLock()
+            return
+        }
         super.onTaskRemoved(rootIntent)
     }
 
@@ -2261,6 +2583,7 @@ class PlaybackService : MediaSessionService() {
             liveAudioLevel = 0f
         }
         mainPlayer = null
+        com.musicplayer.lytrix.storage.SongAudioCacheManager.release()
         super.onDestroy()
     }
 }

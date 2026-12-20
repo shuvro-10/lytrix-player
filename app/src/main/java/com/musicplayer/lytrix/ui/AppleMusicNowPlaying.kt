@@ -1322,14 +1322,18 @@ if (videoStageActive) {
                         .size(42.dp)
                         .tactileSpringPress(shuffleInteraction, 0.84f)
                         .clip(CircleShape)
-                        .clickable(interactionSource = shuffleInteraction, indication = ripple(bounded = true, color = Color.White)) {
+                        .clickable(enabled = !isGuest, interactionSource = shuffleInteraction, indication = ripple(bounded = true, color = Color.White)) {
                             appleHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             onToggleShuffle()
                         },
                     contentAlignment = Alignment.Center
                 ) {
                     val shuffleTint by animateColorAsState(
-                        targetValue = if (shuffleEnabled) effectiveAccent else Color.White.copy(alpha = 0.45f),
+                        targetValue = when {
+                            isGuest -> Color.White.copy(alpha = 0.22f)
+                            shuffleEnabled -> effectiveAccent
+                            else -> Color.White.copy(alpha = 0.45f)
+                        },
                         animationSpec = tween(220),
                         label = "appleShuffleTint"
                     )
@@ -1445,7 +1449,7 @@ if (videoStageActive) {
                         .size(42.dp)
                         .tactileSpringPress(repeatInteraction, 0.84f)
                         .clip(CircleShape)
-                        .clickable(interactionSource = repeatInteraction, indication = ripple(bounded = true, color = Color.White)) {
+                        .clickable(enabled = !isGuest, interactionSource = repeatInteraction, indication = ripple(bounded = true, color = Color.White)) {
                             appleHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             onToggleRepeat()
                         },
@@ -1456,7 +1460,11 @@ if (videoStageActive) {
                         else -> com.musicplayer.lytrix.ui.icons.LytrixIcons.Rounded.Repeat
                     }
                     val repeatTint by animateColorAsState(
-                        targetValue = if (repeatMode == Player.REPEAT_MODE_OFF) Color.White.copy(alpha = 0.45f) else effectiveAccent,
+                        targetValue = when {
+                            isGuest -> Color.White.copy(alpha = 0.22f)
+                            repeatMode == Player.REPEAT_MODE_OFF -> Color.White.copy(alpha = 0.45f)
+                            else -> effectiveAccent
+                        },
                         animationSpec = tween(220),
                         label = "appleRepeatTint"
                     )

@@ -1397,16 +1397,18 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 composable("online_settings") {
-                                    com.musicplayer.lytrix.ui.OnlineSettingsScreen(
+                                    SettingsNavGraph(
+                                        playerViewModel = playerViewModel,
                                         onNavigateBack = { navController.popBackStack() },
+                                        onNavigateToOnlineSettings = { },
                                         onNavigateToLogin = { navController.navigate("login") },
                                         onNavigateToAiSettings = { navController.navigate("ai_settings") },
                                         onNavigateToPrivacySettings = { navController.navigate("privacy_settings") },
                                         onNavigateToSpotifyLogin = { navController.navigate("spotify_login") },
                                         onNavigateToArtworkSettings = { navController.navigate("artwork_settings") },
-                                        onNavigateToMainSettings = {
-                                            val popped = navController.popBackStack("settings", inclusive = false)
-                                            if (!popped) navController.navigate("settings")
+                                        onOpenSleepTimer = {
+                                            currentSheetType =
+                                                BottomSheetType.SLEEP_TIMER; isMenuSheetOpen = true
                                         }
                                     )
                                 }
@@ -1500,6 +1502,16 @@ class MainActivity : ComponentActivity() {
                                         onNavigateBack = { navController.popBackStack() },
 
                                         onNavigateToOnlineSettings = { navController.navigate("online_settings") },
+
+                                        onNavigateToLogin = { navController.navigate("login") },
+
+                                        onNavigateToAiSettings = { navController.navigate("ai_settings") },
+
+                                        onNavigateToPrivacySettings = { navController.navigate("privacy_settings") },
+
+                                        onNavigateToSpotifyLogin = { navController.navigate("spotify_login") },
+
+                                        onNavigateToArtworkSettings = { navController.navigate("artwork_settings") },
 
                                         onOpenSleepTimer = {
 

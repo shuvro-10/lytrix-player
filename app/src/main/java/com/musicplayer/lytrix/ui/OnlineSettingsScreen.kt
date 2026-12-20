@@ -104,7 +104,7 @@ import compose.icons.tablericons.User
 import compose.icons.tablericons.Video
 import kotlinx.coroutines.launch
 
-private enum class OnlineSettingsSubPage {
+enum class OnlineSettingsSubPage {
     YOUTUBE,
     SPOTIFY,
     STREAMING,
@@ -120,16 +120,21 @@ fun OnlineSettingsScreen(
     onNavigateToSpotifyLogin: () -> Unit = {},
     onNavigateToArtworkSettings: () -> Unit = {},
     onNavigateToMainSettings: (() -> Unit)? = null,
+    initialSubPage: OnlineSettingsSubPage? = null,
 ) {
-    var activeSubPage by rememberSaveable { mutableStateOf<OnlineSettingsSubPage?>(null) }
+    var activeSubPage by rememberSaveable(initialSubPage) { mutableStateOf(initialSubPage) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
-    BackHandler {
-        if (activeSubPage != null) {
-            activeSubPage = null
-        } else {
+    val handleSubPageBack: () -> Unit = {
+        if (initialSubPage != null || activeSubPage == null) {
             onNavigateBack()
+        } else {
+            activeSubPage = null
         }
+    }
+
+    BackHandler {
+        handleSubPageBack()
     }
 
     val context = LocalContext.current
@@ -244,7 +249,7 @@ fun OnlineSettingsScreen(
                 avatarUrl = accountAvatarUrlState,
                 useLoginForBrowse = useLoginForBrowseState,
                 ytmSync = ytmSyncState,
-                onBack = { activeSubPage = null },
+                onBack = handleSubPageBack,
                 onLogin = onNavigateToLogin,
                 onEditToken = { showTokenDialog = true },
                 onLogout = { showLogoutDialog = true },
@@ -260,7 +265,7 @@ fun OnlineSettingsScreen(
                 avatarUrl = spotifyAvatarUrl,
                 lyricsEnabled = spotifyLyricsEnabled,
                 playlistsEnabled = spotifyPlaylistsEnabled,
-                onBack = { activeSubPage = null },
+                onBack = handleSubPageBack,
                 onLogin = onNavigateToSpotifyLogin,
                 onDisconnect = { showSpotifyLogoutDialog = true },
                 onLyricsChange = { scope.launch { spotifyPrefManager.setLyricsEnabled(it) } },
@@ -276,7 +281,7 @@ fun OnlineSettingsScreen(
                 sponsorBlockEnabled = sponsorBlockEnabled,
                 sponsorBlockShowToast = sponsorBlockShowToast,
                 selectedCategoryCount = SponsorBlockManager.parseCategories(sponsorBlockCategoriesRaw).size,
-                onBack = { activeSubPage = null },
+                onBack = handleSubPageBack,
                 onPreloadNextChange = {
                     preloadNextStream = it
                     onlineAppPrefs.edit().putBoolean("preload_next_stream", it).apply()
@@ -307,7 +312,7 @@ fun OnlineSettingsScreen(
             ReleasesDownloadsSubPage(
                 newReleaseAlertsEnabled = newReleaseAlertsEnabled,
                 autoExportToStorage = autoExportToStorage,
-                onBack = { activeSubPage = null },
+                onBack = handleSubPageBack,
                 onReleaseAlertsChange = {
                     newReleaseAlertsEnabled = it
                     com.musicplayer.lytrix.sync.NewReleaseChecker.setEnabled(context, it)
@@ -434,20 +439,20 @@ fun OnlineSettingsScreen(
                     )
                     add(
                         MetrolistSettingsSection(
-                            title = "Downloads, Alerts & Privacy",
+                            title = "Releases, Export & Privacy",
                             items = listOf(
                                 MetrolistSettingsEntry(
                                     icon = TablerIcons.Bell,
-                                    title = "Alerts & Downloads",
+                                    title = "Releases & Auto-Export",
                                     subtitle = alertsDownloadsSummary,
-                                    keywords = "release alerts subscribed artists feed download auto export mp3 id3 storage",
+                                    keywords = "release alerts subscribed artists feed download auto export mp3 id3",
                                     onClick = { activeSubPage = OnlineSettingsSubPage.RELEASES_DOWNLOADS },
                                 ),
                                 MetrolistSettingsEntry(
                                     icon = TablerIcons.Shield,
                                     title = "Privacy",
-                                    subtitle = "Listen history, search history & online data controls",
-                                    keywords = "privacy pause clear search listen history",
+                                    subtitle = "Online & local history, not interested & diagnostics",
+                                    keywords = "privacy pause clear search listen video history online local",
                                     onClick = onNavigateToPrivacySettings,
                                 ),
                             ),
@@ -480,8 +485,8 @@ fun OnlineSettingsScreen(
                     MetrolistSettingsEntry(TablerIcons.PlayerSkipForward, "Next Stream Preloader", "Streaming & SponsorBlock • Instant gapless skips", "preloader next stream gapless youtube", onClick = { activeSubPage = OnlineSettingsSubPage.STREAMING }),
                     MetrolistSettingsEntry(TablerIcons.Video, "Smart Video Pre-loading", "Streaming & SponsorBlock • Background video stream buffer", "smart video preload buffer zero lag", onClick = { activeSubPage = OnlineSettingsSubPage.STREAMING }),
                     MetrolistSettingsEntry(TablerIcons.Cut, "SponsorBlock Auto-Skip & Categories", "Streaming & SponsorBlock • Skip sponsors, intros & outros", "sponsorblock skip toast intro outro categories", onClick = { activeSubPage = OnlineSettingsSubPage.STREAMING }),
-                    MetrolistSettingsEntry(TablerIcons.Bell, "Artist New Release Alerts & Feed", "Alerts & Downloads • Notify when artists drop music", "artist new release alerts feed notify", onClick = { activeSubPage = OnlineSettingsSubPage.RELEASES_DOWNLOADS }),
-                    MetrolistSettingsEntry(TablerIcons.Download, "Auto Export to Storage", "Alerts & Downloads • Save ID3-tagged MP3 to Music/Lytrix", "auto export storage mp3 id3 download", onClick = { activeSubPage = OnlineSettingsSubPage.RELEASES_DOWNLOADS }),
+                    MetrolistSettingsEntry(TablerIcons.Bell, "Artist New Release Alerts & Feed", "Releases & Auto-Export • Notify when artists drop music", "artist new release alerts feed notify", onClick = { activeSubPage = OnlineSettingsSubPage.RELEASES_DOWNLOADS }),
+                    MetrolistSettingsEntry(TablerIcons.Download, "Auto Export to Music/Lytrix", "Releases & Auto-Export • Save ID3-tagged MP3 automatically", "auto export storage mp3 id3 download", onClick = { activeSubPage = OnlineSettingsSubPage.RELEASES_DOWNLOADS }),
                 )
             }
 
@@ -1221,7 +1226,7 @@ private fun ReleasesDownloadsSubPage(
     onOpenReleasesFeed: () -> Unit,
     onAutoExportChange: (Boolean) -> Unit,
 ) {
-    SettingsSubScreen(title = "Alerts & Downloads", onNavigateBack = onBack) {
+    SettingsSubScreen(title = "Releases & Auto-Export", onNavigateBack = onBack) {
         SettingsSubScreenGroup(
             title = "New releases",
             items = listOf(
@@ -1245,7 +1250,7 @@ private fun ReleasesDownloadsSubPage(
             ),
         )
         SettingsSubScreenGroup(
-            title = "Downloads",
+            title = "Auto-Export to Music",
             items = listOf(
                 SettingsSubScreenItem(
                     title = "Auto Export to Storage",
