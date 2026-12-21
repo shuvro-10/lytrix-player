@@ -54,11 +54,8 @@ fun PlaylistDetailScreen(
 
     val playCounts by viewModel.playCounts.collectAsState()
 
-    // 🔥 প্রিমিয়াম থিম স্টেট (অ্যাড ও ফন্ট চেঞ্জের জন্য)
+    // 🔥 প্রিমিয়াম থিম স্টেট (ফন্ট চেঞ্জের জন্য)
     val currentPremiumTheme by viewModel.playerTheme.collectAsState()
-    val isAdFreeLive by AdManager.isAdFreeFlow.collectAsState()
-    val showAd = !isAdFreeLive && !AdManager.isAdFree(context)
-    val adPosition = 3
 
     val poppinsFont = remember { androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(com.musicplayer.lytrix.R.font.font_poppins)) }
     val quanticoFont = remember { androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(com.musicplayer.lytrix.R.font.font_quantico)) }
@@ -277,13 +274,6 @@ fun PlaylistDetailScreen(
                             viewModel.playSong(song, displaySongs)
                         }
                     )
-
-                    // 🔥 ৩ নাম্বার গানের পর ব্যানার অ্যাড
-                    if (index == adPosition - 1 && showAd) {
-                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                            BannerAdView()
-                        }
-                    }
                 }
             }
         }

@@ -1453,12 +1453,21 @@ private fun MetroInlineSearchRow(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                val appBg = MaterialTheme.colorScheme.background
+                val isLightSearchSurface = (appBg.red + appBg.green + appBg.blue) > 1.5f
+                Box(modifier = Modifier.fillMaxSize()) {
+                    com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                        cornerRadius = 24.dp,
+                        isLightSurface = isLightSearchSurface,
+                        compact = true,
+                        enabled = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive(),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                     Icon(
                         imageVector = LytrixIcons.Outlined.Search,
                         contentDescription = null,
@@ -1500,6 +1509,7 @@ private fun MetroInlineSearchRow(
                             modifier = Modifier.size(18.dp),
                         )
                     }
+                }
                 }
             }
         }

@@ -125,10 +125,6 @@ fun VideosScreen(
         }
     }
 
-    val isAdFreeLive by com.musicplayer.lytrix.ui.AdManager.isAdFreeFlow.collectAsState()
-    val showAd = !isAdFreeLive && !com.musicplayer.lytrix.ui.AdManager.isAdFree(context)
-    val adPosition = 3
-
     // 🔥 ফাস্ট স্ক্রলারের জন্য স্টেট
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
@@ -196,16 +192,6 @@ fun VideosScreen(
                                         renameText = video.title; showRenameDialogFor = video
                                     }
                                 )
-
-                                if (index == adPosition - 1 && showAd) {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth()
-                                            .padding(vertical = 12.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        com.musicplayer.lytrix.ui.BannerAdView()
-                                    }
-                                }
                             }
                         }
                     }
@@ -237,9 +223,7 @@ fun VideosScreen(
                             }
                         }
 
-                        val beforeAdCount = minOf(adPosition, videos.size)
-
-                        items(count = beforeAdCount, key = { index -> videos[index].id }) { index ->
+                        items(count = videos.size, key = { index -> videos[index].id }) { index ->
                             val video = videos[index]
                             val isSelected = selectedVideos.contains(video.id)
                             VideoGridItem(
@@ -248,28 +232,6 @@ fun VideosScreen(
                                 onLongClick = { selectedVideos = if (isSelected) selectedVideos - video.id else selectedVideos + video.id },
                                 onEditClick = { renameText = video.title; showRenameDialogFor = video }
                             )
-                        }
-
-                        if (showAd && videos.size >= adPosition) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                                    com.musicplayer.lytrix.ui.BannerAdView()
-                                }
-                            }
-                        }
-
-                        val afterAdCount = maxOf(0, videos.size - adPosition)
-                        if (afterAdCount > 0) {
-                            items(count = afterAdCount, key = { index -> videos[index + adPosition].id }) { index ->
-                                val video = videos[index + adPosition]
-                                val isSelected = selectedVideos.contains(video.id)
-                                VideoGridItem(
-                                    video = video, isSelectionMode = isSelectionMode, isSelected = isSelected, accentColor = accentColor, currentTheme = currentTheme, themeFont = themeFont,
-                                    onClick = { if (isSelectionMode) selectedVideos = if (isSelected) selectedVideos - video.id else selectedVideos + video.id else handlePlayVideo(video) },
-                                    onLongClick = { selectedVideos = if (isSelected) selectedVideos - video.id else selectedVideos + video.id },
-                                    onEditClick = { renameText = video.title; showRenameDialogFor = video }
-                                )
-                            }
                         }
                     }
                 }

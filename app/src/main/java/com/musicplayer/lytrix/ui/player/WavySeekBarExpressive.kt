@@ -82,6 +82,7 @@ fun WavySeekBarExpressive(
     onProgressChange: (Float) -> Unit,
     onProgressChangeFinished: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     strokeWidth: Dp = 4.5.dp,
     wavelength: Dp = 28.dp,
     maxAmplitude: Dp = 4.dp,
@@ -136,7 +137,8 @@ fun WavySeekBarExpressive(
             .fillMaxWidth()
             .height(40.dp)
             .onSizeChanged { widthPx = it.width }
-            .pointerInput(Unit) {
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
                 detectTapGestures { offset ->
                     val f = fractionAt(offset.x)
                     dragFraction = f
@@ -145,7 +147,8 @@ fun WavySeekBarExpressive(
                     latestOnFinish()
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         isInteracting = true

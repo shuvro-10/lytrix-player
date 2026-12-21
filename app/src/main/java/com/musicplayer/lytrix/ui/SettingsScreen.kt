@@ -182,10 +182,32 @@ fun SettingsNavGraph(
             )
         }
         composable("settings_theme") {
-            ThemeScreen(
+            com.musicplayer.lytrix.ui.screens.settings.ThemeStudioScreen(
                 viewModel = viewModel,
                 playerViewModel = playerViewModel,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToScenesAndFloating = { navController.navigate("settings_theme_scenes") },
+                onNavigateToSurfaceEffects = { navController.navigate("settings_surface_effects") },
+                onNavigateToWinterEvent = { navController.navigate("settings_winter_frost_event") },
+            )
+        }
+        composable("settings_surface_effects") {
+            com.musicplayer.lytrix.ui.screens.settings.SurfaceEffectsScreen(
+                playerViewModel = playerViewModel,
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToWinterEvent = { navController.navigate("settings_winter_frost_event") },
+            )
+        }
+        composable("settings_theme_scenes") {
+            com.musicplayer.lytrix.ui.screens.settings.ScenesAndFloatingScreen(
+                viewModel = viewModel,
+                playerViewModel = playerViewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+        composable("settings_winter_frost_event") {
+            com.musicplayer.lytrix.ui.screens.settings.SeasonalEventScreen(
+                onNavigateBack = { navController.popBackStack() },
             )
         }
         composable("settings_language") {
@@ -316,15 +338,12 @@ fun SettingsMainScreen(
     val context = LocalContext.current
     val activity = context as? android.app.Activity
     var showPremiumDialog by remember { mutableStateOf(false) }
-    var showAdFreeDialog by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
     val dataStoreManager = remember { DataStoreManager(context) }
     val isPremiumActive by dataStoreManager.isPremiumFlow.collectAsState(initial = false)
     val expiryTime by dataStoreManager.subscriptionExpiryFlow.collectAsState(initial = 0L)
-
-    var isAdFreeState by remember { mutableStateOf(com.musicplayer.lytrix.ui.AdManager.isAdFree(context)) }
-    var adFreeExpiryState by remember { mutableLongStateOf(context.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE).getLong("ad_free_expiry", 0L)) }
+    val eventState by com.musicplayer.lytrix.ui.theme.SeasonalEventManager.state.collectAsState()
 
     DisposableEffect(Unit) {
         val detach = attachPremiumListener(context)
@@ -332,18 +351,11 @@ fun SettingsMainScreen(
     }
     LaunchedEffect(Unit) {
         performSilentSync(context)
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1000)
-            isAdFreeState = com.musicplayer.lytrix.ui.AdManager.isAdFree(context)
-            adFreeExpiryState = context.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE).getLong("ad_free_expiry", 0L)
-        }
+        com.musicplayer.lytrix.ui.theme.SeasonalEventManager.ensureLoaded(context)
     }
 
-    val premiumStatus = remember(isPremiumActive, expiryTime, isAdFreeState, adFreeExpiryState) {
+    val premiumStatus = remember(isPremiumActive, expiryTime) {
         val currentTime = System.currentTimeMillis()
-
         val isPermFromPrefs = context.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE).getBoolean("is_permanent", false)
         if (isPremiumActive || isPermFromPrefs) {
             val isPremPerm = expiryTime == Long.MAX_VALUE || isPermFromPrefs
@@ -355,22 +367,12 @@ fun SettingsMainScreen(
             } else {
                 "Not Active"
             }
-        } else if (isAdFreeState && adFreeExpiryState > currentTime) {
-            val adFreeHours = ((adFreeExpiryState - currentTime) / (1000L * 60 * 60)).coerceAtLeast(1)
-            "Ad-Free (${adFreeHours}h left)"
         } else {
             "Not Active"
         }
     }
     val bgColor = MaterialTheme.colorScheme.surface
     val isPremiumUser = isPremiumActive && (expiryTime == Long.MAX_VALUE || expiryTime > System.currentTimeMillis())
-    val adFreeSubtitle = if (isPremiumUser) {
-        "Included 👑"
-    } else if (isAdFreeState) {
-        AdManager.getRemainingAdFreeTime(context).ifEmpty { "Active" }
-    } else {
-        "Watch to unlock"
-    }
 
     var searchQuery by remember { mutableStateOf("") }
 
@@ -421,7 +423,7 @@ fun SettingsMainScreen(
         themeMode,
         premiumStatus,
         isPremiumUser,
-        isAdFreeState,
+        eventState,
         langDisplay,
         sleepDisplay,
         isYtLoggedIn,
@@ -503,6 +505,18 @@ fun SettingsMainScreen(
                         onClick = { navController.navigate("settings_theme") },
                     ),
                     MetrolistSettingsEntry(
+                        icon = TablerIcons.Snowflake,
+                        title = "Seasonal Events",
+                        subtitle = if (eventState.isEnded()) {
+                            "${eventState.eventTitle} • Ended"
+                        } else {
+                            "${eventState.eventTitle} • ${eventState.daysLeft()}d left • ${eventState.tokens} ❄️"
+                        },
+                        keywords = "winter frost event missions spin tokens metro train snow express frosted ice rewards",
+                        tint = Color(0xFF38BDF8),
+                        onClick = { navController.navigate("settings_winter_frost_event") },
+                    ),
+                    MetrolistSettingsEntry(
                         icon = TablerIcons.Photo,
                         title = "Artwork & Canvas",
                         subtitle = "Animated covers, Spotify Canvas & artist visuals",
@@ -516,20 +530,6 @@ fun SettingsMainScreen(
                         keywords = "premium subscription pro unlock lossless",
                         tint = Color(0xFF03A9F4),
                         onClick = { showPremiumDialog = true },
-                    ),
-                    MetrolistSettingsEntry(
-                        icon = TablerIcons.Ban,
-                        title = "Ad-free",
-                        subtitle = adFreeSubtitle,
-                        keywords = "ads remove ad-free banner watch pass",
-                        tint = Color(0xFFFFB74D),
-                        onClick = {
-                            if (isPremiumUser) {
-                                Toast.makeText(context, "👑 You have Premium! Ad-free music is fully included.", Toast.LENGTH_SHORT).show()
-                            } else {
-                                showAdFreeDialog = true
-                            }
-                        },
                     ),
                     MetrolistSettingsEntry(
                         icon = TablerIcons.EyeOff,
@@ -645,8 +645,10 @@ fun SettingsMainScreen(
     val deepIndex = remember(sections) {
         buildList {
             // Themes & Floating inner settings
-            add(MetrolistSettingsEntry(TablerIcons.Palette, "Premium Video Themes", "Themes & Floating • Cyber City, Campside Rain, Snowy Home...", "video background cyber city campside rain cat cartoon summer snowy", onClick = { navController.navigate("settings_theme") }))
-            add(MetrolistSettingsEntry(TablerIcons.Wand, "Floating Player Themes", "Themes & Floating • None (Classic), Cartoon, Ocean Wave, Neon Gradient", "floating player widget bubble mini cartoon ocean wave neon gradient classic theme", onClick = { navController.navigate("settings_theme") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Surface Effects (Frosted Ice)", "Themes & Player Design • Apply frost on Search, MiniPlayer, Tabs & Player", "frosted ice skaters surface effects overlay search miniplayer tabs navbar", onClick = { navController.navigate("settings_surface_effects") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Winter Frost Event", "Seasonal Event • Missions, Lucky Spin, Exchange Shop & Vault", "winter frost event missions snowflake spin exchange vault ad", onClick = { navController.navigate("settings_winter_frost_event") }))
+            add(MetrolistSettingsEntry(TablerIcons.Palette, "Premium Video Themes", "Scenes & Floating • Cyber City, Campside Rain, Snowy Home...", "video background cyber city campside rain cat cartoon summer snowy", onClick = { navController.navigate("settings_theme_scenes") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Floating Player Themes", "Scenes & Floating • None (Classic), Cartoon, Ocean Wave, Neon Gradient", "floating player widget bubble mini cartoon ocean wave neon gradient classic theme", onClick = { navController.navigate("settings_theme_scenes") }))
             add(MetrolistSettingsEntry(TablerIcons.Moon, "App Theme Mode", "Themes & Floating • Dark, Light & System", "dark light system mode appearance pure black amoled", onClick = { navController.navigate("settings_theme") }))
             add(MetrolistSettingsEntry(TablerIcons.ColorPicker, "Accent Color & Custom Wallpaper", "Themes & Floating • Accent palette or pick gallery photo", "accent color wallpaper custom background photo image", onClick = { navController.navigate("settings_theme") }))
             add(MetrolistSettingsEntry(TablerIcons.LayoutGrid, "Library Grid & List View", "Themes & Floating • List, 2-Column & 3-Column grid", "grid list view columns layout", onClick = { navController.navigate("settings_theme") }))
@@ -658,6 +660,7 @@ fun SettingsMainScreen(
 
             // Preferences & Themes inner settings
             add(MetrolistSettingsEntry(TablerIcons.Palette, "Now Playing design", "Themes & Player Design • Apple Music, Cinema, M3 Expressive", "now playing style apple music cinema m3 expressive layout", onClick = { navController.navigate("settings_theme") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Seekbar Style & Metro Train", "Themes & Player Design • Classic, Wavy, Metro Train & Snow Express", "seekbar style metro train snow express wavy slider progress bar", onClick = { navController.navigate("settings_theme") }))
             add(MetrolistSettingsEntry(TablerIcons.DeviceMobile, "Keep screen on", "Preferences • Stay on while on the player screen", "keep screen awake player", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Lock, "Lock screen playing", "Preferences • Show now playing on lock screen", "lock screen player notification", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Wand, "Next song track transition", "Preferences • Animated flower deck transition", "transition animation next song flower deck", onClick = { navController.navigate("settings_preference") }))
@@ -906,21 +909,6 @@ fun SettingsMainScreen(
             onDismiss = { showPremiumDialog = false },
             onSuccess = {
                 showPremiumDialog = false
-                isAdFreeState = com.musicplayer.lytrix.ui.AdManager.isAdFree(context)
-            }
-        )
-    }
-
-    if (showAdFreeDialog) {
-        LytrixAdFreeSheet(
-            onDismiss = {
-                showAdFreeDialog = false
-                isAdFreeState = com.musicplayer.lytrix.ui.AdManager.isAdFree(context)
-            },
-            onNavigateToPremium = {
-                showAdFreeDialog = false
-                isAdFreeState = com.musicplayer.lytrix.ui.AdManager.isAdFree(context)
-                showPremiumDialog = true
             }
         )
     }
@@ -951,7 +939,16 @@ internal fun MetrolistSettingsSearchBar(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Row(
+        val appBg = MaterialTheme.colorScheme.background
+        val isLightSearchSurface = (appBg.red + appBg.green + appBg.blue) > 1.5f
+        Box(modifier = Modifier.fillMaxSize()) {
+            com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                cornerRadius = 24.dp,
+                isLightSurface = isLightSearchSurface,
+                compact = true,
+                enabled = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive(),
+            )
+            Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
@@ -996,6 +993,7 @@ internal fun MetrolistSettingsSearchBar(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -2583,6 +2581,9 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
         runCatching {
             backupObj.put("theme_datastore_prefs", com.musicplayer.lytrix.db.ThemePreferencesManager(context).exportToJson())
         }
+        runCatching {
+            backupObj.put("seasonal_event_prefs", com.musicplayer.lytrix.ui.theme.SeasonalEventManager.exportToJson(context))
+        }
 
         val playtimePrefs = context.getSharedPreferences("detailed_playtime", Context.MODE_PRIVATE)
         val playtimeObj = JSONObject()
@@ -2848,6 +2849,12 @@ suspend fun restoreBackupData(context: Context, backupData: JSONObject, restoreR
                 runCatching {
                     com.musicplayer.lytrix.db.ThemePreferencesManager(context)
                         .restoreFromJson(backupData.getJSONObject("theme_datastore_prefs"))
+                }
+            }
+            if (backupData.has("seasonal_event_prefs")) {
+                runCatching {
+                    com.musicplayer.lytrix.ui.theme.SeasonalEventManager
+                        .restoreFromJson(context, backupData.getJSONObject("seasonal_event_prefs"))
                 }
             }
 
@@ -4052,9 +4059,14 @@ internal fun isValidLytrixBackup(obj: JSONObject): Boolean =
         obj.has("online_playlists_meta") ||
         obj.has("room_databases") ||
         obj.has("music_alarm_prefs_json") ||
-        obj.has("theme_datastore_prefs")
+        obj.has("theme_datastore_prefs") ||
+        obj.has("seasonal_event_prefs")
 
 internal fun hasLocalCloudSyncData(context: Context): Boolean {
+    val eventOwned = context.getSharedPreferences("winter_frost_event_prefs", Context.MODE_PRIVATE)
+        .getStringSet("owned_cosmetics_permanent", emptySet()) ?: emptySet()
+    val eventTokens = context.getSharedPreferences("winter_frost_event_prefs", Context.MODE_PRIVATE)
+        .getInt("tokens", 0)
     val plNames = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
         .getStringSet("names", emptySet()) ?: emptySet()
     val showPlNames = context.getSharedPreferences("online_shows_playlists_meta", Context.MODE_PRIVATE)
@@ -4087,7 +4099,8 @@ internal fun hasLocalCloudSyncData(context: Context): Boolean {
 
     return plNames.isNotEmpty() || showPlNames.isNotEmpty() || pcNames.isNotEmpty() || abNames.isNotEmpty() ||
         likedIds.isNotEmpty() || podLikedIds.isNotEmpty() || abLikedIds.isNotEmpty() ||
-        subArtists.isNotEmpty() || subPods.isNotEmpty() || downloadedExists || hasLaterItems
+        subArtists.isNotEmpty() || subPods.isNotEmpty() || downloadedExists || hasLaterItems ||
+        eventOwned.isNotEmpty() || eventTokens > 0
 }
 
 internal fun countBackupSongsAndPlaylists(obj: JSONObject): Pair<Int, Int> {
@@ -4304,11 +4317,20 @@ fun mergeBackupData(localJson: JSONObject, cloudJson: JSONObject): JSONObject {
         out.put("datastore_prefs", dsOut)
     }
 
-    // 2. Theme preferences (prefer current device theme settings, fill gaps from cloud)
+    // 2. Theme preferences & Seasonal Event inventory (union owned cosmetics + max tokens)
     if (localJson.has("theme_datastore_prefs") || cloudJson.has("theme_datastore_prefs")) {
         out.put(
             "theme_datastore_prefs",
             mergeStringObject(localJson.optJSONObject("theme_datastore_prefs"), cloudJson.optJSONObject("theme_datastore_prefs"))
+        )
+    }
+    if (localJson.has("seasonal_event_prefs") || cloudJson.has("seasonal_event_prefs")) {
+        out.put(
+            "seasonal_event_prefs",
+            com.musicplayer.lytrix.ui.theme.SeasonalEventManager.mergeJson(
+                localJson.optJSONObject("seasonal_event_prefs"),
+                cloudJson.optJSONObject("seasonal_event_prefs"),
+            )
         )
     }
 

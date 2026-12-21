@@ -136,6 +136,9 @@ fun OnlineMiniPlayer(
 
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val isWinterFrost = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActiveFor(
+        com.musicplayer.lytrix.ui.component.FrostedIceMath.FrostTarget.MINI_PLAYER
+    )
 
     Box(
         modifier = Modifier
@@ -223,6 +226,12 @@ fun OnlineMiniPlayer(
                     }
                 }
         ) {
+            com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                cornerRadius = if (isLandscape) 18.dp else 20.dp,
+                isLightSurface = false,
+                compact = true,
+                enabled = isWinterFrost,
+            )
             Row(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically

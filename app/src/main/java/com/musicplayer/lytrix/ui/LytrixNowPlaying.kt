@@ -151,6 +151,7 @@ fun MeldNowPlayingFullScreen(
         repeatMode = repeatMode,
     )
     val playerGesturesEnabled by dataStoreManager.playerGesturesEnabledFlow.collectAsState(initial = true)
+    val seekbarStyle by dataStoreManager.seekbarStyleFlow.collectAsState(initial = DataStoreManager.SEEKBAR_STYLE_DEFAULT)
     val myRoomStatus by viewModel.myRoomStatus.collectAsState()
     val metroRoomRole by viewModel.metroManager.roomRole.collectAsState()
     val isGuest = myRoomStatus == "approved" || myRoomStatus == "pending" || metroRoomRole == com.musicplayer.lytrix.listentogether.metro.MetroRoomRole.GUEST
@@ -969,27 +970,30 @@ fun MeldNowPlayingFullScreen(
                             durationMs = if (isRadioTimeline) 0L else duration,
                             markerColor = effectiveAccent,
                         ) {
-                            Slider(
-                                value = progressFraction,
-                                onValueChange = { frac ->
+                            com.musicplayer.lytrix.ui.player.LytrixSeekBar(
+                                progressFraction = progressFraction,
+                                isPlaying = isPlaying && !isBuffering,
+                                style = seekbarStyle,
+                                nativeStyle = DataStoreManager.SEEKBAR_STYLE_CLASSIC,
+                                activeColor = effectiveAccent,
+                                trackColor = effectiveAccent.copy(alpha = 0.25f),
+                                thumbColor = effectiveAccent,
+                                enabled = !isGuest && !isRadioTimeline && duration > 0L,
+                                songKey = song.id,
+                                onProgressChange = { frac ->
                                     if (!isGuest && !isRadioTimeline && duration > 0L) {
                                         isDraggingSlider = true
                                         sliderDragPosition = frac * duration
                                     }
                                 },
-                                onValueChangeFinished = {
+                                onProgressChangeFinished = { frac ->
                                     if (!isGuest && !isRadioTimeline && duration > 0L) {
                                         isDraggingSlider = false
-                                        onSeek(sliderDragPosition.toLong())
+                                        onSeek(com.musicplayer.lytrix.ui.player.LytrixSeekBarMath.computeTargetPositionMs(frac, duration))
                                     }
                                 },
-                                enabled = !isGuest && !isRadioTimeline && duration > 0L,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = effectiveAccent,
-                                    activeTrackColor = effectiveAccent,
-                                    inactiveTrackColor = effectiveAccent.copy(alpha = 0.25f)
-                                ),
-                                modifier = Modifier.fillMaxWidth().height(26.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                height = 34.dp,
                             )
                         }
 
@@ -1861,27 +1865,30 @@ fun MeldNowPlayingFullScreen(
                     durationMs = if (isRadioTimeline) 0L else duration,
                     markerColor = effectiveAccent,
                 ) {
-                    Slider(
-                        value = if (isRadioTimeline) 0f else progressFraction,
-                        onValueChange = { frac ->
+                    com.musicplayer.lytrix.ui.player.LytrixSeekBar(
+                        progressFraction = if (isRadioTimeline) 0f else progressFraction,
+                        isPlaying = isPlaying && !isBuffering,
+                        style = seekbarStyle,
+                        nativeStyle = DataStoreManager.SEEKBAR_STYLE_CLASSIC,
+                        activeColor = effectiveAccent,
+                        trackColor = effectiveAccent.copy(alpha = 0.25f),
+                        thumbColor = effectiveAccent,
+                        enabled = !isGuest && !isRadioTimeline && duration > 0L,
+                        songKey = song.id,
+                        onProgressChange = { frac ->
                             if (!isGuest && !isRadioTimeline && duration > 0L) {
                                 isDraggingSlider = true
                                 sliderDragPosition = frac * duration
                             }
                         },
-                        onValueChangeFinished = {
+                        onProgressChangeFinished = { frac ->
                             if (!isGuest && !isRadioTimeline && duration > 0L) {
                                 isDraggingSlider = false
-                                onSeek(sliderDragPosition.toLong())
+                                onSeek(com.musicplayer.lytrix.ui.player.LytrixSeekBarMath.computeTargetPositionMs(frac, duration))
                             }
                         },
-                        enabled = !isGuest && !isRadioTimeline && duration > 0L,
-                        colors = SliderDefaults.colors(
-                            thumbColor = effectiveAccent,
-                            activeTrackColor = effectiveAccent,
-                            inactiveTrackColor = effectiveAccent.copy(alpha = 0.25f)
-                        ),
-                        modifier = Modifier.fillMaxWidth().height(28.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 34.dp,
                     )
                 }
 

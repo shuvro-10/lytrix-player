@@ -59,15 +59,8 @@ fun requestDownloadWithAd(
     isPlaylist: Boolean = false,
     onStartDownload: () -> Unit
 ) {
-    if (AdManager.isAdFree(context)) {
-        onStartDownload()
-    } else {
-        globalDownloadRewardRequest = DownloadRewardRequest(
-            title = title,
-            isPlaylist = isPlaylist,
-            onConfirmDownload = onStartDownload
-        )
-    }
+    // Core downloads (single song & playlist) are completely free and uninterrupted.
+    onStartDownload()
 }
 
 private val SheetBg = Color(0xFF0B0F14)
@@ -284,7 +277,7 @@ fun DownloadRewardAdDialog(
                                     }
                                 }
 
-                                loadUrl(AdManager.ADSTERRA_SMARTLINK)
+                                loadUrl(AdManager.getRewardedAdUrl(ctx))
                             }
                         },
                         modifier = Modifier.fillMaxSize()

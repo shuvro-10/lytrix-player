@@ -5,11 +5,17 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Color as AndroidGraphicsColor
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.Environment
+import android.net.Uri
+import android.os.Message
 import android.util.Log
+import android.view.MotionEvent
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -18,18 +24,35 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,452 +60,625 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
+import com.startapp.sdk.adsbase.Ad
+import com.startapp.sdk.adsbase.StartAppAd
+import com.startapp.sdk.adsbase.StartAppSDK
+import com.startapp.sdk.adsbase.adlisteners.AdDisplayListener
+import com.startapp.sdk.adsbase.adlisteners.AdEventListener
 import kotlinx.coroutines.delay
-import java.io.File
-import android.view.ViewGroup
+import kotlinx.coroutines.flow.MutableStateFlow
 
 object AdManager {
 
-    const val ADSTERRA_SMARTLINK = "https://www.effectivecpmnetwork.com/cz76bibkd?key=803540cda27a85c41ceffe30fb64dfd0"
+    const val ADSTERRA_SMARTLINK = "https://asiafilm.org/4/803540cda27a85c41ceffe30fb64dfd0"
+    private const val REWARDED_AD_DURATION_SECONDS = 15
+    private const val PREFS_AD_CONFIG = "lytrix_ad_config_prefs"
+    private const val KEY_STARTAPP_APP_ID = "startapp_app_id"
+    private const val KEY_SMARTLINK_URL = "smartlink_url"
+    private const val TAG = "LytrixAd"
 
-    private var songClickCount = 0
-    private const val AD_INTERVAL = 3            // প্রতি ৩ ক্লিকে ১টা ad
-    private const val AD_DURATION_SECONDS = 10   // ১০ সেকেন্ড পর Skip বাটন
+    @Volatile
+    private var startAppInitialized = false
 
-    // গান চেঞ্জ হলে এই ভেরিয়েবল আপডেট হবে
-    private var currentPlayingSongId: String = ""
-    // বর্তমান গানে ভিডিও অ্যাড স্কিপ করা হয়েছে কিনা তার ট্র্যাক
-    private var isVideoAdSkippedForCurrentSong: Boolean = false
+    @Volatile
+    private var remoteConfigAttached = false
 
-    /** ভিডিও বাটনের জন্য স্পেশাল অ্যাড ফাংশন */
-    fun showAdForVideo(activity: Activity, songId: String, onAdDismissed: () -> Unit) {
-        // যদি গান চেঞ্জ হয়ে থাকে, তাহলে আগের মেমোরি রিসেট করে দাও
-        if (currentPlayingSongId != songId) {
-            currentPlayingSongId = songId
-            isVideoAdSkippedForCurrentSong = false
-        }
+    @Volatile
+    private var isAdInFlight = false
 
-        // যদি এই গানে অলরেডি স্কিপ করে থাকে, অথবা প্রিমিয়াম/অফলাইন হয়, তাহলে অ্যাড ছাড়াই ভিডিও দেখাবে
-        if (isVideoAdSkippedForCurrentSong || isAdFree(activity) || !isNetworkAvailable(activity)) {
-            onAdDismissed()
-            return
-        }
+    val isAdFreeFlow = MutableStateFlow(true)
 
-        // অ্যাড দেখাও, এবং স্কিপ করার পর ট্র্যাকার true করে দাও
-        showAdInternal(activity, countClick = false) {
-            isVideoAdSkippedForCurrentSong = true
-            onAdDismissed()
+    fun getRewardedAdUrl(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_AD_CONFIG, Context.MODE_PRIVATE)
+        val override = prefs.getString(KEY_SMARTLINK_URL, "")?.trim().orEmpty()
+        return if (override.startsWith("https://") || override.startsWith("http://")) {
+            override
+        } else {
+            ADSTERRA_SMARTLINK
         }
     }
 
-    /** Context থেকে Activity বের করে ad চালায়। গান প্লে ও স্কিপিংয়ে সরাসরি action চালায়। */
+    fun ensureAdConfigLoaded(context: Context) {
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_AD_CONFIG, Context.MODE_PRIVATE)
+        val cachedId = prefs.getString(KEY_STARTAPP_APP_ID, "")?.trim().orEmpty()
+        if (cachedId.isNotEmpty() && !startAppInitialized) {
+            initStartAppInternal(appCtx, cachedId)
+        }
+        if (!remoteConfigAttached) {
+            remoteConfigAttached = true
+            runCatching {
+                FirebaseDatabase.getInstance().reference
+                    .child("app_config").child("ads")
+                    .addValueEventListener(object : ValueEventListener {
+                        override fun onDataChange(snapshot: DataSnapshot) {
+                            val remoteId = snapshot.child("startapp_app_id").getValue(String::class.java)?.trim().orEmpty()
+                            val ed = prefs.edit()
+                            if (remoteId.isNotEmpty()) {
+                                ed.putString(KEY_STARTAPP_APP_ID, remoteId)
+                                if (!startAppInitialized) {
+                                    initStartAppInternal(appCtx, remoteId)
+                                }
+                            }
+                            val remoteSmartlink = snapshot.child("smartlink_url").getValue(String::class.java)?.trim().orEmpty()
+                            if (remoteSmartlink.startsWith("https://") || remoteSmartlink.startsWith("http://")) {
+                                ed.putString(KEY_SMARTLINK_URL, remoteSmartlink)
+                            } else if (snapshot.hasChild("smartlink_url")) {
+                                ed.remove(KEY_SMARTLINK_URL)
+                            }
+                            ed.apply()
+                        }
+
+                        override fun onCancelled(error: DatabaseError) {}
+                    })
+            }
+        }
+    }
+
+    private fun initStartAppInternal(appCtx: Context, appId: String) {
+        runCatching {
+            StartAppSDK.init(appCtx, appId, false)
+            StartAppSDK.enableReturnAds(false)
+            StartAppAd.disableSplash()
+            StartAppAd.disableAutoInterstitial()
+            startAppInitialized = true
+            Log.d(TAG, "Start.io SDK initialized (Rewarded Opt-In mode).")
+        }.onFailure {
+            Log.w(TAG, "Start.io init failed: ${it.message}")
+        }
+    }
+
+    /** Core audio/video switch and downloads are 100% free & ad-free. */
+    fun showAdForVideo(activity: Activity, songId: String, onAdDismissed: () -> Unit) {
+        onAdDismissed()
+    }
+
     fun runWithAd(context: Context, action: () -> Unit) {
         action()
     }
 
-    // গান স্কিপ ও চেঞ্জে কোনো ইন্টারস্টিশিয়াল এড দেখাবে না:
     fun showInterstitialAd(activity: Activity, onAdDismissed: () -> Unit) {
         onAdDismissed()
     }
 
-    /** কাউন্টার ছাড়া সরাসরি ad (Video বাটনের জন্য) */
-    fun showAdNow(activity: Activity, onAdDismissed: () -> Unit) =
-        showAdInternal(activity, countClick = false, onAdDismissed = onAdDismissed)
+    /**
+     * Plays an opt-in Rewarded Ad (never skipped by Premium/Ad-Free status).
+     * Prefers Start.io native Rewarded Video when App ID is configured, with clean 15s WebView fallback.
+     */
+    fun showAdNow(activity: Activity, onAdDismissed: () -> Unit) {
+        showRewardedInternal(activity, onAdDismissed)
+    }
 
-    private fun showAdInternal(activity: Activity, countClick: Boolean, onAdDismissed: () -> Unit) {
-        if (isAdFree(activity)) {
-            Log.d("LytrixAd", "User is Ad-Free or Premium. Bypassing Ad.")
-            onAdDismissed()
-            return
-        }
+    private fun showRewardedInternal(activity: Activity, onAdDismissed: () -> Unit) {
+        ensureAdConfigLoaded(activity)
         if (!isNetworkAvailable(activity)) {
-            Log.d("LytrixAd", "No network available. Bypassing Ad.")
-            onAdDismissed()
+            Log.d(TAG, "No network available for rewarded ad.")
             return
         }
+        if (activity.isFinishing || activity.isDestroyed) return
+        if (isAdInFlight) return
+        isAdInFlight = true
 
-        val shouldShow = if (countClick) {
-            songClickCount++
-            Log.d("LytrixAd", "Click Count: $songClickCount")
-            songClickCount % AD_INTERVAL == 0
-        } else {
-            Log.d("LytrixAd", "Forced Ad (showAdNow) called.")
-            true
-        }
-
-        if (shouldShow) {
-            Log.d("LytrixAd", "Triggering Interstitial Ad...")
-            val componentActivity = activity as? ComponentActivity
-            if (componentActivity == null) {
-                Log.e("LytrixAd", "Activity is not ComponentActivity. Bypassing Ad.")
-                onAdDismissed()
-                return
+        if (startAppInitialized) {
+            var settled = false
+            val rewardedAd = StartAppAd(activity)
+            var videoCompleted = false
+            val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            val timeoutRunnable = Runnable {
+                if (!settled) {
+                    settled = true
+                    showWebViewRewardedDialog(activity, onAdDismissed)
+                }
             }
-
-            val dialog = Dialog(componentActivity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-            dialog.setCancelable(false)
-
-            val composeView = ComposeView(componentActivity).apply {
-                setViewTreeLifecycleOwner(componentActivity)
-                setViewTreeViewModelStoreOwner(componentActivity)
-                setViewTreeSavedStateRegistryOwner(componentActivity)
-
-                setContent {
-                    var timeLeft by remember { mutableIntStateOf(AD_DURATION_SECONDS) }
-                    var pageLoaded by remember { mutableStateOf(false) }
-                    var hasError by remember { mutableStateOf(false) }
-                    var timerStarted by remember { mutableStateOf(false) }
-                    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-                    // পেজ ৫ সেকেন্ডে লোড না হলেও টাইমার চালু হবে
-                    LaunchedEffect(Unit) {
-                        delay(5000)
-                        if (!timerStarted) {
-                            Log.d("LytrixAd", "Timeout reached (5s). Force starting timer.")
-                            timerStarted = true
-                        }
-                    }
-                    LaunchedEffect(pageLoaded) {
-                        if (pageLoaded) {
-                            Log.d("LytrixAd", "Page loaded successfully. Starting timer.")
-                            timerStarted = true
-                        }
-                    }
-
-                    LaunchedEffect(timerStarted, hasError) {
-                        if (hasError) {
-                            Log.e("LytrixAd", "Error loading Ad. Setting timeLeft to 0 to show Skip immediately.")
-                            timeLeft = 0
-                        } else if (timerStarted) {
-                            while (timeLeft > 0) {
-                                delay(1000)
-                                timeLeft--
+            mainHandler.postDelayed(timeoutRunnable, 10_000L)
+            rewardedAd.setVideoListener {
+                videoCompleted = true
+            }
+            rewardedAd.loadAd(
+                StartAppAd.AdMode.REWARDED_VIDEO,
+                object : AdEventListener {
+                    override fun onReceiveAd(ad: Ad) {
+                        activity.runOnUiThread {
+                            if (settled) return@runOnUiThread
+                            mainHandler.removeCallbacks(timeoutRunnable)
+                            if (activity.isFinishing || activity.isDestroyed) {
+                                settled = true
+                                isAdInFlight = false
+                                return@runOnUiThread
                             }
-                            Log.d("LytrixAd", "Timer finished. Skip button is now visible.")
-                        }
-                    }
-
-                    // 🔥 বাগ ফিক্স: শুধুমাত্র এখানেই destroy হবে।
-                    DisposableEffect(Unit) {
-                        onDispose {
-                            Log.d("LytrixAd", "DisposableEffect: Ad Dialog closed. Cleaning up WebView.")
-                            webViewRef?.let {
-                                it.stopLoading()
-                                it.destroy()
-                            }
-                        }
-                    }
-
-                    val canSkip = timeLeft <= 0
-
-                    // 🔥 বাগ ফিক্স: windowInsetsPadding সরানো হয়েছে যাতে ফুলস্ক্রিন হয়
-                    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                WebView(ctx).apply {
-                                    settings.javaScriptEnabled = true
-                                    settings.domStorageEnabled = true
-                                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                                    webViewClient = object : WebViewClient() {
-                                        override fun onPageFinished(view: WebView?, url: String?) {
-                                            pageLoaded = true
-                                        }
-                                        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                                            if (request?.isForMainFrame == true) {
-                                                Log.e("LytrixAd", "WebView Error: ${error?.description}")
-                                                hasError = true
+                            val shown = rewardedAd.showAd(object : AdDisplayListener {
+                                override fun adHidden(ad: Ad?) {
+                                    activity.runOnUiThread {
+                                        if (!settled) {
+                                            settled = true
+                                            isAdInFlight = false
+                                            if (videoCompleted) {
+                                                onAdDismissed()
                                             }
                                         }
                                     }
-                                    loadUrl(ADSTERRA_SMARTLINK)
-                                    webViewRef = this
                                 }
-                            }
-                        )
 
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .systemBarsPadding() // শুধুমাত্র বাটনে প্যাডিং থাকবে
-                                .padding(top = 16.dp, end = 16.dp)
-                        ) {
-                            if (!canSkip) {
-                                Box(
-                                    modifier = Modifier
-                                        .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = if (!timerStarted) "Loading Ad..." else "Skip in ${timeLeft}s",
-                                        color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp
-                                    )
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier
-                                        .background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
-                                        .clickable {
-                                            Log.d("LytrixAd", "Skip Clicked. Stopping WebView logic.")
-                                            // 🔥 বাগ ফিক্স: এখানে destroy হবে না, শুধু ব্ল্যাংক করে ক্লিয়ার করা হবে
-                                            webViewRef?.let {
-                                                it.stopLoading()
-                                                it.loadUrl("about:blank")
-                                                it.clearHistory()
-                                            }
-                                            dialog.dismiss()
-
-                                            // 300ms delay
-                                            Log.d("LytrixAd", "Waiting 300ms before dispatching onAdDismissed")
-                                            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                                                Log.d("LytrixAd", "Calling onAdDismissed() -> Song should play now")
-                                                onAdDismissed()
-                                            }, 300)
+                                override fun adDisplayed(ad: Ad?) {}
+                                override fun adClicked(ad: Ad?) {}
+                                override fun adNotDisplayed(ad: Ad?) {
+                                    activity.runOnUiThread {
+                                        if (!settled) {
+                                            settled = true
+                                            showWebViewRewardedDialog(activity, onAdDismissed)
                                         }
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Skip Ad", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Icon(Icons.Default.SkipNext, contentDescription = "Skip", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    }
                                 }
+                            })
+                            if (!shown && !settled) {
+                                settled = true
+                                showWebViewRewardedDialog(activity, onAdDismissed)
+                            }
+                        }
+                    }
+
+                    override fun onFailedToReceiveAd(ad: Ad?) {
+                        activity.runOnUiThread {
+                            mainHandler.removeCallbacks(timeoutRunnable)
+                            if (!settled) {
+                                settled = true
+                                showWebViewRewardedDialog(activity, onAdDismissed)
+                            }
+                        }
+                    }
+                },
+            )
+            return
+        }
+
+        showWebViewRewardedDialog(activity, onAdDismissed)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun showWebViewRewardedDialog(activity: Activity, onRewardEarned: () -> Unit) {
+        val componentActivity = activity as? ComponentActivity
+        if (componentActivity == null || componentActivity.isFinishing || componentActivity.isDestroyed) {
+            isAdInFlight = false
+            return
+        }
+
+        val dialog = Dialog(componentActivity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.setCancelable(false)
+
+        val composeView = ComposeView(componentActivity).apply {
+            setViewTreeLifecycleOwner(componentActivity)
+            setViewTreeViewModelStoreOwner(componentActivity)
+            setViewTreeSavedStateRegistryOwner(componentActivity)
+
+            setContent {
+                var timeLeft by remember { mutableIntStateOf(REWARDED_AD_DURATION_SECONDS) }
+                var pageLoaded by remember { mutableStateOf(false) }
+                var loadProgress by remember { mutableIntStateOf(0) }
+                var hasError by remember { mutableStateOf(false) }
+                var errorMessage by remember { mutableStateOf<String?>(null) }
+                var timerStarted by remember { mutableStateOf(false) }
+                var rewardClaimed by remember { mutableStateOf(false) }
+                var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+                // Reliable 3s fallback start so timer runs smoothly even if sub-assets load slowly
+                LaunchedEffect(Unit) {
+                    delay(3000)
+                    if (!timerStarted) {
+                        timerStarted = true
+                    }
+                }
+                LaunchedEffect(pageLoaded) {
+                    if (pageLoaded) {
+                        timerStarted = true
+                    }
+                }
+                LaunchedEffect(timerStarted) {
+                    if (timerStarted) {
+                        while (timeLeft > 0) {
+                            delay(1000)
+                            timeLeft--
+                        }
+                    }
+                }
+
+                DisposableEffect(Unit) {
+                    onDispose {
+                        webViewRef?.let {
+                            it.stopLoading()
+                            it.destroy()
+                        }
+                    }
+                }
+
+                val canClaim = timeLeft <= 0
+
+                val activeAdUrl = remember(componentActivity) { getRewardedAdUrl(componentActivity) }
+
+                Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0E14))) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            var lastUserTapMs = 0L
+                            WebView(ctx).apply {
+                                val adWebView = this
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                                CookieManager.getInstance().apply {
+                                    setAcceptCookie(true)
+                                    setAcceptThirdPartyCookies(adWebView, true)
+                                }
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.databaseEnabled = true
+                                settings.loadWithOverviewMode = true
+                                settings.useWideViewPort = true
+                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                settings.setSupportMultipleWindows(true)
+                                settings.loadsImagesAutomatically = true
+                                settings.blockNetworkImage = false
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+
+                                setOnTouchListener { _, event ->
+                                    if (event.action == MotionEvent.ACTION_UP) {
+                                        lastUserTapMs = System.currentTimeMillis()
+                                    }
+                                    false
+                                }
+
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        loadProgress = newProgress
+                                        if (newProgress >= 35 && !timerStarted) {
+                                            timerStarted = true
+                                        }
+                                    }
+
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: Message?,
+                                    ): Boolean {
+                                        val isUserTap = isUserGesture || (System.currentTimeMillis() - lastUserTapMs <= 3000L)
+                                        val hitUrl = view?.hitTestResult?.extra
+                                        if (!hitUrl.isNullOrBlank()) {
+                                            if (isUserTap) {
+                                                openAdUrlExternally(ctx, hitUrl)
+                                            } else {
+                                                view?.loadUrl(hitUrl)
+                                            }
+                                            return false
+                                        }
+                                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                        val tempWebView = WebView(ctx).apply {
+                                            webViewClient = object : WebViewClient() {
+                                                override fun shouldOverrideUrlLoading(
+                                                    v: WebView?,
+                                                    req: WebResourceRequest?,
+                                                ): Boolean {
+                                                    val targetUrl = req?.url?.toString().orEmpty()
+                                                    if (targetUrl.isNotBlank()) {
+                                                        if (isUserTap) {
+                                                            openAdUrlExternally(ctx, targetUrl)
+                                                        } else {
+                                                            view?.loadUrl(targetUrl)
+                                                        }
+                                                    }
+                                                    v?.destroy()
+                                                    return true
+                                                }
+                                            }
+                                        }
+                                        transport.webView = tempWebView
+                                        resultMsg.sendToTarget()
+                                        return true
+                                    }
+                                }
+
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): Boolean {
+                                        val url = request?.url?.toString().orEmpty()
+                                        if (url.isBlank()) return false
+                                        val isUserTap = (request?.hasGesture() == true) ||
+                                            (System.currentTimeMillis() - lastUserTapMs <= 3000L)
+
+                                        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                                            if (isUserTap) openAdUrlExternally(ctx, url)
+                                            return true
+                                        }
+
+                                        if (pageLoaded && isUserTap && url != view?.url) {
+                                            openAdUrlExternally(ctx, url)
+                                            return true
+                                        }
+                                        return false
+                                    }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        pageLoaded = true
+                                        loadProgress = 100
+                                        timerStarted = true
+                                    }
+
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?,
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            val desc = error?.description?.toString().orEmpty()
+                                            Log.w(TAG, "WebView main frame error: $desc")
+                                            hasError = true
+                                            errorMessage = desc.ifBlank { "Unable to reach sponsor network" }
+                                            timerStarted = true
+                                        }
+                                    }
+                                }
+                                loadUrl(activeAdUrl)
+                                webViewRef = this
+                            }
+                        },
+                    )
+
+                    if (hasError) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .background(Color(0xFF0A0E14).copy(alpha = 0.92f), RoundedCornerShape(20.dp))
+                                .padding(horizontal = 24.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Ad blocked or unavailable",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = errorMessage ?: "Check network or Private DNS",
+                                color = Color.White.copy(alpha = 0.7f),
+                                fontSize = 12.sp,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .background(Color(0xFF0EA5E9), RoundedCornerShape(14.dp))
+                                    .clickable { openAdUrlExternally(componentActivity, activeAdUrl) }
+                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                            ) {
+                                Text(
+                                    text = "Open in Browser",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    } else if (!pageLoaded && loadProgress < 35) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .background(Color(0xFF0A0E14).copy(alpha = 0.85f), RoundedCornerShape(18.dp))
+                                .padding(horizontal = 22.dp, vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color(0xFF38BDF8),
+                                modifier = Modifier.size(30.dp),
+                                strokeWidth = 2.5.dp,
+                            )
+                            Text(
+                                text = "Loading Ad...",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .systemBarsPadding()
+                            .padding(top = 14.dp, end = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (!canClaim) {
+                            Box(
+                                modifier = Modifier
+                                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = if (!timerStarted) "Loading Ad..." else "Reward in ${timeLeft}s",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .background(Color.Black.copy(alpha = 0.52f), RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        webViewRef?.let {
+                                            it.stopLoading()
+                                            it.loadUrl("about:blank")
+                                        }
+                                        dialog.dismiss()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Text("Close", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .background(Color(0xFF0EA5E9), RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        if (rewardClaimed) return@clickable
+                                        rewardClaimed = true
+                                        webViewRef?.let {
+                                            it.stopLoading()
+                                            it.loadUrl("about:blank")
+                                            it.clearHistory()
+                                        }
+                                        dialog.dismiss()
+                                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                                            onRewardEarned()
+                                        }, 200)
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Claim Reward", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(Icons.Default.SkipNext, contentDescription = "Claim", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
                 }
             }
-            dialog.setOnDismissListener { composeView.disposeComposition() }
-            dialog.setContentView(composeView)
-            dialog.show()
-        } else {
-            onAdDismissed()
         }
+        dialog.setOnDismissListener {
+            isAdInFlight = false
+            composeView.disposeComposition()
+        }
+        dialog.setContentView(composeView)
+        dialog.show()
     }
-
-    val isAdFreeFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
 
     fun refreshAdFreeState(context: Context) {
-        val result = isAdFree(context)
-        isAdFreeFlow.value = result
+        isAdFreeFlow.value = true
     }
 
-    /** প্রিমিয়াম (subscription/lifetime) অথবা Ad-Free পাস থাকলে true */
-    fun isAdFree(context: Context): Boolean {
-        val prefs = context.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val result = prefs.getBoolean("is_permanent", false) ||
-                now < prefs.getLong("ad_free_expiry", 0L) ||
-                now < prefs.getLong("subscription_expiry", 0L)
-        if (isAdFreeFlow.value != result) {
-            isAdFreeFlow.value = result
-        }
-        return result
-    }
+    /** Forced playback/banner ads are permanently removed; only Premium entitlements remain separate. */
+    fun isAdFree(context: Context): Boolean = true
 
     fun hasPremiumFeatures(context: Context): Boolean {
         val prefs = context.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE)
         val expiryTime = prefs.getLong("subscription_expiry", 0L)
-        return System.currentTimeMillis() < expiryTime
+        return prefs.getBoolean("is_permanent", false) || System.currentTimeMillis() < expiryTime
     }
 
-    fun getAdFreeTier(context: Context): Int {
-        val prefs = context.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE)
-        val expiry = prefs.getLong("ad_free_expiry", 0L)
-        if (System.currentTimeMillis() >= expiry) return 0
-        return prefs.getInt("ad_free_tier", 1)
-    }
-
-    fun getRemainingAdFreeMillis(context: Context): Long {
-        val prefs = context.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE)
-        val expiry = prefs.getLong("ad_free_expiry", 0L)
-        val diff = expiry - System.currentTimeMillis()
-        return if (diff > 0) diff else 0L
-    }
-
-    fun grantTierAdFree(context: Context, tier: Int) {
-        val prefs = context.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val durationMillis = if (tier == 2) 12 * 3600 * 1000L else 4 * 3600 * 1000L
-        val newExpiry = now + durationMillis
-        prefs.edit()
-            .putLong("ad_free_expiry", newExpiry)
-            .putInt("ad_free_tier", tier)
-            .apply()
-        isAdFreeFlow.value = true
-        Log.d("LytrixAd", "Granted Tier $tier Ad Free Pass until $newExpiry.")
-    }
-
-    fun grantOneHourAdFree(context: Context) {
-        val prefs = context.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE)
-        val currentExpiry = prefs.getLong("ad_free_expiry", 0L)
-        val baseTime = if (currentExpiry > System.currentTimeMillis()) currentExpiry else System.currentTimeMillis()
-        val newExpiry = baseTime + 3600000L
-        prefs.edit().putLong("ad_free_expiry", newExpiry).apply()
-        isAdFreeFlow.value = true
-        Log.d("LytrixAd", "Granted 1-Hour Ad Free Pass.")
-    }
-
-    fun getRemainingAdFreeTime(context: Context): String {
-        val prefs = context.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE)
-        val expiry = prefs.getLong("ad_free_expiry", 0L)
-        val diff = expiry - System.currentTimeMillis()
-        if (diff <= 0) return ""
-        val minutes = (diff / 1000) / 60
-        return if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m left" else "${minutes}m left"
-    }
+    fun getAdFreeTier(context: Context): Int = 0
+    fun getRemainingAdFreeMillis(context: Context): Long = 0L
+    fun grantTierAdFree(context: Context, tier: Int) {}
+    fun grantOneHourAdFree(context: Context) {}
+    fun getRemainingAdFreeTime(context: Context): String = ""
 
     fun isNetworkAvailable(context: Context): Boolean {
         val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val network = connectivityManager.activeNetwork ?: return false
         val activeNetwork = connectivityManager.getNetworkCapabilities(network) ?: return false
-        return when {
-            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> true
-            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> true
-            else -> false
-        }
+        return activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
+object BannerCache {
+    fun clear() {}
 }
 
-// ==========================================
-// 🔥 Ad-gated play helpers (PlayerViewModel extensions)
-// ডাউনলোড করা গান/পডকাস্টে ad আসবে না, রেডিওতেও না
-// ==========================================
-private fun adSafeName(name: String) = name.replace(Regex("[^a-zA-Z0-9 ]"), "_").take(50).trim()
-
-private fun adIsMusicDownloaded(context: Context, title: String): Boolean =
-    File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "${adSafeName(title)}.mp3").exists()
-
-private fun adIsPodcastDownloaded(context: Context, id: String?): Boolean {
-    if (id == null) return false
-    val dir = context.getExternalFilesDir(Environment.DIRECTORY_PODCASTS)
-    return File(dir, "$id.mp3").exists() || File(dir, "AB_$id.mp3").exists()
+@Composable
+fun BannerAdView(modifier: Modifier = Modifier, slot: String? = null) {
+    // Banner ads removed across library, online, playlist, and video screens for clean UX.
 }
 
 fun PlayerViewModel.playOnlineSongWithAd(
     context: Context,
     song: com.musicplayer.lytrix.model.JioSaavnSong,
     list: List<com.musicplayer.lytrix.model.JioSaavnSong>
-) {
-    playOnlineSong(song, list)
-}
+) = playOnlineSong(song, list)
 
 fun PlayerViewModel.playLytrixSongWithAd(
     song: com.musicplayer.lytrix.LytrixSongItem,
     context: Context,
     channelId: String? = null,
     mediaType: String? = null,
-) {
-    playLytrixSong(song, context, channelId, mediaType)
-}
+) = playLytrixSong(song, context, channelId, mediaType)
 
 fun PlayerViewModel.playLytrixPlaylistWithAd(
     list: List<PlayerViewModel.YtMusicTrack>,
     index: Int,
     context: Context,
     albumTitle: String? = null
-) {
-    playLytrixPlaylist(list, index, context, albumTitle)
-}
+) = playLytrixPlaylist(list, index, context, albumTitle)
 
 fun PlayerViewModel.playPodcastWithAd(
     context: Context,
     episode: com.musicplayer.lytrix.PodcastEpisode,
     list: List<com.musicplayer.lytrix.PodcastEpisode>,
     isRadio: Boolean = false
-) {
-    playPodcast(episode, list, isRadio)
-}
+) = playPodcast(episode, list, isRadio)
 
 fun PlayerViewModel.playAudiobookWithAd(
     context: Context,
     chapter: com.musicplayer.lytrix.PodcastEpisode,
     list: List<com.musicplayer.lytrix.PodcastEpisode>
-) {
-    playAudiobook(chapter, list)
-}
+) = playAudiobook(chapter, list)
 
-@SuppressLint("SetJavaScriptEnabled")
-private fun createBannerWebView(ctx: Context): WebView {
-    return WebView(ctx).apply {
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.loadsImagesAutomatically = true
-        settings.blockNetworkImage = false
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-        setBackgroundColor(AndroidGraphicsColor.TRANSPARENT)
-        val htmlData = """
-            <!DOCTYPE html>
-            <html>
-            <head><style>body { margin: 0; padding: 0; display: flex; justify-content: center; align-items: center; background-color: transparent; }</style></head>
-            <body>
-                <script>atOptions = {'key' : '90668d6e56533e0c9fdb600aa04d2dc4','format' : 'iframe','height' : 50,'width' : 320,'params' : {}};</script>
-                <script src="https://www.highperformanceformat.com/90668d6e56533e0c9fdb600aa04d2dc4/invoke.js"></script>
-            </body>
-            </html>
-        """.trimIndent()
-        loadDataWithBaseURL("https://lytrixplayer.blogspot.com", htmlData, "text/html", "UTF-8", null)
-    }
-}
-
-/** ব্যানারের WebView লিস্টের বাইরে ধরে রাখে, যাতে স্ক্রলে রিলোড না হয় */
-object BannerCache {
-    private const val MAX_SIZE = 10
-    private val map = LinkedHashMap<String, WebView>(16, 0.75f, true)
-
-    fun get(key: String, context: Context): WebView {
-        map[key]?.let { existing ->
-            (existing.parent as? ViewGroup)?.removeView(existing)   // আগের holder থেকে ছাড়িয়ে নেওয়া
-            return existing
-        }
-        val webView = createBannerWebView(context)
-        map[key] = webView
-        trim(keep = key)
-        return webView
-    }
-
-    private fun trim(keep: String) {
-        if (map.size <= MAX_SIZE) return
-        val iterator = map.entries.iterator()
-        while (map.size > MAX_SIZE && iterator.hasNext()) {
-            val entry = iterator.next()
-            val view = entry.value
-            if (entry.key != keep && !view.isAttachedToWindow) {   // স্ক্রিনে থাকা ব্যানার মুছবে না
-                (view.parent as? ViewGroup)?.removeView(view)
-                view.stopLoading()
-                view.destroy()
-                iterator.remove()
+private fun openAdUrlExternally(ctx: Context, rawUrl: String): Boolean {
+    return runCatching {
+        if (rawUrl.startsWith("intent://")) {
+            val intent = Intent.parseUri(rawUrl, Intent.URI_INTENT_SCHEME).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            if (intent.resolveActivity(ctx.packageManager) != null) {
+                ctx.startActivity(intent)
+                return true
+            }
+            val fallback = intent.getStringExtra("browser_fallback_url")
+            if (!fallback.isNullOrBlank()) {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallback)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            }
+            val pkg = intent.`package`
+            if (!pkg.isNullOrBlank()) {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            }
+            false
+        } else {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
         }
-    }
-
-    fun clear() {
-        map.values.forEach {
-            (it.parent as? ViewGroup)?.removeView(it)
-            it.stopLoading()
-            it.destroy()
-        }
-        map.clear()
-    }
+    }.getOrDefault(false)
 }
 
-@Composable
-fun BannerAdView(modifier: Modifier = Modifier, slot: String? = null) {
-    val context = LocalContext.current
-    val isAdFreeLive by AdManager.isAdFreeFlow.collectAsState()
-    if (!isAdFreeLive && !AdManager.isAdFree(context) && AdManager.isNetworkAvailable(context)) {
-        Box(modifier = modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-            AndroidView(
-                modifier = Modifier.width(320.dp).height(50.dp),
-                factory = { ctx ->
-                    if (slot != null) BannerCache.get(slot, ctx) else createBannerWebView(ctx)
-                }
-            )
-        }
-    }
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

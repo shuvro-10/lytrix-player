@@ -259,7 +259,8 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
     onPlayVideo: (com.musicplayer.lytrix.model.Video) -> Unit = {},
     onNavigateToListenTogether: () -> Unit = {},
     onNavigateToFriends: () -> Unit = {},
-    onNavigateToProfile: () -> Unit = {}
+    onNavigateToProfile: () -> Unit = {},
+    onNavigateToWinterEvent: () -> Unit = {},
 ) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { BackupTrigger.start(context) }
@@ -303,7 +304,6 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
     var pendingRenameId by remember { mutableStateOf<Long?>(null) }
     var pendingRenameName by remember { mutableStateOf("") }
     var isSearchExpanded by remember { mutableStateOf(false) }
-    var showAdFreeSheet by remember { mutableStateOf(false) }
     var showWrappedStoryDialog by remember { mutableStateOf(false) }
 
     val tabs = listOf("Discover", "Videos", getString("songs"), getString("playlists"), getString("folders"), getString("artists"), getString("albums"))
@@ -498,55 +498,16 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
 
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                         val topBtnTint = if (isVideoThemeActive) Color.White else MaterialTheme.colorScheme.onSurface
-
-                                        val isAdFreeLive by AdManager.isAdFreeFlow.collectAsState()
-                                        val isUserVip = remember(isAdFreeLive) {
-                                            isUserPremium(context) ||
-                                            AdManager.hasPremiumFeatures(context) ||
-                                            context.getSharedPreferences("premium_prefs", Context.MODE_PRIVATE).getBoolean("is_permanent", false)
-                                        }
-
-                                        if (!isUserVip) {
-                                            val currentAdFreeTier = AdManager.getAdFreeTier(context)
-                                            val infiniteTransition = rememberInfiniteTransition(label = "AdFreePulse")
-                                            val pulseScale by infiniteTransition.animateFloat(
-                                                initialValue = 1f,
-                                                targetValue = 1.15f,
-                                                animationSpec = infiniteRepeatable(
-                                                    animation = tween(1100, easing = FastOutSlowInEasing),
-                                                    repeatMode = RepeatMode.Reverse
-                                                ),
-                                                label = "pulse"
-                                            )
-
-                                            IconButton(
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    showAdFreeSheet = true
-                                                },
-                                                modifier = Modifier.size(40.dp)
-                                            ) {
-                                                Box(
-                                                    contentAlignment = Alignment.Center,
-                                                    modifier = if (currentAdFreeTier == 0) Modifier.scale(pulseScale) else Modifier
-                                                ) {
-                                                    Icon(
-                                                        imageVector = when (currentAdFreeTier) {
-                                                            2 -> TablerIcons.Flame
-                                                            1 -> TablerIcons.Bolt
-                                                            else -> TablerIcons.Gift
-                                                        },
-                                                        contentDescription = "Ad-Free Pass",
-                                                        tint = when (currentAdFreeTier) {
-                                                            2 -> Color(0xFFF59E0B)
-                                                            1 -> Color(0xFF10B981)
-                                                            else -> Color(0xFF818CF8)
-                                                        },
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
+                                        val homeEventState by com.musicplayer.lytrix.ui.theme.SeasonalEventManager.state.collectAsState()
+                                        com.musicplayer.lytrix.ui.screens.settings.AnimatedSeasonalEventButton(
+                                            isActive = !homeEventState.isEnded(),
+                                            inactiveTint = topBtnTint,
+                                            contentDescription = homeEventState.eventTitle,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onNavigateToWinterEvent()
+                                            },
+                                        )
 
                                         IconButton(
                                             onClick = {
@@ -592,54 +553,74 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                     enter = expandVertically(animationSpec = tween(300)) + fadeIn(animationSpec = tween(300)),
                                     exit = shrinkVertically(animationSpec = tween(300)) + fadeOut(animationSpec = tween(300))
                                 ) {
-                                    OutlinedTextField(
-                                        value = searchQuery,
-                                        onValueChange = { viewModel.setSearchQuery(it) },
-                                        placeholder = {
-                                            Text(
-                                                "Search local songs...",
-                                                color = if (isVideoThemeActive) Color.White.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontSize = 14.sp
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                TablerIcons.Search,
-                                                contentDescription = null,
-                                                tint = if (isVideoThemeActive) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        },
-                                        trailingIcon = {
-                                            if (searchQuery.isNotEmpty()) {
-                                                IconButton(onClick = { viewModel.setSearchQuery("") }) {
-                                                    Icon(
-                                                        TablerIcons.X,
-                                                        contentDescription = "Clear",
-                                                        tint = if (isVideoThemeActive) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedTextColor = if (isVideoThemeActive) Color.White else MaterialTheme.colorScheme.onSurface,
-                                            unfocusedTextColor = if (isVideoThemeActive) Color.White else MaterialTheme.colorScheme.onSurface,
-                                            cursorColor = if (isVideoThemeActive) activeTabColor else MaterialTheme.colorScheme.primary,
-                                            focusedBorderColor = if (isVideoThemeActive) activeTabColor else MaterialTheme.colorScheme.primary,
-                                            unfocusedBorderColor = if (isVideoThemeActive) Color.White.copy(alpha = 0.15f) else Color.Transparent,
-                                            focusedContainerColor = if (isVideoThemeActive) Color.Black.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainerHighest,
-                                            unfocusedContainerColor = if (isVideoThemeActive) Color.Black.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerHigh
-                                        ),
-                                        shape = RoundedCornerShape(24.dp),
+                                    val isWinterFrost = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive()
+                                    val appBg = MaterialTheme.colorScheme.background
+                                    val isLightSearchSurface = !isVideoThemeActive && (appBg.red + appBg.green + appBg.blue) > 1.5f
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp, vertical = 8.dp)
-                                            .focusRequester(focusRequester)
-                                    )
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .background(
+                                                if (isVideoThemeActive) Color.Black.copy(alpha = 0.40f)
+                                                else MaterialTheme.colorScheme.surfaceContainerHigh
+                                            )
+                                    ) {
+                                        com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                                            modifier = Modifier.matchParentSize(),
+                                            cornerRadius = 24.dp,
+                                            isLightSurface = isLightSearchSurface,
+                                            compact = true,
+                                            enabled = isWinterFrost,
+                                        )
+                                        OutlinedTextField(
+                                            value = searchQuery,
+                                            onValueChange = { viewModel.setSearchQuery(it) },
+                                            placeholder = {
+                                                Text(
+                                                    "Search local songs...",
+                                                    color = if (isVideoThemeActive) Color.White.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    fontSize = 14.sp
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    TablerIcons.Search,
+                                                    contentDescription = null,
+                                                    tint = if (isVideoThemeActive) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            },
+                                            trailingIcon = {
+                                                if (searchQuery.isNotEmpty()) {
+                                                    IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                                                        Icon(
+                                                            TablerIcons.X,
+                                                            contentDescription = "Clear",
+                                                            tint = if (isVideoThemeActive) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedTextColor = if (isVideoThemeActive) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                unfocusedTextColor = if (isVideoThemeActive) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                cursorColor = if (isVideoThemeActive) activeTabColor else MaterialTheme.colorScheme.primary,
+                                                focusedBorderColor = if (isWinterFrost) Color.Transparent else if (isVideoThemeActive) activeTabColor else MaterialTheme.colorScheme.primary,
+                                                unfocusedBorderColor = if (isWinterFrost) Color.Transparent else if (isVideoThemeActive) Color.White.copy(alpha = 0.15f) else Color.Transparent,
+                                                focusedContainerColor = if (isWinterFrost) Color.Transparent else if (isVideoThemeActive) Color.Black.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                unfocusedContainerColor = if (isWinterFrost) Color.Transparent else if (isVideoThemeActive) Color.Black.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerHigh
+                                            ),
+                                            shape = RoundedCornerShape(24.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(focusRequester)
+                                        )
+                                    }
                                 }
                             }
 
@@ -649,16 +630,6 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
 
                             if (showSortBottomSheet) {
                                 SortBottomSheet(currentSortOption = viewModel.sortOption.collectAsState().value, onSortSelected = { viewModel.setSortOption(it) }, onDismiss = { showSortBottomSheet = false })
-                            }
-
-                            if (showAdFreeSheet) {
-                                LytrixAdFreeSheet(
-                                    onDismiss = { showAdFreeSheet = false },
-                                    onNavigateToPremium = {
-                                        showAdFreeSheet = false
-                                        onOpenPremiumDialog()
-                                    }
-                                )
                             }
 
                             val tabItems = listOf(
@@ -722,8 +693,11 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                         label = "tab_border"
                                     )
 
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
+                                    val isWinterFrostTabs = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActiveFor(
+                                        com.musicplayer.lytrix.ui.component.FrostedIceMath.FrostTarget.TABS_NAV
+                                    )
+                                    val tabIsLight = !isVideoThemeActiveForTabs && (MaterialTheme.colorScheme.background.red + MaterialTheme.colorScheme.background.green + MaterialTheme.colorScheme.background.blue) > 1.5f
+                                    Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
                                             .background(animatedBgColor)
@@ -731,25 +705,38 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                             .clickable {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 scope.launch { pagerState.animateScrollToPage(index) }
-                                            }
-                                            .padding(horizontal = 16.dp, vertical = 9.dp)
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        com.musicplayer.lytrix.ui.icons.MorphingMetroIcon(
-                                            selected = isSelected,
-                                            outlinedIcon = outlinedIcon,
-                                            filledIcon = filledIcon,
-                                            contentDescription = title,
-                                            tint = animatedContentColor,
-                                            modifier = Modifier.size(18.dp)
+                                        com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                                            modifier = Modifier.matchParentSize(),
+                                            cornerRadius = 24.dp,
+                                            isLightSurface = tabIsLight,
+                                            compact = true,
+                                            skaterCount = 0,
+                                            enabled = isSelected && isWinterFrostTabs,
                                         )
-                                        Spacer(modifier = Modifier.width(7.dp))
-                                        Text(
-                                            text = title,
-                                            fontFamily = themeFont,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = animatedContentColor
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                        ) {
+                                            com.musicplayer.lytrix.ui.icons.MorphingMetroIcon(
+                                                selected = isSelected,
+                                                outlinedIcon = outlinedIcon,
+                                                filledIcon = filledIcon,
+                                                contentDescription = title,
+                                                tint = if (isSelected && isWinterFrostTabs && !tabIsLight) Color.White else animatedContentColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(7.dp))
+                                            Text(
+                                                text = title,
+                                                fontFamily = themeFont,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isSelected && isWinterFrostTabs && !tabIsLight) Color.White else animatedContentColor
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -779,7 +766,8 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                             onNavigateToListenTogether = onNavigateToListenTogether,
                                             onNavigateToFriends = onNavigateToFriends,
                                             onNavigateToProfile = onNavigateToProfile,
-                                            onNavigateToOnlineSettings = onNavigateToOnlineSettings
+                                            onNavigateToOnlineSettings = onNavigateToOnlineSettings,
+                                            onNavigateToWinterEvent = onNavigateToWinterEvent,
                                         )
                                     }
                                 }
@@ -1494,14 +1482,7 @@ fun NowPlayingFullScreen(
                                     .background(videoBg)
                                     .clickable {
                                         if (!isVideoModeActive) {
-                                            val activity = context as? android.app.Activity
-                                            if (activity != null) {
-                                                AdManager.showAdForVideo(activity, song.id.toString()) {
-                                                    viewModel.switchToVideoMode(song)
-                                                }
-                                            } else {
-                                                viewModel.switchToVideoMode(song)
-                                            }
+                                            viewModel.switchToVideoMode(song)
                                         }
                                     }
                                     .padding(horizontal = 16.dp),
@@ -2175,6 +2156,15 @@ fun MiniPlayerCard(
                 }
                 .testTag("mini_player")
         ) {
+            val isWinterFrost = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActiveFor(
+                com.musicplayer.lytrix.ui.component.FrostedIceMath.FrostTarget.MINI_PLAYER
+            )
+            com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                cornerRadius = 20.dp,
+                isLightSurface = !isVideoThemeActive && isLightMode,
+                compact = true,
+                enabled = isWinterFrost,
+            )
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2289,25 +2279,47 @@ fun MiniPlayerCard(
                 }
             }
 
-            // Continuous Linear Progress Bar at Bottom
+            // Continuous Linear Progress Bar at Bottom (blends seamlessly inside frosted card when frost active)
+            val useFrostProgress = isWinterFrost
+            val progressTrackColor = when {
+                useFrostProgress && isLightMode && !isVideoThemeActive -> Color(0xFF1D4ED8).copy(alpha = 0.14f)
+                useFrostProgress -> Color(0xFF7DD3FC).copy(alpha = 0.18f)
+                isVideoThemeActive -> Color.White.copy(alpha = 0.12f)
+                else -> MaterialTheme.colorScheme.surfaceContainerHighest
+            }
+            val progressFillBrush = when {
+                useFrostProgress && isLightMode && !isVideoThemeActive -> Brush.horizontalGradient(
+                    listOf(Color(0xFF2563EB), Color(0xFF38BDF8))
+                )
+                useFrostProgress -> Brush.horizontalGradient(
+                    listOf(Color(0xFF7DD3FC), Color.White)
+                )
+                isVideoThemeActive -> Brush.horizontalGradient(themeColors)
+                else -> Brush.horizontalGradient(
+                    listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f))
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.5.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        if (isVideoThemeActive) Color.White.copy(alpha = 0.12f)
-                        else MaterialTheme.colorScheme.surfaceContainerHighest
+                    .then(
+                        if (useFrostProgress) {
+                            Modifier
+                                .padding(horizontal = 12.dp, vertical = 2.dp)
+                                .height(2.5.dp)
+                                .clip(CircleShape)
+                        } else {
+                            Modifier.height(2.5.dp)
+                        }
                     )
+                    .align(Alignment.BottomCenter)
+                    .background(progressTrackColor)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(progress)
                         .fillMaxHeight()
-                        .background(
-                            if (isVideoThemeActive) Brush.horizontalGradient(themeColors)
-                            else Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)))
-                        )
+                        .background(progressFillBrush)
                 )
             }
         }

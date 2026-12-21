@@ -255,7 +255,7 @@ private val bottomListPadding: androidx.compose.ui.unit.Dp
 
 @Composable
 
-fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNavigateToListenTogether: () -> Unit = {}, onNavigateToFriends: () -> Unit = {}, onNavigateToProfile: () -> Unit = {}, onNavigateToArtist: (String) -> Unit = {}, onNavigateToOnlineSettings: () -> Unit = {}) {
+fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNavigateToListenTogether: () -> Unit = {}, onNavigateToFriends: () -> Unit = {}, onNavigateToProfile: () -> Unit = {}, onNavigateToArtist: (String) -> Unit = {}, onNavigateToOnlineSettings: () -> Unit = {}, onNavigateToWinterEvent: () -> Unit = {}) {
     val navController = androidx.navigation.compose.rememberNavController()
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -958,6 +958,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             ) {
                 LytrixTopAppBar(
                     logoResId = com.musicplayer.lytrix.R.drawable.lytrix_logo,
+                    onEventClick = onNavigateToWinterEvent,
                     onHistoryClick = { showHistoryScreen = true },
                     onProfileClick = { showProfileSheet = true }
                 )
@@ -1644,6 +1645,12 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                         },
                                     contentAlignment = Alignment.CenterStart
                                 ) {
+                                    com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                                        cornerRadius = 28.dp,
+                                        isLightSurface = !LocalIsDarkTheme.current,
+                                        compact = true,
+                                        enabled = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive(),
+                                    )
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
                                         Icon(Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.onSurface)
                                         Spacer(modifier = Modifier.width(12.dp))
@@ -2262,6 +2269,12 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                         modifier = Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
                                         contentAlignment = Alignment.CenterStart
                                     ) {
+                                        com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                                            cornerRadius = 26.dp,
+                                            isLightSurface = !LocalIsDarkTheme.current,
+                                            compact = true,
+                                            enabled = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive(),
+                                        )
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
                                             IconButton(onClick = { isLibrarySearchActive = false; librarySearchQuery = "" }, modifier = Modifier.size(24.dp)) {
                                                 Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
@@ -2305,23 +2318,35 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                         val isDark = LocalIsDarkTheme.current
                                         val tabBorderColor = if (isSelected) accentColor else if (isDark) Color.Gray.copy(alpha = 0.3f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                                         val tabTextColor = if (isSelected) accentColor else if (isDark) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                        val isWinterFrostTabs = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActiveFor(
+                                            com.musicplayer.lytrix.ui.component.FrostedIceMath.FrostTarget.TABS_NAV
+                                        )
                                         Box(
                                             modifier = Modifier.clip(RoundedCornerShape(24.dp))
                                                 .border(
                                                     1.dp,
-                                                    tabBorderColor,
+                                                    if (isSelected && isWinterFrostTabs) Color.Transparent else tabBorderColor,
                                                     RoundedCornerShape(24.dp)
                                                 )
                                                 .background(if (isSelected) accentColor.copy(alpha = 0.1f) else Color.Transparent)
-                                                .clickable { currentSubTab = tab }
-                                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                                .clickable { currentSubTab = tab },
+                                            contentAlignment = Alignment.Center
                                         ) {
+                                            com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                                                modifier = Modifier.matchParentSize(),
+                                                cornerRadius = 24.dp,
+                                                isLightSurface = !isDark,
+                                                compact = true,
+                                                skaterCount = 0,
+                                                enabled = isSelected && isWinterFrostTabs,
+                                            )
                                             Text(
                                                 text = tab.lowercase()
                                                     .replaceFirstChar { it.uppercase() },
-                                                color = tabTextColor,
+                                                color = if (isSelected && isWinterFrostTabs && isDark) Color.White else tabTextColor,
                                                 fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                                             )
                                         }
                                     }
@@ -4905,20 +4930,37 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             exit = slideOutVertically(targetOffsetY = { it }) + shrinkVertically(),
             modifier = Modifier.padding(bottom = floatingBarBottomPadding) // 🔥 মিনিপ্লেয়ারের ঠিক উপরে পারফেক্ট গ্যাপ (৭৬ ডিপি বা ১৬ ডিপি)
         ) {
-            Row(
+            val isWinterFrostNav = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActiveFor(
+                com.musicplayer.lytrix.ui.component.FrostedIceMath.FrostTarget.TABS_NAV
+            )
+            val isLightNav = !LocalIsDarkTheme.current
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.88f) // একটু স্লিম এবং স্মার্ট লুক
+                    .fillMaxWidth(0.88f)
                     .height(64.dp)
-
-                    // 🔥 ম্যাজিক ৩: নিচে একটা সুন্দর প্রিমিয়াম শ্যাডো (Shadow)
                     .shadow(elevation = 16.dp, shape = RoundedCornerShape(32.dp), spotColor = Color.Black)
                     .clip(RoundedCornerShape(32.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(32.dp))
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically
+                    .then(
+                        if (isWinterFrostNav) Modifier
+                        else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(32.dp))
+                    )
             ) {
+                com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                    modifier = Modifier.matchParentSize(),
+                    cornerRadius = 32.dp,
+                    isLightSurface = isLightNav,
+                    compact = true,
+                    skaterCount = 2,
+                    enabled = isWinterFrostNav,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceAround,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                 val navHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
                 val tabs = listOf(
                     Triple("HOME", Pair(com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Home, com.musicplayer.lytrix.ui.icons.LytrixIcons.Filled.Home), "Home"),
@@ -4974,6 +5016,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -6154,9 +6197,16 @@ fun LytrixNavigationRail(
 
 fun LytrixTopAppBar(
     logoResId: Int,
+    onEventClick: () -> Unit = {},
     onHistoryClick: () -> Unit,
     onProfileClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        com.musicplayer.lytrix.ui.theme.SeasonalEventManager.ensureLoaded(context)
+    }
+    val eventState by com.musicplayer.lytrix.ui.theme.SeasonalEventManager.state.collectAsState()
+    val eventActive = !eventState.isEnded()
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val topHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -6175,6 +6225,15 @@ fun LytrixTopAppBar(
         )
         Spacer(modifier = Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically) {
+            com.musicplayer.lytrix.ui.screens.settings.AnimatedSeasonalEventButton(
+                isActive = eventActive,
+                inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                contentDescription = eventState.eventTitle,
+                onClick = {
+                    topHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    onEventClick()
+                },
+            )
             IconButton(
                 onClick = {
                     topHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
@@ -6480,6 +6539,9 @@ private fun YTMusicChip(text: String, isSelected: Boolean, onClick: () -> Unit) 
         animationSpec = tween(250),
         label = "chipBorder"
     )
+    val isWinterFrostChip = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActiveFor(
+        com.musicplayer.lytrix.ui.component.FrostedIceMath.FrostTarget.TABS_NAV
+    )
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
@@ -6488,40 +6550,35 @@ private fun YTMusicChip(text: String, isSelected: Boolean, onClick: () -> Unit) 
             .clickable {
                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                 onClick()
-            }
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            },
+        contentAlignment = Alignment.Center
     ) {
+        com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+            modifier = Modifier.matchParentSize(),
+            cornerRadius = 20.dp,
+            isLightSurface = !isDark,
+            compact = true,
+            skaterCount = 0,
+            enabled = isSelected && isWinterFrostChip,
+        )
         Text(
             text = text,
-            color = chipContentColor,
+            color = if (isSelected && isWinterFrostChip && isDark) Color.White else chipContentColor,
             fontSize = 14.sp,
-            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
     }
 }
-private const val BANNER_EVERY = 3
-private class BannerCounter(val scope: String = "main") {
-    var count = 0
-    var shown = 0
-}
+private class BannerCounter(val scope: String = "main")
 
 private fun LazyListScope.rowWithBanner(counter: BannerCounter, content: @Composable () -> Unit) {
     item { content() }
-    counter.count++
-    if (counter.count % BANNER_EVERY == 0) {
-        counter.shown++
-        val slot = "${counter.scope}-${counter.shown}"
-        item { BannerAdView(slot = slot) }
-    }
 }
 
 private fun <T> LazyListScope.itemsWithBanner(list: List<T>, scope: String = "main", content: @Composable (T) -> Unit) {
-    list.forEachIndexed { index, value ->
-        item { content(value) }
-        if ((index + 1) % BANNER_EVERY == 0) {
-            val slot = "$scope-${(index + 1) / BANNER_EVERY}"
-            item { BannerAdView(slot = slot) }
-        }
+    items(list) { value ->
+        content(value)
     }
 }
 
@@ -8931,7 +8988,7 @@ fun SearchScreen(
     }
     Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 12.dp, start = 16.dp, end = 16.dp, bottom = 8.dp)
@@ -8939,8 +8996,18 @@ fun SearchScreen(
                     .clip(RoundedCornerShape(26.dp))
                     .background(cardBgColor)
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(26.dp)),
-                verticalAlignment = Alignment.CenterVertically
+                contentAlignment = Alignment.CenterStart
             ) {
+                com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                    cornerRadius = 26.dp,
+                    isLightSurface = !LocalIsDarkTheme.current,
+                    compact = true,
+                    enabled = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                 IconButton(onClick = {
                     viewModel.setSearchQuery("") // 🔥 ব্যাক করলে মেমোরি মুছে ফ্রেশ হয়ে যাবে
                     onNavigateBack()
@@ -9007,6 +9074,7 @@ fun SearchScreen(
                         DropdownMenuItem(text = { Text("Audiobooks", color = if (globalSearchSource == "Audiobooks") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "Audiobooks"; showGlobalSearchFilter = false })
                     }
                 }
+            }
             }
             when (currentSearchTab) {
                 "YT_SUGGESTIONS" -> {

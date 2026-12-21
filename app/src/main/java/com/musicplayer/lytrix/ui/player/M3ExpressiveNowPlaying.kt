@@ -175,6 +175,7 @@ fun M3ExpressiveNowPlayingFullScreen(
     val screenWidth = configuration.screenWidthDp.dp
     val coroutineScope = rememberCoroutineScope()
     val dataStore = remember { DataStoreManager(context) }
+    val seekbarStyle by dataStore.seekbarStyleFlow.collectAsState(initial = DataStoreManager.SEEKBAR_STYLE_DEFAULT)
     val gesturesEnabled by dataStore.playerGesturesEnabledFlow.collectAsState(initial = true)
     val isTransitionEnabled by dataStore.nextSongTransitionAnimationFlow.collectAsState(initial = true)
     val isNaturalTransitionEnabled = com.musicplayer.lytrix.ui.component.shouldAllowNaturalTrackTransition(
@@ -444,21 +445,26 @@ fun M3ExpressiveNowPlayingFullScreen(
                         durationMs = if (isRadioStream) 0L else safeDuration,
                         markerColor = expressiveScheme.primary,
                     ) {
-                        WavySeekBarExpressive(
+                        LytrixSeekBar(
                             progressFraction = shownFraction,
                             isPlaying = isPlaying && !isBuffering,
+                            style = seekbarStyle,
+                            nativeStyle = DataStoreManager.SEEKBAR_STYLE_WAVY,
                             activeColor = expressiveScheme.primary,
                             trackColor = expressiveScheme.surfaceContainerHighest,
                             thumbColor = expressiveScheme.primary,
+                            enabled = !isGuest && !isRadioStream && duration > 0L,
+                            songKey = song.id,
                             onProgressChange = { frac ->
                                 if (!isGuest && !isRadioStream && duration > 0L) scrubbingFraction = frac
                             },
-                            onProgressChangeFinished = {
+                            onProgressChangeFinished = { frac ->
                                 if (!isGuest && !isRadioStream && duration > 0L) {
-                                    scrubbingFraction?.let { frac -> onSeek((frac * safeDuration).toLong()) }
+                                    onSeek(LytrixSeekBarMath.computeTargetPositionMs(frac, safeDuration))
                                 }
                                 scrubbingFraction = null
-                            }
+                            },
+                            height = 38.dp,
                         )
                     }
                     Row(
@@ -1012,21 +1018,26 @@ fun M3ExpressiveNowPlayingFullScreen(
                         durationMs = if (isRadioStream) 0L else safeDuration,
                         markerColor = expressiveScheme.primary,
                     ) {
-                        WavySeekBarExpressive(
+                        LytrixSeekBar(
                             progressFraction = shownFraction,
                             isPlaying = isPlaying && !isBuffering,
+                            style = seekbarStyle,
+                            nativeStyle = DataStoreManager.SEEKBAR_STYLE_WAVY,
                             activeColor = expressiveScheme.primary,
                             trackColor = expressiveScheme.surfaceContainerHighest,
                             thumbColor = expressiveScheme.primary,
+                            enabled = !isGuest && !isRadioStream && duration > 0L,
+                            songKey = song.id,
                             onProgressChange = { frac ->
                                 if (!isGuest && !isRadioStream && duration > 0L) scrubbingFraction = frac
                             },
-                            onProgressChangeFinished = {
+                            onProgressChangeFinished = { frac ->
                                 if (!isGuest && !isRadioStream && duration > 0L) {
-                                    scrubbingFraction?.let { frac -> onSeek((frac * safeDuration).toLong()) }
+                                    onSeek(LytrixSeekBarMath.computeTargetPositionMs(frac, safeDuration))
                                 }
                                 scrubbingFraction = null
-                            }
+                            },
+                            height = 38.dp,
                         )
                     }
                     Row(

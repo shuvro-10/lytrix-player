@@ -143,7 +143,6 @@ fun OnlineSettingsScreen(
     val downloadPrefs = remember { context.getSharedPreferences("download_settings", Context.MODE_PRIVATE) }
 
     var showPremiumDialog by remember { mutableStateOf(false) }
-    var showAdFreeDialog by remember { mutableStateOf(false) }
     var showTokenDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showSpotifyLogoutDialog by remember { mutableStateOf(false) }
@@ -233,12 +232,6 @@ fun OnlineSettingsScreen(
     val accentColor = com.musicplayer.lytrix.ui.theme.LocalAccentColor.current
 
     val isPrem = isUserPremium(context)
-    val isAdFree = AdManager.isAdFree(context)
-    val adFreeText = when {
-        isPrem -> "Included 👑"
-        isAdFree -> AdManager.getRemainingAdFreeTime(context).ifEmpty { "Active" }
-        else -> "Get Pass"
-    }
 
     when (activeSubPage) {
         OnlineSettingsSubPage.YOUTUBE -> {
@@ -349,7 +342,6 @@ fun OnlineSettingsScreen(
                 spotifyAccountName,
                 streamingSummary,
                 alertsDownloadsSummary,
-                adFreeText,
                 isPrem,
                 onNavigateToArtworkSettings,
                 onNavigateToAiSettings,
@@ -419,20 +411,6 @@ fun OnlineSettingsScreen(
                                     subtitle = "Translate lyrics & Gemini assistant settings",
                                     keywords = "ai lyrics translation gemini language",
                                     onClick = onNavigateToAiSettings,
-                                ),
-                                MetrolistSettingsEntry(
-                                    icon = TablerIcons.Ban,
-                                    title = "Ad-free Pass",
-                                    subtitle = adFreeText,
-                                    keywords = "ad free pass premium ads",
-                                    tint = Color(0xFFFFB74D),
-                                    onClick = {
-                                        if (isPrem) {
-                                            Toast.makeText(context, "👑 You have Premium! Ad-free music is fully included.", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            showAdFreeDialog = true
-                                        }
-                                    },
                                 ),
                             ),
                         )
@@ -879,16 +857,6 @@ fun OnlineSettingsScreen(
         com.musicplayer.lytrix.ui.components.NewReleasesDialog(
             accentColor = accentColor,
             onDismiss = { showNewReleasesDialog = false },
-        )
-    }
-
-    if (showAdFreeDialog) {
-        LytrixAdFreeSheet(
-            onDismiss = { showAdFreeDialog = false },
-            onNavigateToPremium = {
-                showAdFreeDialog = false
-                showPremiumDialog = true
-            },
         )
     }
 }

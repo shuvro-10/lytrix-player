@@ -46,7 +46,22 @@ class DataStoreManager(private val context: Context) {
         const val PLAYER_STYLE_M3_EXPRESSIVE = "M3_EXPRESSIVE"
         const val PLAYER_STYLE_CINEMA = "CINEMA"
 
+        const val SEEKBAR_STYLE_DEFAULT = "DEFAULT"
+        const val SEEKBAR_STYLE_CLASSIC = "CLASSIC"
+        const val SEEKBAR_STYLE_WAVY = "WAVY"
+        const val SEEKBAR_STYLE_METRO_TRAIN = "METRO_TRAIN"
+        const val SEEKBAR_STYLE_SNOW_EXPRESS = "SNOW_EXPRESS"
+
+        const val SEASONAL_THEME_NONE = "NONE"
+        const val SEASONAL_THEME_WINTER_FROST = "WINTER_FROST"
+
         val PLAYER_STYLE = stringPreferencesKey("player_style")
+        val SEEKBAR_STYLE = stringPreferencesKey("seekbar_style")
+        val SEASONAL_THEME = stringPreferencesKey("seasonal_theme")
+        val SURFACE_EFFECT_ON_SEARCH = booleanPreferencesKey("surface_effect_on_search")
+        val SURFACE_EFFECT_ON_MINIPLAYER = booleanPreferencesKey("surface_effect_on_miniplayer")
+        val SURFACE_EFFECT_ON_TABS = booleanPreferencesKey("surface_effect_on_tabs")
+        val SURFACE_EFFECT_ON_NOW_PLAYING = booleanPreferencesKey("surface_effect_on_now_playing")
         val USE_NEW_PLAYER_DESIGN = booleanPreferencesKey("use_new_player_design")
         val NEXT_SONG_TRANSITION_ANIMATION = booleanPreferencesKey("next_song_transition_animation")
         val PLAYER_GESTURES_ENABLED = booleanPreferencesKey("player_gestures_enabled")
@@ -76,6 +91,24 @@ class DataStoreManager(private val context: Context) {
     }
     val nextSongTransitionAnimationFlow: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[NEXT_SONG_TRANSITION_ANIMATION] ?: true }
     val playerGesturesEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[PLAYER_GESTURES_ENABLED] ?: true }
+    val seekbarStyleFlow: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[SEEKBAR_STYLE]?.takeIf { it.isNotBlank() } ?: SEEKBAR_STYLE_DEFAULT
+    }
+    val seasonalThemeFlow: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[SEASONAL_THEME]?.takeIf { it.isNotBlank() } ?: SEASONAL_THEME_NONE
+    }
+    val surfaceEffectOnSearchFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[SURFACE_EFFECT_ON_SEARCH] ?: true
+    }
+    val surfaceEffectOnMiniPlayerFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[SURFACE_EFFECT_ON_MINIPLAYER] ?: true
+    }
+    val surfaceEffectOnTabsFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[SURFACE_EFFECT_ON_TABS] ?: true
+    }
+    val surfaceEffectOnNowPlayingFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[SURFACE_EFFECT_ON_NOW_PLAYING] ?: false
+    }
 
     // Rewards Progress Flow
     val dailyAdCountFlow: Flow<Int> = context.dataStore.data.map { prefs -> prefs[DAILY_TASK_AD_COUNT] ?: 0 }
@@ -124,6 +157,30 @@ class DataStoreManager(private val context: Context) {
 
     suspend fun setPlayerGesturesEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs -> prefs[PLAYER_GESTURES_ENABLED] = enabled }
+    }
+
+    suspend fun setSeekbarStyle(style: String) {
+        context.dataStore.edit { prefs -> prefs[SEEKBAR_STYLE] = style }
+    }
+
+    suspend fun setSeasonalTheme(theme: String) {
+        context.dataStore.edit { prefs -> prefs[SEASONAL_THEME] = theme }
+    }
+
+    suspend fun setSurfaceEffectOnSearch(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[SURFACE_EFFECT_ON_SEARCH] = enabled }
+    }
+
+    suspend fun setSurfaceEffectOnMiniPlayer(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[SURFACE_EFFECT_ON_MINIPLAYER] = enabled }
+    }
+
+    suspend fun setSurfaceEffectOnTabs(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[SURFACE_EFFECT_ON_TABS] = enabled }
+    }
+
+    suspend fun setSurfaceEffectOnNowPlaying(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[SURFACE_EFFECT_ON_NOW_PLAYING] = enabled }
     }
 
     suspend fun resetDailyTasks(currentDate: String) {

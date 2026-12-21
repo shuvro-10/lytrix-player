@@ -77,9 +77,6 @@ fun SongsTabContent(
     val isSelectionMode by remember { derivedStateOf { selectedSongs.isNotEmpty() } }
     var showTrashConfirmForSongs by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val isAdFreeLive by AdManager.isAdFreeFlow.collectAsState()
-    val showAd = !isAdFreeLive && !AdManager.isAdFree(context)
-    val adPosition = 3
 
     // 🔥 Music Journey - Database & Scope
     val db = remember { com.musicplayer.lytrix.db.AppDatabase.getDatabase(context) }
@@ -171,12 +168,6 @@ fun SongsTabContent(
                                     }
                                 }
                             )
-
-                            if (index == adPosition - 1 && showAd) {
-                                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                                    BannerAdView()
-                                }
-                            }
                         }
                     }
                 }
@@ -193,8 +184,7 @@ fun SongsTabContent(
                             headerContent()
                         }
                     }
-                    val beforeAdCount = minOf(adPosition, filteredSongs.size)
-                    items(count = beforeAdCount, key = { index -> filteredSongs[index].id }) { index ->
+                    items(count = filteredSongs.size, key = { index -> filteredSongs[index].id }) { index ->
                         val song = filteredSongs[index]
                         val isCurrent = song.id == currentSong?.id
                         val isSelected = selectedSongs.contains(song.id)
@@ -210,35 +200,6 @@ fun SongsTabContent(
                                 }
                             }
                         )
-                    }
-
-                    if (showAd && filteredSongs.size >= adPosition) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                                BannerAdView()
-                            }
-                        }
-                    }
-
-                    val afterAdCount = maxOf(0, filteredSongs.size - adPosition)
-                    if (afterAdCount > 0) {
-                        items(count = afterAdCount, key = { index -> filteredSongs[index + adPosition].id }) { index ->
-                            val song = filteredSongs[index + adPosition]
-                            val isCurrent = song.id == currentSong?.id
-                            val isSelected = selectedSongs.contains(song.id)
-                            SongGridCardItem(
-                                song = song, isActive = isCurrent, isPlaying = isCurrent && isPlaying, activeColor = accentColor,
-                                isSelectionMode = isSelectionMode, isSelected = isSelected, currentTheme = currentTheme, themeFont = themeFont,
-                                onLongClick = { selectedSongs = if (isSelected) selectedSongs - song.id else selectedSongs + song.id },
-                                onClick = {
-                                    if (isSelectionMode) {
-                                        selectedSongs = if (isSelected) selectedSongs - song.id else selectedSongs + song.id
-                                    } else {
-                                        handlePlayAudio(song)
-                                    }
-                                }
-                            )
-                        }
                     }
                 }
             }
@@ -1052,10 +1013,6 @@ fun AlbumsTabContent(
     onRefresh: ((onComplete: () -> Unit) -> Unit) = { it() }
 ) {
     LaunchedEffect(Unit) { AnalyticsManager.logScreenView("Albums_Tab") }
-    val context = LocalContext.current
-    val isAdFreeLive by AdManager.isAdFreeFlow.collectAsState()
-    val showAd = !isAdFreeLive && !AdManager.isAdFree(context)
-    val adPosition = 3
 
     // 🔥 লিস্ট স্টেট অ্যাড করা হলো
     val listState = rememberLazyListState()
@@ -1078,11 +1035,8 @@ fun AlbumsTabContent(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 120.dp, top = 8.dp)
                 ) {
-                    itemsIndexed(items = albums, key = { _, it -> it.first }) { index, (albumName, songs) ->
+                    itemsIndexed(items = albums, key = { _, it -> it.first }) { _, (albumName, songs) ->
                         GroupCardItem(title = albumName, songs = songs, countText = "${songs.size} tracks", onClick = { onAlbumClick(albumName) }, currentTheme = currentTheme, themeFont = themeFont)
-                        if (index == adPosition - 1 && showAd) {
-                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) { BannerAdView() }
-                        }
                     }
                 }
             }
@@ -1091,22 +1045,9 @@ fun AlbumsTabContent(
                 columns = GridCells.Fixed(gridViewSize), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()
             ) {
-                val beforeAdCount = minOf(adPosition, albums.size)
-                items(count = beforeAdCount, key = { index -> albums[index].first }) { index ->
+                items(count = albums.size, key = { index -> albums[index].first }) { index ->
                     val (albumName, songs) = albums[index]
                     GroupGridCardItem(title = albumName, songs = songs, countText = "${songs.size} tracks", onClick = { onAlbumClick(albumName) })
-                }
-                if (showAd && albums.size >= adPosition) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) { BannerAdView() }
-                    }
-                }
-                val afterAdCount = maxOf(0, albums.size - adPosition)
-                if (afterAdCount > 0) {
-                    items(count = afterAdCount, key = { index -> albums[index + adPosition].first }) { index ->
-                        val (albumName, songs) = albums[index + adPosition]
-                        GroupGridCardItem(title = albumName, songs = songs, countText = "${songs.size} tracks", onClick = { onAlbumClick(albumName) })
-                    }
                 }
             }
         }
@@ -1122,10 +1063,6 @@ fun ArtistsTabContent(
     onRefresh: ((onComplete: () -> Unit) -> Unit) = { it() }
 ) {
     LaunchedEffect(Unit) { AnalyticsManager.logScreenView("Artists_Tab") }
-    val context = LocalContext.current
-    val isAdFreeLive by AdManager.isAdFreeFlow.collectAsState()
-    val showAd = !isAdFreeLive && !AdManager.isAdFree(context)
-    val adPosition = 3
 
     // 🔥 লিস্ট স্টেট অ্যাড করা হলো
     val listState = rememberLazyListState()
@@ -1148,11 +1085,8 @@ fun ArtistsTabContent(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 120.dp, top = 8.dp)
                 ) {
-                    itemsIndexed(items = artists, key = { _, it -> it.first }) { index, (artistName, songs) ->
+                    itemsIndexed(items = artists, key = { _, it -> it.first }) { _, (artistName, songs) ->
                         GroupCardItem(title = artistName, songs = songs, countText = "${songs.size} tracks", onClick = { onArtistClick(artistName) }, currentTheme = currentTheme, themeFont = themeFont)
-                        if (index == adPosition - 1 && showAd) {
-                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) { BannerAdView() }
-                        }
                     }
                 }
             }
@@ -1161,22 +1095,9 @@ fun ArtistsTabContent(
                 columns = GridCells.Fixed(gridViewSize), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()
             ) {
-                val beforeAdCount = minOf(adPosition, artists.size)
-                items(count = beforeAdCount, key = { index -> artists[index].first }) { index ->
+                items(count = artists.size, key = { index -> artists[index].first }) { index ->
                     val (artistName, songs) = artists[index]
                     GroupGridCardItem(title = artistName, songs = songs, countText = "${songs.size} tracks", onClick = { onArtistClick(artistName) })
-                }
-                if (showAd && artists.size >= adPosition) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) { BannerAdView() }
-                    }
-                }
-                val afterAdCount = maxOf(0, artists.size - adPosition)
-                if (afterAdCount > 0) {
-                    items(count = afterAdCount, key = { index -> artists[index + adPosition].first }) { index ->
-                        val (artistName, songs) = artists[index + adPosition]
-                        GroupGridCardItem(title = artistName, songs = songs, countText = "${songs.size} tracks", onClick = { onArtistClick(artistName) })
-                    }
                 }
             }
         }

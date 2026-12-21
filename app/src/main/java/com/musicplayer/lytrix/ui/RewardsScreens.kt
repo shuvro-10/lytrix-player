@@ -439,7 +439,7 @@ fun EarnCoinsContent(onBgColor: Color, adRewardCoins: Int, liveTasks: List<LiveT
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 webViewClient = android.webkit.WebViewClient()
-                                loadUrl("https://www.effectivecpmnetwork.com/cz76bibkd?key=803540cda27a85c41ceffe30fb64dfd0")
+                                loadUrl(AdManager.getRewardedAdUrl(ctx))
                             }
                         }
                     )

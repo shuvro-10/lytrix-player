@@ -162,6 +162,7 @@ fun CinemaNowPlayingFullScreen(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val coroutineScope = rememberCoroutineScope()
     val dataStore = remember { DataStoreManager(context) }
+    val seekbarStyle by dataStore.seekbarStyleFlow.collectAsState(initial = DataStoreManager.SEEKBAR_STYLE_DEFAULT)
     val gesturesEnabled by dataStore.playerGesturesEnabledFlow.collectAsState(initial = true)
     val isGuest = rememberIsListenTogetherGuest(viewModel)
     val isAppOnlineSong = viewModel.isSongOnline(song)
@@ -378,21 +379,33 @@ fun CinemaNowPlayingFullScreen(
                     durationMs = if (isRadioStream) 0L else safeDuration,
                     markerColor = palette.effectiveAccent,
                 ) {
-                    Slider(
-                        value = if (isRadioStream) 0f else shownPos.toFloat(),
-                        onValueChange = { if (!isGuest && !isRadioStream) sliderDragMs = it.toLong() },
-                        onValueChangeFinished = {
-                            if (!isGuest && !isRadioStream) sliderDragMs?.let { onSeek(it) }
+                    LytrixSeekBar(
+                        progressFraction = if (isRadioStream || safeDuration <= 0L) {
+                            0f
+                        } else {
+                            (shownPos.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+                        },
+                        isPlaying = isPlaying && !isBuffering,
+                        style = seekbarStyle,
+                        nativeStyle = DataStoreManager.SEEKBAR_STYLE_CLASSIC,
+                        activeColor = Color.White.copy(alpha = 0.92f),
+                        trackColor = Color.White.copy(alpha = 0.24f),
+                        thumbColor = Color.White,
+                        enabled = !isGuest && !isRadioStream && duration > 0L,
+                        songKey = song.id,
+                        onProgressChange = { frac ->
+                            if (!isGuest && !isRadioStream && duration > 0L) {
+                                sliderDragMs = LytrixSeekBarMath.computeTargetPositionMs(frac, safeDuration)
+                            }
+                        },
+                        onProgressChangeFinished = { frac ->
+                            if (!isGuest && !isRadioStream && duration > 0L) {
+                                onSeek(LytrixSeekBarMath.computeTargetPositionMs(frac, safeDuration))
+                            }
                             sliderDragMs = null
                         },
-                        valueRange = 0f..safeDuration.toFloat(),
-                        enabled = !isGuest && !isRadioStream && duration > 0L,
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White.copy(alpha = 0.92f),
-                            inactiveTrackColor = Color.White.copy(alpha = 0.24f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 34.dp,
                     )
                 }
 

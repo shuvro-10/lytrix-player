@@ -383,7 +383,7 @@ fun LytrixAdFreeSheet(
                                                     timeLeft = TIER_AD_DURATION_SECONDS
                                                     pageLoaded = false
                                                     timerStarted = false
-                                                    webViewRef?.loadUrl(AdManager.ADSTERRA_SMARTLINK)
+                                                    webViewRef?.loadUrl(AdManager.getRewardedAdUrl(context))
                                                 } else {
                                                     AdManager.grantTierAdFree(context, adTargetTier)
                                                     currentTier = AdManager.getAdFreeTier(context)
@@ -449,7 +449,7 @@ fun LytrixAdFreeSheet(
                                             timerStarted = true
                                         }
                                     }
-                                    loadUrl(AdManager.ADSTERRA_SMARTLINK)
+                                    loadUrl(AdManager.getRewardedAdUrl(ctx))
                                 }
                             },
                             modifier = Modifier.fillMaxSize()

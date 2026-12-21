@@ -298,6 +298,7 @@ fun AppleMusicNowPlayingFullScreen(
 
     val dataStoreManager = remember { DataStoreManager(context) }
     val playerGesturesEnabled by dataStoreManager.playerGesturesEnabledFlow.collectAsState(initial = true)
+    val seekbarStyle by dataStoreManager.seekbarStyleFlow.collectAsState(initial = DataStoreManager.SEEKBAR_STYLE_DEFAULT)
     val myRoomStatus by viewModel.myRoomStatus.collectAsState()
     val metroRoomRole by viewModel.metroManager.roomRole.collectAsState()
     val isGuest = myRoomStatus == "approved" || myRoomStatus == "pending" ||
@@ -1221,30 +1222,30 @@ if (videoStageActive) {
                 durationMs = if (isRadioStream) 0L else duration,
                 markerColor = Color.White,
             ) {
-                Slider(
-                    value = if (isRadioStream) 0f else activeFrac,
-                    onValueChange = {
-                        if (!isRadioStream && duration > 0L) {
+                com.musicplayer.lytrix.ui.player.LytrixSeekBar(
+                    progressFraction = if (isRadioStream) 0f else activeFrac,
+                    isPlaying = isPlaying && !isBuffering,
+                    style = seekbarStyle,
+                    nativeStyle = DataStoreManager.SEEKBAR_STYLE_CLASSIC,
+                    activeColor = Color.White.copy(alpha = 0.90f),
+                    trackColor = Color.White.copy(alpha = 0.22f),
+                    thumbColor = Color.White,
+                    enabled = !isGuest && !isRadioStream && duration > 0L,
+                    songKey = song.id,
+                    onProgressChange = { frac ->
+                        if (!isGuest && !isRadioStream && duration > 0L) {
                             isUserSeeking = true
-                            sliderPosition = it
+                            sliderPosition = frac
                         }
                     },
-                    onValueChangeFinished = {
-                        if (!isRadioStream && duration > 0L) {
+                    onProgressChangeFinished = { frac ->
+                        if (!isGuest && !isRadioStream && duration > 0L) {
                             isUserSeeking = false
-                            val targetMs = (sliderPosition * duration).toLong()
-                            onSeek(targetMs)
+                            onSeek(com.musicplayer.lytrix.ui.player.LytrixSeekBarMath.computeTargetPositionMs(frac, duration))
                         }
                     },
-                    enabled = !isRadioStream && duration > 0L,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = Color.White.copy(alpha = 0.90f),
-                        inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(26.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 34.dp,
                 )
             }
 

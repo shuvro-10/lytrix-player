@@ -371,6 +371,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             backupData.has("music_alarm_prefs_json") ||
             backupData.has("artist_separators_json") ||
             (backupData.optJSONObject("theme_datastore_prefs")?.length() ?: 0) > 0 ||
+            (backupData.optJSONObject("seasonal_event_prefs")?.optJSONArray("owned_items")?.length() ?: 0) > 0 ||
+            (backupData.optJSONObject("seasonal_event_prefs")?.optInt("tokens", 0) ?: 0) > 0 ||
             (backupData.optJSONObject("online_liked_podcasts")?.optJSONArray("liked_ids")?.length() ?: 0) > 0 ||
             (backupData.optJSONObject("online_liked_audiobooks")?.optJSONArray("liked_ids")?.length() ?: 0) > 0 ||
             (backupData.optJSONObject("subscribed_podcast_channels_prefs")?.optJSONArray("subscribed_ids")?.length() ?: 0) > 0 ||

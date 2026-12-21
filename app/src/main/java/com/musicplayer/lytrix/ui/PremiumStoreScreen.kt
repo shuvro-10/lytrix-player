@@ -547,7 +547,7 @@ private fun PlansStep(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "No ads, instant downloads, storage export, premium themes & VIP Listen Together.",
+                "All event themes & seekbars unlocked, animated video scenes, storage export & VIP Listen Together.",
                 color = Color.White.copy(alpha = 0.65f),
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
@@ -915,13 +915,11 @@ private fun ComparisonCard(accent: Color) {
         }
 
         StoreDivider()
-        CompareLine(Icons.Rounded.Block, "Advertisements", "Ads shown", "No ads", accent)
-        StoreDivider()
-        CompareLine(Icons.Rounded.Bolt, "Download speed", "10-20s ad", "Instant (0s)", accent)
+        CompareLine(Icons.Rounded.Bolt, "Downloads & Video", "Free & Instant", "Free & Instant", accent)
         StoreDivider()
         CompareLine(Icons.Rounded.Download, "Save to storage", "Locked", "Unlocked", accent)
         StoreDivider()
-        CompareLine(Icons.Rounded.Palette, "Premium themes", "Locked", "All Unlocked", accent)
+        CompareLine(Icons.Rounded.Palette, "Scenes & Themes", "Locked", "All Unlocked", accent)
         StoreDivider()
 
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {

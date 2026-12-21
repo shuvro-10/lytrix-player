@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.rounded.AcUnit
 
 import androidx.compose.material3.*
 
@@ -746,16 +747,30 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(Unit) {
                     com.musicplayer.lytrix.ui.AdManager.refreshAdFreeState(applicationContext)
+                    com.musicplayer.lytrix.ui.AdManager.ensureAdConfigLoaded(applicationContext)
+                    com.musicplayer.lytrix.ui.theme.SeasonalEventManager.ensureLoaded(applicationContext)
                     com.musicplayer.lytrix.ui.PremiumSyncManager.start(applicationContext)
                     try {
                         com.google.firebase.auth.FirebaseAuth.getInstance().addAuthStateListener { auth ->
                             if (auth.currentUser != null) {
                                 com.musicplayer.lytrix.ui.PremiumSyncManager.start(applicationContext)
+                                com.musicplayer.lytrix.ui.theme.SeasonalEventManager.syncUserInventoryFromFirebase(applicationContext)
                             } else {
                                 com.musicplayer.lytrix.ui.PremiumSyncManager.stop()
                             }
                         }
                     } catch (_: Exception) {}
+                }
+
+                var showEventSplashPopup by remember { mutableStateOf(false) }
+                LaunchedEffect(showOnboarding) {
+                    if (!showOnboarding) {
+                        kotlinx.coroutines.delay(900)
+                        if (com.musicplayer.lytrix.ui.theme.SeasonalEventManager.shouldShowAppOpenPopupOncePerSession(applicationContext)) {
+                            com.musicplayer.lytrix.ui.theme.SeasonalEventManager.markAppOpenPopupShown(applicationContext)
+                            showEventSplashPopup = true
+                        }
+                    }
                 }
 
                 // 🔄 VIP Lounge (Firebase) ১০ মিনিটের সেশন অটো-রিস্টোর
@@ -1153,7 +1168,7 @@ class MainActivity : ComponentActivity() {
 
                         bottomBar = {
 
-                            val isSettingsRoute = currentRoute?.contains("settings") == true || currentRoute == "login"
+                            val isSettingsRoute = currentRoute?.contains("settings") == true || currentRoute == "login" || currentRoute == "winter_frost_event"
 
                             val isListenTogetherRoute = currentRoute?.startsWith("listen_together") == true
 
@@ -1386,7 +1401,9 @@ class MainActivity : ComponentActivity() {
 
                                             onExpandPlayer = { isNowPlayingExpanded = true },
 
-                                            onPlayVideo = { videoToPlay = it }
+                                            onPlayVideo = { videoToPlay = it },
+
+                                            onNavigateToWinterEvent = { navController.navigate("winter_frost_event") },
 
                                         )
 
@@ -1394,6 +1411,12 @@ class MainActivity : ComponentActivity() {
 
                                     }
 
+                                }
+
+                                composable("winter_frost_event") {
+                                    com.musicplayer.lytrix.ui.screens.settings.SeasonalEventScreen(
+                                        onNavigateBack = { navController.popBackStack() },
+                                    )
                                 }
 
                                 composable("online_settings") {
@@ -2306,11 +2329,65 @@ class MainActivity : ComponentActivity() {
 
 
 
-                            // 🎁 DOWNLOAD REWARD AD DIALOG (Single: 10s, Playlist: 20s)
-                            if (com.musicplayer.lytrix.ui.globalDownloadRewardRequest != null) {
-                                com.musicplayer.lytrix.ui.DownloadRewardAdDialog(
-                                    request = com.musicplayer.lytrix.ui.globalDownloadRewardRequest!!,
-                                    onDismiss = { com.musicplayer.lytrix.ui.globalDownloadRewardRequest = null }
+                            if (showEventSplashPopup) {
+                                val popupEventState by com.musicplayer.lytrix.ui.theme.SeasonalEventManager.state.collectAsState()
+                                AlertDialog(
+                                    onDismissRequest = { showEventSplashPopup = false },
+                                    icon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF0EA5E9).copy(alpha = 0.20f)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AcUnit,
+                                                contentDescription = null,
+                                                tint = Color(0xFF7DD3FC),
+                                                modifier = Modifier.size(26.dp),
+                                            )
+                                        }
+                                    },
+                                    title = {
+                                        Text(
+                                            text = "${popupEventState.eventTitle} is Live!",
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                    },
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                text = "${popupEventState.daysLeft()} days left • Complete simple daily missions & unlock exclusive themes forever:",
+                                            )
+                                            Text(
+                                                text = "• Metro Train Seekbar (Watch 1 Ad to keep)\n• Frosted Ice Surface Bundle\n• Snow Express Train Seekbar",
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                    },
+                                    confirmButton = {
+                                        Button(
+                                            onClick = {
+                                                showEventSplashPopup = false
+                                                isNowPlayingExpanded = false
+                                                navController.navigate("winter_frost_event") {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFF38BDF8),
+                                                contentColor = Color(0xFF061624),
+                                            ),
+                                        ) {
+                                            Text("Explore Event", fontWeight = FontWeight.Bold)
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showEventSplashPopup = false }) {
+                                            Text("Later")
+                                        }
+                                    },
                                 )
                             }
 
@@ -2979,7 +3056,7 @@ class MainActivity : ComponentActivity() {
 
                     val curSongForSnack = playerViewModel.currentSong.collectAsState().value
 
-                    val isSettingsRouteForSnack = currentRoute?.contains("settings") == true || currentRoute == "login"
+                    val isSettingsRouteForSnack = currentRoute?.contains("settings") == true || currentRoute == "login" || currentRoute == "winter_frost_event"
 
                     val isListenTogetherRouteForSnack = currentRoute?.startsWith("listen_together") == true
 
