@@ -29,6 +29,13 @@ class SpotifyPreferencesManager(private val context: Context) {
         val CANVAS_ENABLED_KEY = booleanPreferencesKey("spotify_canvas_enabled")
         val ANIMATED_ARTWORK_KEY = booleanPreferencesKey("spotify_animated_artwork")
         val PLAYLISTS_ENABLED_KEY = booleanPreferencesKey("spotify_playlists_enabled")
+        val HOME_ENABLED_KEY = booleanPreferencesKey("spotify_home_enabled")
+        val LIKES_PUSH_KEY = booleanPreferencesKey("spotify_likes_push")
+        val LIKES_PULL_KEY = booleanPreferencesKey("spotify_likes_pull")
+        val LIKES_TO_YT_KEY = booleanPreferencesKey("spotify_likes_to_youtube")
+        val LAST_LIKES_SYNC_AT_KEY = longPreferencesKey("spotify_last_likes_sync_at")
+        val EXPLORE_ROW_ORDER_KEY = stringPreferencesKey("spotify_explore_row_order")
+        val EXPLORE_HIDDEN_ROWS_KEY = stringPreferencesKey("spotify_explore_hidden_rows")
         val VIVI_CANVAS_ENABLED_KEY = booleanPreferencesKey("vivi_canvas_enabled")
         val ARTIST_HERO_VIDEO_ENABLED_KEY = booleanPreferencesKey("artist_hero_video_enabled")
         val ARTIST_HERO_VIDEO_RESOLUTION_KEY = stringPreferencesKey("artist_hero_video_resolution")
@@ -80,6 +87,22 @@ class SpotifyPreferencesManager(private val context: Context) {
             private set
 
         @Volatile
+        var isHomeEnabledCached: Boolean = true
+            private set
+
+        @Volatile
+        var isLikesPushEnabledCached: Boolean = false
+            private set
+
+        @Volatile
+        var isLikesPullEnabledCached: Boolean = false
+            private set
+
+        @Volatile
+        var isLikesToYtEnabledCached: Boolean = true
+            private set
+
+        @Volatile
         private var instance: SpotifyPreferencesManager? = null
 
         fun getInstance(context: Context): SpotifyPreferencesManager {
@@ -127,6 +150,26 @@ class SpotifyPreferencesManager(private val context: Context) {
             getInstance(context)
             return isPlaylistsEnabledCached
         }
+
+        fun isHomeEnabled(context: Context): Boolean {
+            getInstance(context)
+            return isHomeEnabledCached
+        }
+
+        fun isLikesPushEnabled(context: Context): Boolean {
+            getInstance(context)
+            return isLikesPushEnabledCached
+        }
+
+        fun isLikesPullEnabled(context: Context): Boolean {
+            getInstance(context)
+            return isLikesPullEnabledCached
+        }
+
+        fun isLikesToYtEnabled(context: Context): Boolean {
+            getInstance(context)
+            return isLikesToYtEnabledCached
+        }
     }
 
     init {
@@ -143,6 +186,10 @@ class SpotifyPreferencesManager(private val context: Context) {
                 isArtistHeroVideoEnabledCached = prefs[ARTIST_HERO_VIDEO_ENABLED_KEY] ?: false
                 artistHeroVideoResolutionCached = prefs[ARTIST_HERO_VIDEO_RESOLUTION_KEY] ?: DEFAULT_ARTIST_VIDEO_RESOLUTION
                 isPlaylistsEnabledCached = prefs[PLAYLISTS_ENABLED_KEY] ?: true
+                isHomeEnabledCached = prefs[HOME_ENABLED_KEY] ?: true
+                isLikesPushEnabledCached = prefs[LIKES_PUSH_KEY] ?: false
+                isLikesPullEnabledCached = prefs[LIKES_PULL_KEY] ?: false
+                isLikesToYtEnabledCached = prefs[LIKES_TO_YT_KEY] ?: true
             }
         }
     }
@@ -167,6 +214,17 @@ class SpotifyPreferencesManager(private val context: Context) {
     val artistHeroVideoEnabled: Flow<Boolean> = context.spotifyDataStore.data.map { it[ARTIST_HERO_VIDEO_ENABLED_KEY] ?: false }
     val artistHeroVideoResolution: Flow<String> = context.spotifyDataStore.data.map { it[ARTIST_HERO_VIDEO_RESOLUTION_KEY] ?: DEFAULT_ARTIST_VIDEO_RESOLUTION }
     val playlistsEnabled: Flow<Boolean> = context.spotifyDataStore.data.map { it[PLAYLISTS_ENABLED_KEY] ?: true }
+    val homeEnabled: Flow<Boolean> = context.spotifyDataStore.data.map { it[HOME_ENABLED_KEY] ?: true }
+    val likesPushEnabled: Flow<Boolean> = context.spotifyDataStore.data.map { it[LIKES_PUSH_KEY] ?: false }
+    val likesPullEnabled: Flow<Boolean> = context.spotifyDataStore.data.map { it[LIKES_PULL_KEY] ?: false }
+    val likesToYtEnabled: Flow<Boolean> = context.spotifyDataStore.data.map { it[LIKES_TO_YT_KEY] ?: true }
+    val lastLikesSyncAt: Flow<Long> = context.spotifyDataStore.data.map { it[LAST_LIKES_SYNC_AT_KEY] ?: 0L }
+    val exploreRowOrder: Flow<List<String>> = context.spotifyDataStore.data.map {
+        (it[EXPLORE_ROW_ORDER_KEY] ?: "").split("|").filter { id -> id.isNotBlank() }
+    }
+    val exploreHiddenRows: Flow<Set<String>> = context.spotifyDataStore.data.map {
+        (it[EXPLORE_HIDDEN_ROWS_KEY] ?: "").split("|").filter { id -> id.isNotBlank() }.toSet()
+    }
 
     suspend fun saveAuth(
         spDc: String,
@@ -267,7 +325,39 @@ class SpotifyPreferencesManager(private val context: Context) {
     }
 
     suspend fun setPlaylistsEnabled(enabled: Boolean) {
+        isPlaylistsEnabledCached = enabled
         context.spotifyDataStore.edit { it[PLAYLISTS_ENABLED_KEY] = enabled }
+    }
+
+    suspend fun setHomeEnabled(enabled: Boolean) {
+        isHomeEnabledCached = enabled
+        context.spotifyDataStore.edit { it[HOME_ENABLED_KEY] = enabled }
+    }
+
+    suspend fun setLikesPushEnabled(enabled: Boolean) {
+        isLikesPushEnabledCached = enabled
+        context.spotifyDataStore.edit { it[LIKES_PUSH_KEY] = enabled }
+    }
+
+    suspend fun setLikesPullEnabled(enabled: Boolean) {
+        isLikesPullEnabledCached = enabled
+        context.spotifyDataStore.edit { it[LIKES_PULL_KEY] = enabled }
+    }
+
+    suspend fun setLikesToYtEnabled(enabled: Boolean) {
+        isLikesToYtEnabledCached = enabled
+        context.spotifyDataStore.edit { it[LIKES_TO_YT_KEY] = enabled }
+    }
+
+    suspend fun setLastLikesSyncAt(timestampMs: Long) {
+        context.spotifyDataStore.edit { it[LAST_LIKES_SYNC_AT_KEY] = timestampMs }
+    }
+
+    suspend fun setExploreRowPrefs(order: List<String>, hidden: Set<String>) {
+        context.spotifyDataStore.edit { prefs ->
+            prefs[EXPLORE_ROW_ORDER_KEY] = order.joinToString("|")
+            prefs[EXPLORE_HIDDEN_ROWS_KEY] = hidden.joinToString("|")
+        }
     }
 
     suspend fun clearAuthData() {
@@ -285,6 +375,12 @@ class SpotifyPreferencesManager(private val context: Context) {
             prefs.remove(ACCOUNT_AVATAR_KEY)
             prefs.remove(PRODUCT_KEY)
         }
+
+        runCatching { com.musicplayer.lytrix.spotify.likes.SpotifyLikeOutbox.clear(context) }
+        runCatching { context.getSharedPreferences("spotify_prefs_cache", Context.MODE_PRIVATE).edit().clear().apply() }
+        runCatching { context.getSharedPreferences("spotify_yt_liked_synced", Context.MODE_PRIVATE).edit().clear().apply() }
+        runCatching { context.getSharedPreferences("spotify_liked_songs_cache", Context.MODE_PRIVATE).edit().clear().apply() }
+        runCatching { context.getSharedPreferences("spotify_followed_artists_cache", Context.MODE_PRIVATE).edit().clear().apply() }
 
         try {
             val cookieManager = CookieManager.getInstance()

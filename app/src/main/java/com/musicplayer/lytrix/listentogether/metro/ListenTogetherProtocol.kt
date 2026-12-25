@@ -47,6 +47,25 @@ object MessageTypes {
     const val SUGGESTION_APPROVED = "suggestion_approved"
     const val SUGGESTION_REJECTED = "suggestion_rejected"
     const val SERVER_CAPABILITIES = "server_capabilities"
+    const val ACK = "ack"
+    const val SERVER_RESTARTING = "server_restarting"
+    const val SUGGESTION_SUBMITTED = "suggestion_submitted"
+}
+
+object ProtocolFeatures {
+    const val ORIGIN_TAG = "origin_tag"
+    const val HOST_SEQUENCE = "host_sequence"
+    const val SERVER_RESTARTING = "server_restarting"
+    const val REPLACE_QUEUE = "replace_queue"
+    const val TRACK_REVISION = "track_revision"
+
+    val supported = listOf(
+        ORIGIN_TAG,
+        HOST_SEQUENCE,
+        SERVER_RESTARTING,
+        REPLACE_QUEUE,
+        TRACK_REVISION,
+    )
 }
 
 object PlaybackActions {
@@ -68,6 +87,7 @@ data class Envelope(
     @ProtoNumber(1) val type: String = "",
     @ProtoNumber(2) val payload: ByteArray = ByteArray(0),
     @ProtoNumber(3) val compressed: Boolean = false,
+    @ProtoNumber(4) val requestId: Long = 0L,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other || (
@@ -112,6 +132,7 @@ data class RoomState(
     @ProtoNumber(8) val volume: Float = 0f,
     @ProtoNumber(9) val queue: List<TrackInfo> = emptyList(),
     @ProtoNumber(10) val revision: Long = 0L,
+    @ProtoNumber(11) val queueTitle: String = "",
 )
 
 // Client -> Server Payloads
@@ -153,12 +174,21 @@ data class PlaybackActionPayload(
     @ProtoNumber(9) val serverTime: Long = 0L,
     @ProtoNumber(10) val revision: Long = 0L,
     @ProtoNumber(11) val capturedAtServerTime: Long = 0L,
+    @ProtoNumber(12) val replaceQueue: Boolean = false,
+    @ProtoNumber(13) val originUserId: String = "",
+    @ProtoNumber(14) val hostSequence: Long = 0L,
 )
 
 @Serializable
 data class PingPayload(
     @ProtoNumber(1) val clientTime: Long = 0L,
     @ProtoNumber(2) val sequence: Long = 0L,
+    @ProtoNumber(3) val hasPosition: Boolean = false,
+    @ProtoNumber(4) val trackId: String = "",
+    @ProtoNumber(5) val position: Long = 0L,
+    @ProtoNumber(6) val positionCapturedAtServerTime: Long = 0L,
+    @ProtoNumber(7) val hasStateHash: Boolean = false,
+    @ProtoNumber(8) val stateHash: Int = 0,
 )
 
 @Serializable
@@ -275,6 +305,7 @@ data class SyncStatePayload(
     @ProtoNumber(5) val queue: List<TrackInfo> = emptyList(),
     @ProtoNumber(6) val volume: Float = 0f,
     @ProtoNumber(7) val revision: Long = 0L,
+    @ProtoNumber(8) val queueTitle: String = "",
 )
 
 @Serializable
@@ -283,6 +314,9 @@ data class PongPayload(
     @ProtoNumber(2) val serverReceiveTime: Long = 0L,
     @ProtoNumber(3) val serverSendTime: Long = 0L,
     @ProtoNumber(4) val sequence: Long = 0L,
+    @ProtoNumber(5) val driftValid: Boolean = false,
+    @ProtoNumber(6) val driftMs: Long = 0L,
+    @ProtoNumber(7) val stateMismatch: Boolean = false,
 )
 
 @Serializable
@@ -331,6 +365,7 @@ data class ClientCapabilities(
     @ProtoNumber(1) val supportsProtobuf: Boolean = false,
     @ProtoNumber(2) val supportsCompression: Boolean = false,
     @ProtoNumber(3) val clientVersion: String = "",
+    @ProtoNumber(4) val features: List<String> = emptyList(),
 )
 
 @Serializable
@@ -338,4 +373,18 @@ data class ServerCapabilities(
     @ProtoNumber(1) val supportsProtobuf: Boolean = false,
     @ProtoNumber(2) val supportsCompression: Boolean = false,
     @ProtoNumber(3) val serverVersion: String = "",
+    @ProtoNumber(4) val features: List<String> = emptyList(),
+    @ProtoNumber(5) val canHost: Boolean = false,
+)
+
+@Serializable
+data class ServerRestartingPayload(
+    @ProtoNumber(1) val etaMs: Long = 0L,
+    @ProtoNumber(2) val reason: String = "",
+)
+
+@Serializable
+data class SuggestionSubmittedPayload(
+    @ProtoNumber(1) val suggestionId: String = "",
+    @ProtoNumber(2) val trackInfo: TrackInfo? = null,
 )

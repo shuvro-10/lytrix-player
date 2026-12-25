@@ -29,13 +29,31 @@ data class MetroLogEntry(
     val message: String
 )
 
+data class MetroServerEntry(
+    val url: String,
+    val name: String,
+    val location: String,
+    val operator: String,
+    val isCustom: Boolean = false
+)
+
+fun isAllowedMetroServerUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    if (trimmed.isBlank()) return false
+    return (trimmed.startsWith("wss://", ignoreCase = true) || trimmed.startsWith("ws://", ignoreCase = true)) &&
+        !trimmed.contains(' ') &&
+        trimmed.length > 6
+}
+
 class MetroManager(
     private val context: Context
 ) : CoroutineScope {
 
     companion object {
         private const val PREFS_NAME = "metro_listen_together_prefs"
+        private const val KEY_ENABLED = "listen_together_enabled"
         private const val KEY_SERVER_URL = "server_url"
+        private const val KEY_CUSTOM_SERVERS = "custom_servers_json"
         private const val KEY_USERNAME = "username"
         private const val KEY_AUTO_APPROVE_JOINS = "auto_approve_joins"
         private const val KEY_AUTO_APPROVE_SUGGESTIONS = "auto_approve_suggestions"
@@ -48,6 +66,16 @@ class MetroManager(
         private const val SESSION_GRACE_PERIOD_MS = 5 * 60 * 1000L // 5 minutes for members
         private const val HOST_SESSION_GRACE_PERIOD_MS = 15 * 60 * 1000L // 15 minutes for host reclaiming room
         private const val MAX_LOGS = 200
+
+        val DEFAULT_SERVERS = listOf(
+            MetroServerEntry(
+                url = MetroClient.DEFAULT_SERVER_URL,
+                name = "Lytrix Cloud Sync",
+                location = "Singapore (Primary)",
+                operator = "Lytrix",
+                isCustom = false
+            )
+        )
     }
 
     override val coroutineContext = SupervisorJob() + Dispatchers.Main
@@ -58,10 +86,17 @@ class MetroManager(
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     // Settings
+    private val _enabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, true))
+    val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+
     private val _serverUrl = MutableStateFlow(
         prefs.getString(KEY_SERVER_URL, MetroClient.DEFAULT_SERVER_URL) ?: MetroClient.DEFAULT_SERVER_URL
     )
     val serverUrl: StateFlow<String> = _serverUrl.asStateFlow()
+
+    private val _customServers = MutableStateFlow(loadCustomServers())
+    private val _servers = MutableStateFlow(DEFAULT_SERVERS + _customServers.value)
+    val servers: StateFlow<List<MetroServerEntry>> = _servers.asStateFlow()
 
     private val _username = MutableStateFlow(prefs.getString(KEY_USERNAME, "") ?: "")
     val username: StateFlow<String> = _username.asStateFlow()
@@ -329,6 +364,14 @@ class MetroManager(
 
             MessageTypes.SYNC_PLAYBACK, MessageTypes.PLAYBACK_ACTION -> {
                 val p = payload as? PlaybackActionPayload ?: return
+                // Feature "origin_tag": ignore echoed host edits so newer local state is never reverted
+                if (_roomRole.value == MetroRoomRole.HOST &&
+                    p.originUserId.isNotBlank() &&
+                    p.originUserId == _selfUserId.value
+                ) {
+                    addLog("INFO", "Ignored self-echoed ${p.action} (rev=${p.revision})")
+                    return
+                }
                 val updatedIsPlaying = when (p.action) {
                     PlaybackActions.PLAY -> true
                     PlaybackActions.PAUSE -> false
@@ -574,16 +617,21 @@ class MetroManager(
 
             MessageTypes.ERROR -> {
                 val p = payload as? ErrorPayload
-                if (p?.code != "stale_track") {
+                if (p?.code == "stale_track" || p?.code == "stale_action" || p?.code == "sync_rate_limited") {
+                    addLog("INFO", "Server sync notice (${p.code}): ${p.message}")
+                } else {
                     _toastEvents.tryEmit("Error: ${p?.message ?: "Unknown error"}")
                     addLog("ERROR", "Server error (${p?.code}): ${p?.message}")
-                } else {
-                    addLog("INFO", "Server sync notice: Track already active (stale_track)")
                 }
                 if (p?.code == "invalid_session" || p?.code == "session_expired" || p?.code == "room_not_found") {
                     clearSavedSession()
                     resetRoom()
                 }
+            }
+
+            MessageTypes.SERVER_RESTARTING -> {
+                val p = payload as? ServerRestartingPayload
+                addLog("WARN", "Server restarting (${p?.reason.orEmpty().ifBlank { "update" }}), reconnecting shortly...")
             }
         }
     }
@@ -670,13 +718,18 @@ class MetroManager(
         client.send(MessageTypes.KICK_USER, KickUserPayload(userId = userId, reason = reason))
     }
 
-    fun blockAndKick(userId: String, usernameToBlock: String) {
+    fun blockUser(usernameToBlock: String) {
         val cleanName = usernameToBlock.trim().lowercase()
+        if (cleanName.isBlank()) return
         val set = _blockedUsers.value.toMutableSet()
         set.add(cleanName)
         _blockedUsers.value = set
         prefs.edit().putStringSet(KEY_BLOCKED_USERS, set).apply()
+        addLog("INFO", "Blocked user: $usernameToBlock")
+    }
 
+    fun blockAndKick(userId: String, usernameToBlock: String) {
+        blockUser(usernameToBlock)
         kickUser(userId, "Blocked by host")
         addLog("INFO", "Blocked and kicked user: $usernameToBlock")
     }
@@ -800,7 +853,8 @@ class MetroManager(
             serverTime = serverNow,
             capturedAtServerTime = serverNow,
             volume = volume,
-            queue = queue
+            queue = queue,
+            hostSequence = client.nextHostSequence(),
         )
         client.send(MessageTypes.PLAYBACK_ACTION, payload)
     }
@@ -859,6 +913,94 @@ class MetroManager(
     }
 
     // Settings modifiers
+    fun setEnabled(isEnabled: Boolean) {
+        _enabled.value = isEnabled
+        prefs.edit().putBoolean(KEY_ENABLED, isEnabled).apply()
+        if (!isEnabled && (_roomRole.value != MetroRoomRole.NONE || _pendingJoinCode.value != null)) {
+            leaveRoom()
+        }
+    }
+
+    private fun loadCustomServers(): List<MetroServerEntry> {
+        val raw = prefs.getString(KEY_CUSTOM_SERVERS, null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val url = o.optString("url").trim()
+                    if (!isAllowedMetroServerUrl(url)) continue
+                    add(
+                        MetroServerEntry(
+                            url = url,
+                            name = o.optString("name").ifBlank { "Custom Server" },
+                            location = o.optString("location").ifBlank { "Custom" },
+                            operator = o.optString("operator").ifBlank { "Custom maintainer" },
+                            isCustom = true
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistCustomServers(list: List<MetroServerEntry>) {
+        val arr = org.json.JSONArray()
+        list.forEach { s ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("url", s.url)
+                    put("name", s.name)
+                    put("location", s.location)
+                    put("operator", s.operator)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_CUSTOM_SERVERS, arr.toString()).apply()
+        _customServers.value = list
+        _servers.value = DEFAULT_SERVERS + list
+    }
+
+    fun addCustomServer(url: String): Boolean {
+        val clean = url.trim()
+        if (!isAllowedMetroServerUrl(clean)) return false
+        val existing = _servers.value.any { it.url.equals(clean, ignoreCase = true) }
+        if (!existing) {
+            val hostLabel = runCatching { java.net.URI(clean).host }.getOrNull().orEmpty().ifBlank { "Custom Server" }
+            val updated = _customServers.value + MetroServerEntry(
+                url = clean,
+                name = hostLabel,
+                location = "Custom",
+                operator = "Custom maintainer",
+                isCustom = true
+            )
+            persistCustomServers(updated)
+        }
+        setServerUrl(clean)
+        return true
+    }
+
+    fun updateCustomServerMetadata(url: String, name: String, operator: String): Boolean {
+        val cleanName = name.trim()
+        val cleanOp = operator.trim()
+        if (cleanName.isBlank() || cleanOp.isBlank()) return false
+        val current = _customServers.value
+        val idx = current.indexOfFirst { it.url.equals(url, ignoreCase = true) }
+        if (idx == -1) return false
+        val updated = current.toMutableList()
+        updated[idx] = updated[idx].copy(name = cleanName, operator = cleanOp)
+        persistCustomServers(updated)
+        return true
+    }
+
+    fun removeCustomServer(url: String) {
+        val updated = _customServers.value.filterNot { it.url.equals(url, ignoreCase = true) }
+        persistCustomServers(updated)
+        if (_serverUrl.value.equals(url, ignoreCase = true)) {
+            setServerUrl(MetroClient.DEFAULT_SERVER_URL)
+        }
+    }
+
     fun setServerUrl(url: String) {
         val clean = url.trim()
         _serverUrl.value = clean

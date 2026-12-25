@@ -124,7 +124,7 @@ fun LoginScreen(
                 return AuthData(
                     cookie = cookie,
                     visitorData = visitorData,
-                    dataSyncId = pageAuthData.dataSyncId.orEmpty().substringBefore("||"),
+                    dataSyncId = pageAuthData.dataSyncId.orEmpty().trim(),
                     authUser = pageAuthData.authUser.filter(Char::isDigit).ifBlank { "0" },
                 )
             }
@@ -234,7 +234,7 @@ fun LoginScreen(
                             return@launch
                         }
                     if (stage == LoginStage.SwitchingAccount) {
-                        val selectedDataSyncId = selectedAccount?.dataSyncId?.substringBefore("||")
+                        val selectedDataSyncId = selectedAccount?.dataSyncId?.trim()
                         finalizeLogin(
                             authData.copy(
                                 dataSyncId = selectedDataSyncId?.takeIf(String::isNotBlank) ?: authData.dataSyncId,
@@ -412,7 +412,7 @@ fun LoginScreen(
                                     loginStage = LoginStage.Authenticating
                                     return@launch
                                 }
-                            val selectedDataSyncId = account.dataSyncId.substringBefore("||")
+                            val selectedDataSyncId = account.dataSyncId.trim()
                             finalizeLogin(authData.copy(dataSyncId = selectedDataSyncId.takeIf(String::isNotBlank) ?: authData.dataSyncId))
                         }
                     },

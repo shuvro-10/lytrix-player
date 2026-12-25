@@ -619,8 +619,9 @@ fun BannerAdView(modifier: Modifier = Modifier, slot: String? = null) {
 fun PlayerViewModel.playOnlineSongWithAd(
     context: Context,
     song: com.musicplayer.lytrix.model.JioSaavnSong,
-    list: List<com.musicplayer.lytrix.model.JioSaavnSong>
-) = playOnlineSong(song, list)
+    list: List<com.musicplayer.lytrix.model.JioSaavnSong>,
+    isShuffle: Boolean = false,
+) = playOnlineSong(song, list, isShuffle)
 
 fun PlayerViewModel.playLytrixSongWithAd(
     song: com.musicplayer.lytrix.LytrixSongItem,
@@ -633,8 +634,9 @@ fun PlayerViewModel.playLytrixPlaylistWithAd(
     list: List<PlayerViewModel.YtMusicTrack>,
     index: Int,
     context: Context,
-    albumTitle: String? = null
-) = playLytrixPlaylist(list, index, context, albumTitle)
+    albumTitle: String? = null,
+    isShuffle: Boolean = false,
+) = playLytrixPlaylist(list, index, context, albumTitle, isShuffle)
 
 fun PlayerViewModel.playPodcastWithAd(
     context: Context,

@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Explicit
@@ -223,7 +224,7 @@ fun MetroAlbumScreen(
                 track = yt,
                 originalIndex = idx,
                 durationSec = durSec,
-                isExplicit = matched?.explicit == true,
+                isExplicit = matched?.explicit == true || yt.explicit,
                 cleanArtist = viewModel.cleanArtistDisplayName(yt.artist),
             )
         }
@@ -323,7 +324,7 @@ fun MetroPlaylistScreen(
                 track = yt,
                 originalIndex = idx,
                 durationSec = durSec,
-                isExplicit = matched?.explicit == true,
+                isExplicit = matched?.explicit == true || yt.explicit,
                 cleanArtist = viewModel.cleanArtistDisplayName(yt.artist),
             )
         }
@@ -412,6 +413,7 @@ fun MetroLibraryPlaylistScreen(
     onSyncSpotifyClick: (() -> Unit)? = null,
     onSyncYouTubeClick: (() -> Unit)? = null,
     onSyncSaavnClick: (() -> Unit)? = null,
+    onCopyToPlaylistClick: (() -> Unit)? = null,
     onDeleteClick: () -> Unit,
     bottomPadding: Dp = 140.dp,
 ) {
@@ -526,6 +528,16 @@ fun MetroLibraryPlaylistScreen(
                     onClick = {
                         dismiss()
                         onSyncYouTubeClick()
+                    },
+                )
+            }
+            if (onCopyToPlaylistClick != null && songs.isNotEmpty()) {
+                DropdownMenuItem(
+                    text = { Text("Copy to playlist") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
+                    onClick = {
+                        dismiss()
+                        onCopyToPlaylistClick()
                     },
                 )
             }
@@ -662,6 +674,124 @@ fun MetroSaavnCollectionScreen(
 }
 
 @Composable
+fun MetroSpotifyCollectionScreen(
+    viewModel: PlayerViewModel,
+    collectionId: String,
+    title: String,
+    subtitle: String,
+    artworkUrl: String,
+    songs: List<JioSaavnSong>,
+    isAlbum: Boolean,
+    isLoading: Boolean,
+    isSaved: Boolean,
+    isFullyDownloaded: Boolean,
+    description: String = "",
+    missingOnYouTubeCount: Int = 0,
+    onBack: () -> Unit,
+    onToggleSave: (displayImage: String) -> Unit,
+    onDownloadAll: () -> Unit,
+    onPlayTrack: (song: JioSaavnSong, list: List<JioSaavnSong>, index: Int) -> Unit,
+    onShufflePlay: (list: List<JioSaavnSong>) -> Unit,
+    onTrackMenuClick: (JioSaavnSong) -> Unit,
+    bottomPadding: Dp = 140.dp,
+) {
+    val songById = remember(songs) { songs.associateBy { it.id } }
+    val enrichedTracks = remember(songs) {
+        songs.mapIndexed { idx, s ->
+            MetroCollectionTrack(
+                track = PlayerViewModel.YtMusicTrack(
+                    id = s.id,
+                    title = s.name,
+                    artist = s.artist,
+                    thumbnailUrl = s.imageUrl,
+                ),
+                originalIndex = idx,
+                durationSec = null,
+                isExplicit = false,
+                cleanArtist = viewModel.cleanArtistDisplayName(s.artist),
+            )
+        }
+    }
+    val displayArt = artworkUrl.ifBlank { songs.firstOrNull()?.imageUrl.orEmpty() }
+    val metadataLine = remember(songs.size, isAlbum) {
+        val songLabel = when {
+            songs.isEmpty() -> null
+            songs.size == 1 -> "1 song"
+            else -> "${songs.size} songs"
+        }
+        listOfNotNull(
+            "Spotify",
+            if (isAlbum) "Album" else "Playlist",
+            songLabel,
+        ).joinToString(" • ")
+    }
+    val missingNote = remember(missingOnYouTubeCount) {
+        if (missingOnYouTubeCount > 0) {
+            if (missingOnYouTubeCount == 1) "1 song here is not on YouTube Music"
+            else "$missingOnYouTubeCount songs here are not on YouTube Music"
+        } else null
+    }
+    val fullDescription = remember(description, missingNote) {
+        listOfNotNull(
+            description.takeIf { it.isNotBlank() },
+            missingNote,
+        ).joinToString("\n").takeIf { it.isNotBlank() }
+    }
+    val shareUrl = remember(collectionId, isAlbum) {
+        val cleanId = collectionId
+            .removePrefix("spotify_album_")
+            .removePrefix("spotify_playlist_")
+            .removePrefix("spotify:album:")
+            .removePrefix("spotify:playlist:")
+        if (cleanId == "liked_songs" || cleanId.isBlank()) ""
+        else if (isAlbum) "https://open.spotify.com/album/$cleanId"
+        else "https://open.spotify.com/playlist/$cleanId"
+    }
+
+    MetroCollectionScreenCore(
+        viewModel = viewModel,
+        collectionId = "spotify_$collectionId",
+        resolvedTitle = title,
+        subtitleAuthor = subtitle.ifBlank { "Spotify" },
+        clickableArtist = null,
+        metadataLine = metadataLine,
+        artworkUrl = displayArt,
+        description = fullDescription,
+        tracks = enrichedTracks,
+        showTrackThumbnails = true,
+        otherVersions = emptyList(),
+        isLoading = isLoading,
+        isSaved = isSaved,
+        isFullyDownloaded = isFullyDownloaded,
+        shareUrl = shareUrl,
+        downloadLabel = "Download all",
+        originalSortLabel = "Original",
+        onBack = onBack,
+        onToggleSave = { onToggleSave(displayArt) },
+        onDownloadAll = onDownloadAll,
+        onNavigateToArtist = {},
+        onOpenOtherVersion = {},
+        onTrackClick = { clicked, orderedList, idx ->
+            val mapped = orderedList.mapNotNull { t ->
+                songById[t.id] ?: JioSaavnSong(t.id, t.title, t.artist, t.thumbnailUrl, "")
+            }
+            val clickedSong = songById[clicked.id] ?: mapped.getOrNull(idx) ?: return@MetroCollectionScreenCore
+            onPlayTrack(clickedSong, mapped, idx.coerceIn(0, (mapped.size - 1).coerceAtLeast(0)))
+        },
+        onShuffleOverride = { orderedList ->
+            val mapped = orderedList.mapNotNull { t ->
+                songById[t.id] ?: JioSaavnSong(t.id, t.title, t.artist, t.thumbnailUrl, "")
+            }
+            if (mapped.isNotEmpty()) onShufflePlay(mapped)
+        },
+        onTrackMenuClick = onTrackMenuClick,
+        showSaveMenuItem = collectionId != "liked_songs",
+        showShareMenuItem = shareUrl.isNotBlank(),
+        bottomPadding = bottomPadding,
+    )
+}
+
+@Composable
 private fun MetroCollectionScreenCore(
     viewModel: PlayerViewModel,
     collectionId: String,
@@ -705,8 +835,24 @@ private fun MetroCollectionScreenCore(
     val currentSong by viewModel.currentSong.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
 
-    var sort by remember(collectionId) { mutableStateOf(MetroCollectionSort.ORIGINAL) }
-    var sortDirection by remember(collectionId) { mutableStateOf(MetroSortDirection.ASCENDING) }
+    var sort by remember(collectionId) {
+        mutableStateOf(
+            runCatching {
+                val saved = context.getSharedPreferences("collection_sort_prefs", android.content.Context.MODE_PRIVATE)
+                    .getString("sort_$collectionId", null)
+                if (saved != null) MetroCollectionSort.valueOf(saved) else MetroCollectionSort.ORIGINAL
+            }.getOrDefault(MetroCollectionSort.ORIGINAL),
+        )
+    }
+    var sortDirection by remember(collectionId) {
+        mutableStateOf(
+            runCatching {
+                val saved = context.getSharedPreferences("collection_sort_prefs", android.content.Context.MODE_PRIVATE)
+                    .getString("dir_$collectionId", null)
+                if (saved != null) MetroSortDirection.valueOf(saved) else MetroSortDirection.ASCENDING
+            }.getOrDefault(MetroSortDirection.ASCENDING),
+        )
+    }
     var isSearchOpen by remember(collectionId) { mutableStateOf(false) }
     var searchQuery by remember(collectionId) { mutableStateOf("") }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -729,7 +875,8 @@ private fun MetroCollectionScreenCore(
             MetroCollectionSort.ARTIST -> tracks.sortedBy { it.cleanArtist.lowercase() }
             MetroCollectionSort.DURATION -> tracks.sortedBy { it.durationSec ?: Int.MAX_VALUE }
         }
-        if (sort != MetroCollectionSort.ORIGINAL && sortDirection == MetroSortDirection.DESCENDING) {
+        // Meld v1.0.3: Original/Spotify order also reverses cleanly when Descending is selected
+        if (sortDirection == MetroSortDirection.DESCENDING) {
             base.reversed()
         } else {
             base
@@ -873,8 +1020,16 @@ private fun MetroCollectionScreenCore(
                                         sort = sort,
                                         sortDirection = sortDirection,
                                         originalSortLabel = originalSortLabel,
-                                        onSortChange = { sort = it },
-                                        onSortDirectionChange = { sortDirection = it },
+                                        onSortChange = { next ->
+                                            sort = next
+                                            context.getSharedPreferences("collection_sort_prefs", android.content.Context.MODE_PRIVATE)
+                                                .edit().putString("sort_$collectionId", next.name).apply()
+                                        },
+                                        onSortDirectionChange = { next ->
+                                            sortDirection = next
+                                            context.getSharedPreferences("collection_sort_prefs", android.content.Context.MODE_PRIVATE)
+                                                .edit().putString("dir_$collectionId", next.name).apply()
+                                        },
                                     )
                                 }
                             }
@@ -1618,7 +1773,7 @@ private fun MetroExpressiveOrderControls(
 }
 
 @Composable
-private fun LytrixGroupedListItem(
+internal fun LytrixGroupedListItem(
     index: Int,
     count: Int,
     isCurrent: Boolean,

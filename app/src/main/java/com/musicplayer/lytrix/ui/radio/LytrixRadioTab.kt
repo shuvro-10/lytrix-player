@@ -155,6 +155,7 @@ internal fun LytrixRadioTab(
     playerViewModel: PlayerViewModel,
     onBgColor: Color,
     bottomListPadding: Dp,
+    topContentPadding: Dp = 0.dp,
     nestedScrollConnection: NestedScrollConnection,
     exploreChipsRow: @Composable () -> Unit
 ) {
@@ -271,7 +272,7 @@ internal fun LytrixRadioTab(
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(nestedScrollConnection),
-        contentPadding = PaddingValues(bottom = bottomListPadding)
+        contentPadding = PaddingValues(top = topContentPadding, bottom = bottomListPadding)
     ) {
         item(key = "explore_chips") {
             exploreChipsRow()

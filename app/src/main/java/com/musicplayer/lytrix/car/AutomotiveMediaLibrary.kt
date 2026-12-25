@@ -1070,8 +1070,16 @@ class AutomotiveMediaLibrary(
     private fun loadOnlinePlaylistSongs(playlistName: String): List<Song> {
         val sp = appContext.getSharedPreferences("online_pl_$playlistName", Context.MODE_PRIVATE)
         return sp.all.values.mapNotNull { raw ->
-            parseStoredSongJson(raw?.toString(), albumLabel = playlistName)
-        }.sortedBy { it.title.lowercase(Locale.ROOT) }
+            val rawStr = raw?.toString() ?: return@mapNotNull null
+            val song = parseStoredSongJson(rawStr, albumLabel = playlistName) ?: return@mapNotNull null
+            val orderIdx = runCatching {
+                org.json.JSONObject(rawStr).optInt("order_index", Int.MAX_VALUE)
+            }.getOrDefault(Int.MAX_VALUE)
+            orderIdx to song
+        }.sortedWith(
+            compareBy<Pair<Int, Song>> { it.first }
+                .thenBy { it.second.title.lowercase(Locale.ROOT) },
+        ).map { it.second }
     }
 
     private fun loadLikedOnlineSongs(): List<Song> {

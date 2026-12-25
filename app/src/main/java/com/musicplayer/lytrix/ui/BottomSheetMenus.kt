@@ -107,6 +107,7 @@ fun PlayerBottomSheetController(
     val pointBMs by viewModel.pointB.collectAsState()
     var showCustomCoverDialog by remember { mutableStateOf(false) }
     var showYouTubeMatchDialog by remember { mutableStateOf(false) }
+    var showSpotifyPlaylistDialog by remember { mutableStateOf(false) }
 
     val currentSongKey = song?.originalId?.takeIf { it.isNotBlank() } ?: song?.id?.toString()
     val resolvedAlbumName = resolvedSongAlbum
@@ -195,6 +196,12 @@ fun PlayerBottomSheetController(
                         showYouTubeMatchDialog = true
                     }
                 },
+                onAddToSpotifyPlaylist = if (
+                    song?.originalId?.startsWith("spotify_") == true &&
+                    com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.isLoggedIn(context)
+                ) {
+                    { showSpotifyPlaylistDialog = true }
+                } else null,
                 onViewAlbum = {
                     if (onViewAlbum != null) {
                         onViewAlbum()
@@ -265,17 +272,65 @@ fun PlayerBottomSheetController(
         )
     }
 
-    if (showYouTubeMatchDialog && song != null) {
-        val activeYtId = viewModel.getEffectiveYouTubeVideoId(context, song)
-        com.musicplayer.lytrix.ui.component.YouTubeMatchOverrideDialog(
-            song = song,
-            currentYouTubeId = activeYtId,
-            hasOverride = viewModel.hasYouTubeMatchOverride(context, song),
-            accentColor = accentColor,
-            onConfirm = { selection -> viewModel.overrideYouTubeMatch(context, song, selection) },
-            onResetOverride = { viewModel.resetYouTubeMatchOverride(context, song) },
-            onDismiss = { showYouTubeMatchDialog = false }
+    if (showSpotifyPlaylistDialog && song != null) {
+        com.musicplayer.lytrix.ui.screens.spotify.SpotifyAddToPlaylistDialog(
+            song = com.musicplayer.lytrix.model.JioSaavnSong(
+                id = song.originalId ?: song.id.toString(),
+                name = song.title,
+                artist = song.artist,
+                imageUrl = song.albumArtUriString ?: "",
+                downloadUrl = "",
+                albumName = song.album,
+            ),
+            onDismiss = { showSpotifyPlaylistDialog = false },
         )
+    }
+
+    if (showYouTubeMatchDialog && song != null) {
+        if (song.originalId?.startsWith("spotify_") == true) {
+            com.musicplayer.lytrix.ui.screens.spotify.SpotifyChooseVersionDialog(
+                song = com.musicplayer.lytrix.model.JioSaavnSong(
+                    id = song.originalId,
+                    name = song.title,
+                    artist = song.artist,
+                    imageUrl = song.albumArtUriString ?: "",
+                    downloadUrl = "",
+                    albumName = song.album,
+                ),
+                accentColor = accentColor,
+                onDismiss = { showYouTubeMatchDialog = false },
+                onVersionSelected = { selectedYtId ->
+                    if (selectedYtId != null) {
+                        viewModel.overrideYouTubeMatch(
+                            context,
+                            song,
+                            com.musicplayer.lytrix.ui.component.YouTubeMatchSelection(
+                                videoId = selectedYtId,
+                                title = song.title,
+                                artist = song.artist,
+                                thumbnailUrl = song.albumArtUriString,
+                                durationSec = (song.duration / 1000L).toInt().takeIf { it > 0 },
+                                isVideo = false,
+                                keepOriginalMetadata = true,
+                            ),
+                        )
+                    } else {
+                        viewModel.resetYouTubeMatchOverride(context, song)
+                    }
+                },
+            )
+        } else {
+            val activeYtId = viewModel.getEffectiveYouTubeVideoId(context, song)
+            com.musicplayer.lytrix.ui.component.YouTubeMatchOverrideDialog(
+                song = song,
+                currentYouTubeId = activeYtId,
+                hasOverride = viewModel.hasYouTubeMatchOverride(context, song),
+                accentColor = accentColor,
+                onConfirm = { selection -> viewModel.overrideYouTubeMatch(context, song, selection) },
+                onResetOverride = { viewModel.resetYouTubeMatchOverride(context, song) },
+                onDismiss = { showYouTubeMatchDialog = false }
+            )
+        }
     }
 }
 
@@ -393,6 +448,7 @@ fun MainMenuSheet(
     onOpenComments: () -> Unit = {},
     onChangeCoverArt: () -> Unit = {},
     onChangeYouTubeMatch: () -> Unit = {},
+    onAddToSpotifyPlaylist: (() -> Unit)? = null,
     onViewAlbum: () -> Unit = {},
     resolvedAlbumName: String? = null,
     sleepTimerSubtitle: String? = null,
@@ -403,7 +459,7 @@ fun MainMenuSheet(
         OnlineSongMenu(
             context, song, onNavigate, onDismiss, onPowerSavingMode, onNavigateToArtist, onPlayOnline, onNavigateToListenTogether,
             isPinnedToSpeedDial, onPinToSpeedDial, onNotInterested, onOpenComments, onChangeCoverArt, onChangeYouTubeMatch,
-            onViewAlbum, resolvedAlbumName, sleepTimerSubtitle
+            onAddToSpotifyPlaylist, onViewAlbum, resolvedAlbumName, sleepTimerSubtitle
         )
     } else {
         LocalSongMenu(context, song, onNavigate, onDismiss, onHideSong, onDeleteSong, onPowerSavingMode, onShareSong, onChangeCoverArt, sleepTimerSubtitle)
@@ -426,6 +482,7 @@ fun OnlineSongMenu(
     onOpenComments: () -> Unit = {},
     onChangeCoverArt: () -> Unit = {},
     onChangeYouTubeMatch: () -> Unit = {},
+    onAddToSpotifyPlaylist: (() -> Unit)? = null,
     onViewAlbum: () -> Unit = {},
     resolvedAlbumName: String? = null,
     sleepTimerSubtitle: String? = null,
@@ -646,7 +703,8 @@ fun OnlineSongMenu(
                     }
 
                     if (!isJioSaavn && !isPodcast && (song?.filePath == "ONLINE_LYTRIX" || song?.filePath == "ONLINE")) {
-                        if (song?.filePath == "ONLINE_LYTRIX") {
+                        val isSpTrack = song?.originalId?.startsWith("spotify_") == true
+                        if (song?.filePath == "ONLINE_LYTRIX" && !isSpTrack) {
                             MeldMenuItem(
                                 icon = if (isPinnedToSpeedDial) androidx.compose.material.icons.Icons.Default.Close else androidx.compose.material.icons.Icons.Default.PushPin,
                                 title = if (isPinnedToSpeedDial) "Unpin from Speed Dial" else "Pin to Speed Dial",
@@ -656,13 +714,15 @@ fun OnlineSongMenu(
                                 onDismiss()
                             }
                         }
-                        MeldMenuItem(
-                            icon = TablerIcons.EyeOff,
-                            title = "Not interested",
-                            subtitle = "Remove from recommendations"
-                        ) {
-                            onNotInterested()
-                            onDismiss()
+                        if (!isSpTrack) {
+                            MeldMenuItem(
+                                icon = TablerIcons.EyeOff,
+                                title = "Not interested",
+                                subtitle = "Remove from recommendations"
+                            ) {
+                                onNotInterested()
+                                onDismiss()
+                            }
                         }
                     }
                 }
@@ -691,10 +751,22 @@ fun OnlineSongMenu(
         }
 
         if (!isDownloadedLocally && !isRadioStream && !isPodcast && !isJioSaavn) {
+            val isSpotifyTrack = song?.originalId?.startsWith("spotify_") == true
             item {
                 MeldMenuGroup {
                     MeldMenuItem(icon = TablerIcons.Message, title = "Comments", subtitle = "Read YouTube comments & replies") { onOpenComments() }
-                    MeldMenuItem(icon = TablerIcons.ArrowsRightLeft, title = "Change YouTube Match", subtitle = "Switch audio or video version") { onChangeYouTubeMatch() }
+                    MeldMenuItem(
+                        icon = TablerIcons.ArrowsRightLeft,
+                        title = if (isSpotifyTrack) "Choose YouTube version" else "Change YouTube Match",
+                        subtitle = "Switch audio or video version",
+                    ) { onChangeYouTubeMatch() }
+                    if (onAddToSpotifyPlaylist != null) {
+                        MeldMenuItem(
+                            icon = TablerIcons.Playlist,
+                            title = "Add to Spotify playlists",
+                            subtitle = "Save track directly to a Spotify playlist",
+                        ) { onAddToSpotifyPlaylist() }
+                    }
                     MeldMenuItem(icon = TablerIcons.Photo, title = "Custom Cover Art", subtitle = "Set cover from gallery or URL") { onChangeCoverArt() }
                     MeldMenuItem(icon = TablerIcons.Settings, title = "Video Quality") { onNavigate(BottomSheetType.VIDEO_QUALITY) }
                 }
@@ -867,7 +939,7 @@ private fun formatCountShort(count: Long): String = when {
 fun MeldDetailsScreen(
     song: com.musicplayer.lytrix.model.Song,
     accentColor: Color,
-    onOpenComments: () -> Unit = {},
+    onOpenComments: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -884,17 +956,42 @@ fun MeldDetailsScreen(
                      song.album?.contains("librivox", ignoreCase = true) == true
     val isApple = song.albumArtUriString?.contains("mzstatic", ignoreCase = true) == true ||
                   song.album?.contains("apple", ignoreCase = true) == true
-    val isYtSong = (isOnline && !isJioSaavn && !isLibriVox && !isApple) || (song.originalId?.length == 11)
+    val isSpotifyTrack = song.originalId?.startsWith("spotify_") == true ||
+        song.albumArtUriString?.contains("scdn.co", ignoreCase = true) == true
+    val initialResolvedYtId = runCatching {
+        android.net.Uri.parse(song.uriString).getQueryParameter("v")
+    }.getOrNull()?.takeIf { it.isNotBlank() && !it.startsWith("spotify_") }
+        ?: song.originalId?.takeIf { !it.startsWith("spotify_") && it.length == 11 }
+        ?: com.musicplayer.lytrix.spotify.SpotifyTrackResolver.getCurrentMatchId(context, song.originalId.orEmpty())
+    val isYtSong = ((isOnline && !isJioSaavn && !isLibriVox && !isApple) || (initialResolvedYtId != null))
 
     val sourcePlatformName = when {
         isRadioStream -> "Live Radio"
         isJioSaavn -> "JioSaavn"
         isLibriVox -> "LibriVox Classics"
         isApple -> "Apple Podcasts"
+        isSpotifyTrack -> "Spotify"
         isYtSong && isPodcast -> "YouTube Podcasts"
         isYtSong && isAudiobook -> "YouTube Audiobooks"
         isYtSong -> "YouTube Music"
         else -> if (isOnline) "Online Stream" else "Local Storage"
+    }
+
+    val rawMediaId = song.originalId ?: song.id.toString()
+    val cleanSpotifyTrackId = remember(rawMediaId, isSpotifyTrack) {
+        if (isSpotifyTrack) rawMediaId.removePrefix("spotify_").removePrefix("spotify:track:").trim() else ""
+    }
+    var resolvedYtId by remember(song) { mutableStateOf(initialResolvedYtId.orEmpty()) }
+    var resolvedAlbumText by remember(song) {
+        mutableStateOf(
+            song.album?.takeIf {
+                it.isNotBlank() && !it.equals("Unknown Album", ignoreCase = true) && !it.equals("Spotify", ignoreCase = true)
+            } ?: if (isSpotifyTrack) {
+                com.musicplayer.lytrix.spotify.SpotifyRepository.getCachedTrackAlbum(rawMediaId, context)?.second.orEmpty()
+            } else {
+                ""
+            },
+        )
     }
 
     var viewsText by remember { mutableStateOf("Loading...") }
@@ -914,7 +1011,7 @@ fun MeldDetailsScreen(
     LaunchedEffect(song) {
         val file = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(
             context,
-            song.originalId ?: song.id.toString(),
+            rawMediaId,
             song.title
         )
 
@@ -933,11 +1030,31 @@ fun MeldDetailsScreen(
             durationText = "Unknown"
         }
 
-        if (isYtSong && !isRadioStream) {
+        if (isSpotifyTrack) {
+            withContext(Dispatchers.IO) {
+                if (resolvedAlbumText.isBlank()) {
+                    com.musicplayer.lytrix.spotify.SpotifyRepository.fetchTrackAlbumInfo(context, rawMediaId)?.second?.let { alb ->
+                        if (alb.isNotBlank()) resolvedAlbumText = alb
+                    }
+                }
+                if (resolvedYtId.isBlank()) {
+                    val fetchedYtId = com.musicplayer.lytrix.spotify.SpotifyTrackResolver.resolveToYouTubeId(
+                        context = context,
+                        title = song.title,
+                        artist = song.artist,
+                        spotifyTrackId = rawMediaId,
+                    )
+                    if (fetchedYtId.isNotBlank() && !fetchedYtId.startsWith("spotify_")) {
+                        resolvedYtId = fetchedYtId
+                    }
+                }
+            }
+        }
+
+        if ((isYtSong || isSpotifyTrack) && !isRadioStream && resolvedYtId.isNotBlank()) {
             withContext(Dispatchers.IO) {
                 try {
-                    val id = song.originalId ?: song.id.toString()
-                    val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$id")
+                    val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$resolvedYtId")
                     extractor.fetchPage()
 
                     viewsText = try { extractor.viewCount.takeIf { it > 0 }?.let { formatCountShort(it) } ?: "N/A" } catch (e: Exception) { "N/A" }
@@ -1032,6 +1149,11 @@ fun MeldDetailsScreen(
                     viewsText = "Unavailable"; uploadDateText = "Unavailable"; descriptionText = "Error loading description."
                 }
             }
+        } else {
+            viewsText = "N/A"
+            likesText = "N/A"
+            uploadDateText = "Unknown"
+            descriptionText = if (isSpotifyTrack) "Not matched on YouTube Music." else "No description available."
         }
     }
 
@@ -1076,17 +1198,20 @@ fun MeldDetailsScreen(
                     }
                     MeldMenuItem(icon = TablerIcons.User, title = artistLabel, subtitle = song.artist) { copyToClipboard(song.artist) }
 
-                    if (!song.album.isNullOrBlank() && song.album != "Unknown Album") {
+                    val displayedAlbum = resolvedAlbumText.ifBlank {
+                        song.album?.takeIf { it.isNotBlank() && it != "Unknown Album" }.orEmpty()
+                    }
+                    if (displayedAlbum.isNotBlank()) {
                         val albumLabel = when {
                             isRadioStream -> "Stream quality"
                             isAudiobook -> "Audiobook"
                             isPodcast -> "Podcast show"
                             else -> "Album"
                         }
-                        MeldMenuItem(icon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Album, title = albumLabel, subtitle = song.album) { copyToClipboard(song.album) }
+                        MeldMenuItem(icon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Album, title = albumLabel, subtitle = displayedAlbum) { copyToClipboard(displayedAlbum) }
                     }
 
-                    MeldMenuItem(icon = TablerIcons.Bookmark, title = "Media id", subtitle = song.originalId ?: song.id.toString()) { copyToClipboard(song.originalId ?: song.id.toString()) }
+                    MeldMenuItem(icon = TablerIcons.Bookmark, title = "Media id", subtitle = rawMediaId) { copyToClipboard(rawMediaId) }
                 }
             }
 
@@ -1094,14 +1219,30 @@ fun MeldDetailsScreen(
                 Text("Information", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.padding(bottom = 8.dp, start = 4.dp))
                 MeldMenuGroup {
                     MeldMenuItem(icon = TablerIcons.Clock, title = "Duration", subtitle = durationText) { copyToClipboard(durationText) }
-                    val pathOrUrl = if (isRadioStream) song.uriString.ifBlank { song.filePath.orEmpty() } else (song.filePath ?: song.uriString)
-                    MeldMenuItem(icon = TablerIcons.File, title = if (isRadioStream) "Stream URL" else "File Path / URL", subtitle = pathOrUrl) { copyToClipboard(pathOrUrl) }
+                    if (isSpotifyTrack && cleanSpotifyTrackId.isNotBlank()) {
+                        val spUrl = "https://open.spotify.com/track/$cleanSpotifyTrackId"
+                        MeldMenuItem(icon = TablerIcons.File, title = "Spotify URL", subtitle = spUrl) { copyToClipboard(spUrl) }
+                    }
+                    val pathOrUrl = when {
+                        isRadioStream -> song.uriString.ifBlank { song.filePath.orEmpty() }
+                        isSpotifyTrack && resolvedYtId.isNotBlank() -> "https://music.youtube.com/watch?v=$resolvedYtId"
+                        else -> (song.filePath ?: song.uriString).ifBlank { "Online Stream" }
+                    }
+                    MeldMenuItem(
+                        icon = TablerIcons.File,
+                        title = when {
+                            isRadioStream -> "Stream URL"
+                            isSpotifyTrack -> "Matched YouTube URL"
+                            else -> "File Path / URL"
+                        },
+                        subtitle = pathOrUrl,
+                    ) { copyToClipboard(pathOrUrl) }
 
-                    if ((isYtSong || isJioSaavn) && !isRadioStream) {
+                    if ((isYtSong || isJioSaavn || isSpotifyTrack) && !isRadioStream) {
                         if (viewsText != "N/A" && viewsText != "Unavailable") {
                             MeldMenuItem(icon = TablerIcons.Eye, title = "Views / Plays", subtitle = viewsText) { copyToClipboard(viewsText) }
                         }
-                        if (isYtSong && likesText != "N/A" && likesText != "Unavailable") {
+                        if ((isYtSong || isSpotifyTrack) && likesText != "N/A" && likesText != "Unavailable") {
                             MeldMenuItem(icon = TablerIcons.ThumbUp, title = "Likes", subtitle = likesText) { copyToClipboard(likesText) }
                         }
                         if (uploadDateText != "Unknown" && uploadDateText != "Unavailable") {
@@ -1135,7 +1276,7 @@ fun MeldDetailsScreen(
                         }
                     }
                 }
-                if (isYtSong && !isPodOrAb) {
+                if ((isYtSong || isSpotifyTrack) && !isPodOrAb && resolvedYtId.isNotBlank() && onOpenComments != null) {
                     item {
                         MeldMenuGroup {
                             MeldMenuItem(
@@ -1229,7 +1370,14 @@ fun shareOnlineSong(context: android.content.Context, song: com.musicplayer.lytr
             fetchedUrl.isNotBlank() -> "🎧 Listen to ${song.title} by ${song.artist}:\n$fetchedUrl"
             isPodcast -> "🎧 Listen to the podcast: ${song.title} by ${song.artist}"
             isJioSaavn -> "🎵 Listen to ${song.title} by ${song.artist}!"
-            else -> "https://music.youtube.com/watch?v=${song.originalId ?: song.id}"
+            else -> {
+                val realYtId = song.uriString.takeIf { it.contains("youtube.com") || it.contains("youtu.be") }
+                    ?.let { android.net.Uri.parse(it).getQueryParameter("v") }
+                    ?.takeIf { it.isNotBlank() && !it.startsWith("spotify_") }
+                    ?: song.originalId?.takeIf { !it.startsWith("spotify_") }
+                    ?: song.id.toString()
+                "https://music.youtube.com/watch?v=$realYtId"
+            }
         }
 
         withContext(Dispatchers.Main) {

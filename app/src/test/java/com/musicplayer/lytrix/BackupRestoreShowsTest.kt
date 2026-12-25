@@ -145,4 +145,52 @@ class BackupRestoreShowsTest {
 
         println("✅ BACKUP & RESTORE UNIT TEST PASSED 100% CLEANLY!")
     }
+
+    @Test
+    fun backupAndMerge_excludeSpotifyLikedSongsAndSpotifyAlbums() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val likedPrefs = context.getSharedPreferences("online_liked_songs", Context.MODE_PRIVATE)
+        likedPrefs.edit()
+            .putStringSet("liked_ids", setOf("yt_abc123", "spotify_trk999"))
+            .putString("song_data_yt_abc123", "{\"id\":\"yt_abc123\",\"name\":\"YT Song\"}")
+            .putString("song_data_spotify_trk999", "{\"id\":\"spotify_trk999\",\"name\":\"SP Song\"}")
+            .commit()
+
+        val albMeta = context.getSharedPreferences("online_albums_meta", Context.MODE_PRIVATE)
+        albMeta.edit().putStringSet("names", setOf("YT Album", "SP Album")).commit()
+        context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit()
+            .putString("YT Album", "YouTube")
+            .putString("SP Album", "Spotify")
+            .commit()
+        context.getSharedPreferences("online_album_YT Album", Context.MODE_PRIVATE).edit()
+            .putString("yt_1", "{\"id\":\"yt_1\",\"name\":\"Track 1\"}").commit()
+        context.getSharedPreferences("online_album_SP Album", Context.MODE_PRIVATE).edit()
+            .putString("spotify_1", "{\"id\":\"spotify_1\",\"name\":\"Track S\"}").commit()
+
+        val generated = generateBackupData(context, includeRoom = false)
+        val genLiked = generated.getJSONObject("online_liked_songs").getJSONArray("liked_ids")
+        assertEquals(1, genLiked.length())
+        assertEquals("yt_abc123", genLiked.getString(0))
+        assertFalse(generated.getJSONObject("online_liked_songs").has("song_data_spotify_trk999"))
+
+        val genAlbums = generated.getJSONObject("online_albums_meta").getJSONArray("names")
+        assertEquals(1, genAlbums.length())
+        assertEquals("YT Album", genAlbums.getString(0))
+        assertFalse(generated.getJSONObject("online_albums_data").has("SP Album"))
+
+        // Also ensure legacy cloud payloads containing spotify_ entries are stripped by mergeBackupData
+        val legacyCloud = org.json.JSONObject(generated.toString()).apply {
+            getJSONObject("online_liked_songs").getJSONArray("liked_ids").put("spotify_legacy1")
+            getJSONObject("online_liked_songs").put("song_data_spotify_legacy1", "{\"id\":\"spotify_legacy1\"}")
+            getJSONObject("playlist_source").put("Legacy SP Album", "Spotify")
+            getJSONObject("online_albums_meta").getJSONArray("names").put("Legacy SP Album")
+        }
+        val merged = com.musicplayer.lytrix.ui.mergeBackupData(generated, legacyCloud)
+        val mergedLiked = merged.getJSONObject("online_liked_songs").getJSONArray("liked_ids")
+        assertEquals(1, mergedLiked.length())
+        assertEquals("yt_abc123", mergedLiked.getString(0))
+        val mergedAlbums = merged.getJSONObject("online_albums_meta").getJSONArray("names")
+        assertEquals(1, mergedAlbums.length())
+        assertEquals("YT Album", mergedAlbums.getString(0))
+    }
 }

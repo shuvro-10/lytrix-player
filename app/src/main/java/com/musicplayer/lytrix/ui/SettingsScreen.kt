@@ -111,6 +111,7 @@ fun SettingsNavGraph(
     onNavigateBack: () -> Unit,
     onNavigateToOnlineSettings: () -> Unit = {},
     onNavigateToLogin: () -> Unit = {},
+    onNavigateToSwitchChannel: () -> Unit = {},
     onNavigateToAiSettings: () -> Unit = {},
     onNavigateToPrivacySettings: () -> Unit = {},
     onNavigateToSpotifyLogin: () -> Unit = {},
@@ -146,6 +147,7 @@ fun SettingsNavGraph(
                 onNavigateToPrivacySettings = onNavigateToPrivacySettings,
                 onNavigateToSpotifyLogin = onNavigateToSpotifyLogin,
                 onNavigateToArtworkSettings = onNavigateToArtworkSettings,
+                onSwitchChannel = onNavigateToSwitchChannel,
             )
         }
         composable("settings_spotify") {
@@ -2558,6 +2560,35 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
     }
 }
 
+internal fun shouldExcludeRawEntryFromBackup(rawJson: String): Boolean {
+    if (rawJson.isBlank()) return false
+    return runCatching {
+        val obj = JSONObject(rawJson)
+        obj.optBoolean("isYtmSync", false) && !obj.optBoolean("wasSavedLocally", false)
+    }.getOrDefault(false)
+}
+
+internal fun normalizeBackupRawEntry(rawJson: String): String {
+    if (rawJson.isBlank()) return rawJson
+    return runCatching {
+        val obj = JSONObject(rawJson)
+        if (!obj.has("isYtmSync") && !obj.has("wasSavedLocally")) {
+            rawJson
+        } else {
+            obj.remove("isYtmSync")
+            obj.remove("wasSavedLocally")
+            obj.toString()
+        }
+    }.getOrDefault(rawJson)
+}
+
+internal fun isRemoteOnlyCollectionSource(source: String?): Boolean {
+    val value = source?.trim().orEmpty()
+    if (value.isEmpty()) return false
+    return value.equals("Spotify", ignoreCase = true) ||
+        value.contains("YouTube Sync", ignoreCase = true)
+}
+
 suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): JSONObject {
     return withContext(Dispatchers.IO) {
         val backupObj = JSONObject()
@@ -2590,14 +2621,19 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
         playtimePrefs.all.forEach { (k, v) -> playtimeObj.put(k, v.toString()) }
         backupObj.put("detailed_playtime", playtimeObj)
 
-        // Liked Songs - FULL RAW (fix)
+        // Liked Songs - FULL RAW (exclude Spotify & remote-only YTM sync tracks; preserve pre-login local saves)
         val likedSongsPrefs = context.getSharedPreferences("online_liked_songs", Context.MODE_PRIVATE)
-        val likedIds = likedSongsPrefs.getStringSet("liked_ids", emptySet()) ?: emptySet()
-        val likedSongsObj = JSONObject()
-        likedSongsObj.put("liked_ids", JSONArray(likedIds.toList()))
-        likedIds.forEach { id ->
+        val rawLikedIds = likedSongsPrefs.getStringSet("liked_ids", emptySet()) ?: emptySet()
+        val exportableLikedIds = rawLikedIds.filterNot { id ->
+            if (id.startsWith("spotify_")) return@filterNot true
             val raw = likedSongsPrefs.getString("song_data_$id", "") ?: ""
-            if(raw.isNotEmpty()) likedSongsObj.put("song_data_$id", raw)
+            shouldExcludeRawEntryFromBackup(raw)
+        }
+        val likedSongsObj = JSONObject()
+        likedSongsObj.put("liked_ids", JSONArray(exportableLikedIds))
+        exportableLikedIds.forEach { id ->
+            val raw = likedSongsPrefs.getString("song_data_$id", "") ?: ""
+            if (raw.isNotEmpty()) likedSongsObj.put("song_data_$id", normalizeBackupRawEntry(raw))
         }
         backupObj.put("online_liked_songs", likedSongsObj)
 
@@ -2643,20 +2679,19 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
             val sp = context.getSharedPreferences(name, Context.MODE_PRIVATE)
             val obj = JSONObject()
             sp.all.forEach { (k, v) ->
-                // Skip Spotify playlist metadata (Spotify syncs live from its own servers)
-                val isSpotify = sourcePrefs.getString(k, "").equals("Spotify", ignoreCase = true)
-                if (!isSpotify) {
+                // Skip Spotify & remote-only YouTube Sync collections (sync live from remote servers)
+                if (!isRemoteOnlyCollectionSource(sourcePrefs.getString(k, ""))) {
                     if (v is Long) obj.put(k, v) else obj.put(k, v.toString())
                 }
             }
             backupObj.put(name, obj)
         }
 
-        // Playlists - FULL RAW (skip Spotify playlists so Firebase backup remains compact & avoids duplicates)
+        // Playlists - FULL RAW (skip Spotify & remote-only YouTube Sync collections; keep pre-login & Custom)
         val plMetaPrefs = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
         val allPlNames = plMetaPrefs.getStringSet("names", emptySet()) ?: emptySet()
-        val plNames = allPlNames.filter { name ->
-            !sourcePrefs.getString(name, "").equals("Spotify", ignoreCase = true)
+        val plNames = allPlNames.filterNot { name ->
+            isRemoteOnlyCollectionSource(sourcePrefs.getString(name, ""))
         }
         backupObj.put("online_playlists_meta", JSONObject().apply { put("names", JSONArray(plNames)) })
         val plDataObj = JSONObject()
@@ -2668,10 +2703,13 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
         }
         backupObj.put("online_playlists_data", plDataObj)
 
-        // Albums, Artists
+        // Albums (skip Spotify & remote-only YouTube Sync albums; keep pre-login local saves)
         val alMetaPrefs = context.getSharedPreferences("online_albums_meta", Context.MODE_PRIVATE)
-        val alNames = alMetaPrefs.getStringSet("names", emptySet()) ?: emptySet()
-        backupObj.put("online_albums_meta", JSONObject().apply { put("names", JSONArray(alNames.toList())) })
+        val allAlNames = alMetaPrefs.getStringSet("names", emptySet()) ?: emptySet()
+        val alNames = allAlNames.filterNot { name ->
+            isRemoteOnlyCollectionSource(sourcePrefs.getString(name, ""))
+        }
+        backupObj.put("online_albums_meta", JSONObject().apply { put("names", JSONArray(alNames)) })
         val alDataObj = JSONObject()
         alNames.forEach { name ->
             val sp = context.getSharedPreferences("online_album_$name", Context.MODE_PRIVATE)
@@ -2681,12 +2719,21 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
         }
         backupObj.put("online_albums_data", alDataObj)
 
-        // 🔥 YT Podcasts ব্যাকআপ (New episodes ও Continue Listening বাদ দিয়ে আসল শোজ ও Episodes for later)
+        // 🔥 YT Podcasts ব্যাকআপ (New episodes, Continue Listening, এবং remote-only YouTube Sync বাদ দিয়ে আসল শোজ ও Episodes for later)
         val pcMetaPrefs = context.getSharedPreferences("online_podcasts_meta", Context.MODE_PRIVATE)
         val pcNames = (pcMetaPrefs.getStringSet("names", emptySet()) ?: emptySet())
-            .filter { it.trim().lowercase() !in setOf("new episodes", "continue listening") }
+            .filter { name ->
+                name.trim().lowercase() !in setOf("new episodes", "continue listening") &&
+                    !isRemoteOnlyCollectionSource(sourcePrefs.getString(name, ""))
+            }
         val pcMetaObj = JSONObject().apply { 
             put("names", JSONArray(pcNames.toList()))
+            val countsObj = JSONObject()
+            pcNames.forEach { name ->
+                val count = pcMetaPrefs.getInt("count_$name", 0)
+                if (count > 0) countsObj.put(name, count)
+            }
+            if (countsObj.length() > 0) put("counts", countsObj)
             val laterEpisodes = pcMetaPrefs.getStringSet("episodes_for_later_ids", emptySet()) ?: emptySet()
             if (laterEpisodes.isNotEmpty()) put("episodes_for_later_ids", JSONArray(laterEpisodes.toList()))
         }
@@ -2709,11 +2756,14 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
 
         val podChanPrefs = context.getSharedPreferences("subscribed_podcast_channels_prefs", Context.MODE_PRIVATE)
         val podChanObj = JSONObject()
-        val podChanIds = podChanPrefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()
-        podChanObj.put("subscribed_ids", JSONArray(podChanIds.toList()))
+        val podChanIds = (podChanPrefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()).filterNot { id ->
+            val raw = podChanPrefs.getString("channel_data_$id", "") ?: ""
+            shouldExcludeRawEntryFromBackup(raw)
+        }
+        podChanObj.put("subscribed_ids", JSONArray(podChanIds))
         podChanIds.forEach { id ->
             val raw = podChanPrefs.getString("channel_data_$id", "") ?: ""
-            if (raw.isNotEmpty()) podChanObj.put("channel_data_$id", raw)
+            if (raw.isNotEmpty()) podChanObj.put("channel_data_$id", normalizeBackupRawEntry(raw))
         }
         backupObj.put("subscribed_podcast_channels_prefs", podChanObj)
 
@@ -2757,11 +2807,14 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
 
         val artistPrefs = context.getSharedPreferences("subscribed_artists_prefs", Context.MODE_PRIVATE)
         val artistObj = JSONObject()
-        val artistIds = artistPrefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()
-        artistObj.put("subscribed_ids", JSONArray(artistIds.toList()))
+        val artistIds = (artistPrefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()).filterNot { id ->
+            val raw = artistPrefs.getString("artist_data_$id", "") ?: ""
+            shouldExcludeRawEntryFromBackup(raw)
+        }
+        artistObj.put("subscribed_ids", JSONArray(artistIds))
         artistIds.forEach { id ->
             val raw = artistPrefs.getString("artist_data_$id", "") ?: ""
-            if (raw.isNotEmpty()) artistObj.put("artist_data_$id", raw)
+            if (raw.isNotEmpty()) artistObj.put("artist_data_$id", normalizeBackupRawEntry(raw))
         }
         backupObj.put("subscribed_artists_prefs", artistObj)
 
@@ -2858,24 +2911,67 @@ suspend fun restoreBackupData(context: Context, backupData: JSONObject, restoreR
                 }
             }
 
-            if (backupData.has("playlist_covers")) { val o = backupData.getJSONObject("playlist_covers"); val ed = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.optString(k)) }; ed.commit() }
-            if (backupData.has("playlist_ids")) { val o = backupData.getJSONObject("playlist_ids"); val ed = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.optString(k)) }; ed.commit() }
-            if (backupData.has("playlist_time")) { val o = backupData.getJSONObject("playlist_time"); val ed = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putLong(k, o.optLong(k)) }; ed.commit() }
-            if (backupData.has("playlist_source")) { val o = backupData.getJSONObject("playlist_source"); val ed = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.optString(k)) }; ed.commit() }
+            val isYtmLoggedIn = com.musicplayer.lytrix.innertube.YouTube.hasLoginCookie()
+            val liveSourcePrefsSnapshot = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
+            val liveYtmCollectionNames = if (isYtmLoggedIn) {
+                liveSourcePrefsSnapshot.all
+                    .filterValues { (it as? String)?.contains("YouTube Sync", ignoreCase = true) == true }
+                    .keys
+                    .toSet()
+            } else {
+                emptySet()
+            }
+            val preserveLiveMap = { prefName: String ->
+                if (liveYtmCollectionNames.isEmpty()) emptyMap()
+                else {
+                    val sp = context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
+                    liveYtmCollectionNames.mapNotNull { k -> sp.all[k]?.let { k to it } }.toMap()
+                }
+            }
+            val preservedCovers = preserveLiveMap("playlist_covers")
+            val preservedIds = preserveLiveMap("playlist_ids")
+            val preservedTimes = preserveLiveMap("playlist_time")
+            val preservedSources = preserveLiveMap("playlist_source")
+
+            if (backupData.has("playlist_covers")) { val o = backupData.getJSONObject("playlist_covers"); val ed = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.optString(k)) }; preservedCovers.forEach { (k, v) -> if (v is String) ed.putString(k, v) }; ed.commit() }
+            if (backupData.has("playlist_ids")) { val o = backupData.getJSONObject("playlist_ids"); val ed = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.optString(k)) }; preservedIds.forEach { (k, v) -> if (v is String) ed.putString(k, v) }; ed.commit() }
+            if (backupData.has("playlist_time")) { val o = backupData.getJSONObject("playlist_time"); val ed = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putLong(k, o.optLong(k)) }; preservedTimes.forEach { (k, v) -> if (v is Long) ed.putLong(k, v) }; ed.commit() }
+            if (backupData.has("playlist_source")) { val o = backupData.getJSONObject("playlist_source"); val ed = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> if (!isRemoteOnlyCollectionSource(o.optString(k))) ed.putString(k, o.optString(k)) }; preservedSources.forEach { (k, v) -> if (v is String) ed.putString(k, v) }; ed.commit() }
 
             if (backupData.has("detailed_playtime")) { val o = backupData.getJSONObject("detailed_playtime"); val ed = context.getSharedPreferences("detailed_playtime", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> try{ ed.putLong(k, o.getString(k).toLong()) }catch(_:Exception){} }; ed.commit() }
 
             if (backupData.has("online_liked_songs")) {
                 val o = backupData.getJSONObject("online_liked_songs")
                 val prefs = context.getSharedPreferences("online_liked_songs", Context.MODE_PRIVATE)
+                val preservedSpotifyIds = if (com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.isLoggedIn(context)) {
+                    (prefs.getStringSet("liked_ids", emptySet()) ?: emptySet()).filter { it.startsWith("spotify_") }
+                } else emptyList()
+                val preservedYtmSyncIds = if (isYtmLoggedIn) {
+                    (prefs.getStringSet("liked_ids", emptySet()) ?: emptySet()).filter { id ->
+                        val raw = prefs.getString("song_data_$id", "") ?: ""
+                        shouldExcludeRawEntryFromBackup(raw)
+                    }
+                } else emptyList()
+                val preservedLiveIds = (preservedSpotifyIds + preservedYtmSyncIds).distinct()
+                val preservedLiveData = preservedLiveIds.associateWith { id -> prefs.getString("song_data_$id", "") ?: "" }
                 val ed = prefs.edit()
                 ed.clear()
+                val set = mutableSetOf<String>()
                 if (o.has("liked_ids")) {
-                    val arr = o.getJSONArray("liked_ids"); val set = mutableSetOf<String>()
-                    for (i in 0 until arr.length()) set.add(arr.getString(i))
-                    set.forEach { id -> if (o.has("song_data_$id")) ed.putString("song_data_$id", o.getString("song_data_$id")) }
-                    ed.putStringSet("liked_ids", set)
+                    val arr = o.getJSONArray("liked_ids")
+                    for (i in 0 until arr.length()) {
+                        val id = arr.getString(i)
+                        val raw = o.optString("song_data_$id", "")
+                        if (!id.startsWith("spotify_") && !shouldExcludeRawEntryFromBackup(raw)) set.add(id)
+                    }
+                    set.forEach { id -> if (o.has("song_data_$id")) ed.putString("song_data_$id", normalizeBackupRawEntry(o.getString("song_data_$id"))) }
                 }
+                preservedLiveIds.forEach { id ->
+                    set.add(id)
+                    val raw = preservedLiveData[id].orEmpty()
+                    if (raw.isNotEmpty()) ed.putString("song_data_$id", raw)
+                }
+                ed.putStringSet("liked_ids", set)
                 ed.commit()
             }
             if (backupData.has("online_liked_podcasts")) { val o = backupData.getJSONObject("online_liked_podcasts"); val ed = context.getSharedPreferences("online_liked_podcasts", Context.MODE_PRIVATE).edit(); ed.clear(); if (o.has("liked_ids")) { val arr = o.getJSONArray("liked_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("liked_ids", set); set.forEach { id -> val v = o.optString("podcast_data_$id").ifBlank { o.optString("song_data_$id") }; if (v.isNotBlank()) ed.putString("podcast_data_$id", v) } }; ed.commit() }
@@ -2884,41 +2980,57 @@ suspend fun restoreBackupData(context: Context, backupData: JSONObject, restoreR
             if (backupData.has("downloaded_meta")) { val o = backupData.getJSONObject("downloaded_meta"); val ed = context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.getString(k)) }; ed.commit() }
             if (backupData.has("downloaded_audiobooks_meta")) { val o = backupData.getJSONObject("downloaded_audiobooks_meta"); val ed = context.getSharedPreferences("downloaded_audiobooks_meta", Context.MODE_PRIVATE).edit(); ed.clear(); o.keys().forEach { k -> ed.putString(k, o.getString(k)) }; ed.commit() }
 
-            if (backupData.has("online_playlists_meta")) {
-                val meta = backupData.getJSONObject("online_playlists_meta")
-                val srcObj = if (backupData.has("playlist_source")) backupData.getJSONObject("playlist_source") else null
-                val edMeta = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE).edit()
-                edMeta.clear()
-                if (meta.has("names")) {
-                    val arr = meta.getJSONArray("names")
+            val restoreCollectionFamily = { metaPrefName: String, metaJsonKey: String, dataJsonKey: String, songPrefPrefix: String ->
+                if (backupData.has(metaJsonKey)) {
+                    val meta = backupData.getJSONObject(metaJsonKey)
+                    val srcObj = if (backupData.has("playlist_source")) backupData.getJSONObject("playlist_source") else null
+                    val existingMetaPrefs = context.getSharedPreferences(metaPrefName, Context.MODE_PRIVATE)
+                    val liveNames = if (liveYtmCollectionNames.isEmpty()) emptyList() else {
+                        (existingMetaPrefs.getStringSet("names", emptySet()) ?: emptySet()).filter { it in liveYtmCollectionNames }
+                    }
+                    val liveCounts = liveNames.associateWith { existingMetaPrefs.getInt("count_$it", 0) }
+                    val liveEditable = if (metaPrefName == "online_playlists_meta") {
+                        liveNames.associateWith { existingMetaPrefs.getBoolean("editable_$it", false) }
+                    } else emptyMap()
+
+                    val edMeta = existingMetaPrefs.edit()
+                    edMeta.clear()
                     val set = mutableSetOf<String>()
-                    for (i in 0 until arr.length()) {
-                        val pName = arr.getString(i)
-                        val isLegacySpotify = srcObj?.optString(pName, "")?.equals("Spotify", ignoreCase = true) == true
-                        if (!isLegacySpotify) set.add(pName)
+                    if (meta.has("names")) {
+                        val arr = meta.getJSONArray("names")
+                        for (i in 0 until arr.length()) {
+                            val itemName = arr.getString(i)
+                            if (!isRemoteOnlyCollectionSource(srcObj?.optString(itemName, ""))) {
+                                set.add(itemName)
+                            }
+                        }
+                        if (backupData.has(dataJsonKey)) {
+                            val dataObj = backupData.getJSONObject(dataJsonKey)
+                            set.forEach { name ->
+                                if (dataObj.has(name)) {
+                                    val colObj = dataObj.getJSONObject(name)
+                                    val ed = context.getSharedPreferences("$songPrefPrefix$name", Context.MODE_PRIVATE).edit()
+                                    ed.clear()
+                                    colObj.keys().forEach { kk -> ed.putString(kk, colObj.getString(kk)) }
+                                    ed.commit()
+                                }
+                            }
+                        }
+                    }
+                    liveNames.forEach { name ->
+                        set.add(name)
+                        val count = liveCounts[name] ?: 0
+                        if (count > 0) edMeta.putInt("count_$name", count)
+                        if (metaPrefName == "online_playlists_meta") {
+                            edMeta.putBoolean("editable_$name", liveEditable[name] ?: false)
+                        }
                     }
                     edMeta.putStringSet("names", set)
-                    if (backupData.has("online_playlists_data")) {
-                        val dataObj = backupData.getJSONObject("online_playlists_data")
-                        set.forEach { name -> if (dataObj.has(name)) { val plObj = dataObj.getJSONObject(name); val ed = context.getSharedPreferences("online_pl_$name", Context.MODE_PRIVATE).edit(); ed.clear(); plObj.keys().forEach { kk -> ed.putString(kk, plObj.getString(kk)) }; ed.commit() } }
-                    }
+                    edMeta.commit()
                 }
-                edMeta.commit()
             }
-            if (backupData.has("online_albums_meta")) {
-                val meta = backupData.getJSONObject("online_albums_meta")
-                val edMeta = context.getSharedPreferences("online_albums_meta", Context.MODE_PRIVATE).edit()
-                edMeta.clear()
-                if (meta.has("names")) {
-                    val arr = meta.getJSONArray("names"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i))
-                    edMeta.putStringSet("names", set)
-                    if (backupData.has("online_albums_data")) {
-                        val dataObj = backupData.getJSONObject("online_albums_data")
-                        set.forEach { name -> if (dataObj.has(name)) { val alObj = dataObj.getJSONObject(name); val ed = context.getSharedPreferences("online_album_$name", Context.MODE_PRIVATE).edit(); ed.clear(); alObj.keys().forEach { kk -> ed.putString(kk, alObj.getString(kk)) }; ed.commit() } }
-                    }
-                }
-                edMeta.commit()
-            }
+            restoreCollectionFamily("online_playlists_meta", "online_playlists_meta", "online_playlists_data", "online_pl_")
+            restoreCollectionFamily("online_albums_meta", "online_albums_meta", "online_albums_data", "online_album_")
 
             // 🔥 Custom Shows Playlists রিস্টোর
             if (backupData.has("online_shows_playlists_meta")) {
@@ -2946,30 +3058,84 @@ suspend fun restoreBackupData(context: Context, backupData: JSONObject, restoreR
             // 🔥 YT Podcasts রিস্টোর
             if (backupData.has("online_podcasts_meta")) {
                 val meta = backupData.getJSONObject("online_podcasts_meta")
-                val edMeta = context.getSharedPreferences("online_podcasts_meta", Context.MODE_PRIVATE).edit()
+                val srcObj = if (backupData.has("playlist_source")) backupData.getJSONObject("playlist_source") else null
+                val existingMetaPrefs = context.getSharedPreferences("online_podcasts_meta", Context.MODE_PRIVATE)
+                val livePodcastNames = if (liveYtmCollectionNames.isEmpty()) emptyList() else {
+                    (existingMetaPrefs.getStringSet("names", emptySet()) ?: emptySet()).filter { it in liveYtmCollectionNames }
+                }
+                val livePodcastCounts = livePodcastNames.associateWith { existingMetaPrefs.getInt("count_$it", 0) }
+                val edMeta = existingMetaPrefs.edit()
                 edMeta.clear()
                 val laterEd = context.getSharedPreferences("online_podcast_Episodes for later", Context.MODE_PRIVATE).edit()
                 laterEd.clear()
+                val set = mutableSetOf<String>()
                 if (meta.has("names")) {
-                    val arr = meta.getJSONArray("names"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i))
-                    edMeta.putStringSet("names", set)
+                    val arr = meta.getJSONArray("names")
+                    for (i in 0 until arr.length()) {
+                        val pcName = arr.getString(i)
+                        if (!isRemoteOnlyCollectionSource(srcObj?.optString(pcName, ""))) {
+                            set.add(pcName)
+                        }
+                    }
                     if (backupData.has("online_podcasts_data")) {
                         val dataObj = backupData.getJSONObject("online_podcasts_data")
                         set.forEach { name -> if (dataObj.has(name)) { val pcObj = dataObj.getJSONObject(name); val ed = context.getSharedPreferences("online_podcast_$name", Context.MODE_PRIVATE).edit(); ed.clear(); pcObj.keys().forEach { kk -> ed.putString(kk, pcObj.getString(kk)) }; ed.commit() } }
                         if (dataObj.has("Episodes for later")) { val pcObj = dataObj.getJSONObject("Episodes for later"); pcObj.keys().forEach { kk -> laterEd.putString(kk, pcObj.getString(kk)) } }
                     }
+                    val countsObj = meta.optJSONObject("counts")
+                    if (countsObj != null) {
+                        set.forEach { name ->
+                            val count = countsObj.optInt(name, 0)
+                            if (count > 0) edMeta.putInt("count_$name", count)
+                        }
+                    }
                 }
+                livePodcastNames.forEach { name ->
+                    set.add(name)
+                    val count = livePodcastCounts[name] ?: 0
+                    if (count > 0) edMeta.putInt("count_$name", count)
+                }
+                edMeta.putStringSet("names", set)
                 laterEd.commit()
                 if (meta.has("episodes_for_later_ids")) {
-                    val arr = meta.getJSONArray("episodes_for_later_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i))
-                    edMeta.putStringSet("episodes_for_later_ids", set)
+                    val arr = meta.getJSONArray("episodes_for_later_ids"); val laterSet = mutableSetOf<String>(); for (i in 0 until arr.length()) laterSet.add(arr.getString(i))
+                    edMeta.putStringSet("episodes_for_later_ids", laterSet)
                 }
                 edMeta.commit()
             }
             if (backupData.has("subscribed_podcast_channels_prefs")) {
-                val o = backupData.getJSONObject("subscribed_podcast_channels_prefs"); val ed = context.getSharedPreferences("subscribed_podcast_channels_prefs", Context.MODE_PRIVATE).edit()
+                val o = backupData.getJSONObject("subscribed_podcast_channels_prefs")
+                val prefs = context.getSharedPreferences("subscribed_podcast_channels_prefs", Context.MODE_PRIVATE)
+                val preservedYtmPodChans = if (isYtmLoggedIn) {
+                    (prefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()).filter { id ->
+                        val raw = prefs.getString("channel_data_$id", "") ?: ""
+                        shouldExcludeRawEntryFromBackup(raw)
+                    }
+                } else emptyList()
+                val preservedYtmPodChanData = preservedYtmPodChans.associateWith { id -> prefs.getString("channel_data_$id", "") ?: "" }
+                val ed = prefs.edit()
                 ed.clear()
-                if (o.has("subscribed_ids")) { val arr = o.getJSONArray("subscribed_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("subscribed_ids", set); set.forEach { id -> if (o.has("channel_data_$id")) ed.putString("channel_data_$id", o.getString("channel_data_$id")) } }; ed.commit()
+                val set = mutableSetOf<String>()
+                if (o.has("subscribed_ids")) {
+                    val arr = o.getJSONArray("subscribed_ids")
+                    for (i in 0 until arr.length()) {
+                        val id = arr.getString(i)
+                        val raw = o.optString("channel_data_$id", "")
+                        if (!shouldExcludeRawEntryFromBackup(raw)) set.add(id)
+                    }
+                    set.forEach { id ->
+                        if (o.has("channel_data_$id")) {
+                            ed.putString("channel_data_$id", normalizeBackupRawEntry(o.getString("channel_data_$id")))
+                        }
+                    }
+                }
+                preservedYtmPodChans.forEach { id ->
+                    set.add(id)
+                    val raw = preservedYtmPodChanData[id].orEmpty()
+                    if (raw.isNotEmpty()) ed.putString("channel_data_$id", raw)
+                }
+                ed.putStringSet("subscribed_ids", set)
+                ed.commit()
             }
 
             // 🔥 Audiobooks রিস্টোর
@@ -3019,9 +3185,38 @@ suspend fun restoreBackupData(context: Context, backupData: JSONObject, restoreR
                 context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE).edit().remove("artist_separators_json").commit()
             }
             if (backupData.has("subscribed_artists_prefs")) {
-                val o = backupData.getJSONObject("subscribed_artists_prefs"); val ed = context.getSharedPreferences("subscribed_artists_prefs", Context.MODE_PRIVATE).edit()
+                val o = backupData.getJSONObject("subscribed_artists_prefs")
+                val prefs = context.getSharedPreferences("subscribed_artists_prefs", Context.MODE_PRIVATE)
+                val preservedYtmArtistIds = if (isYtmLoggedIn) {
+                    (prefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()).filter { id ->
+                        val raw = prefs.getString("artist_data_$id", "") ?: ""
+                        shouldExcludeRawEntryFromBackup(raw)
+                    }
+                } else emptyList()
+                val preservedYtmArtistData = preservedYtmArtistIds.associateWith { id -> prefs.getString("artist_data_$id", "") ?: "" }
+                val ed = prefs.edit()
                 ed.clear()
-                if (o.has("subscribed_ids")) { val arr = o.getJSONArray("subscribed_ids"); val set = mutableSetOf<String>(); for (i in 0 until arr.length()) set.add(arr.getString(i)); ed.putStringSet("subscribed_ids", set); set.forEach { id -> if (o.has("artist_data_$id")) ed.putString("artist_data_$id", o.getString("artist_data_$id")) } }; ed.commit()
+                val set = mutableSetOf<String>()
+                if (o.has("subscribed_ids")) {
+                    val arr = o.getJSONArray("subscribed_ids")
+                    for (i in 0 until arr.length()) {
+                        val id = arr.getString(i)
+                        val raw = o.optString("artist_data_$id", "")
+                        if (!shouldExcludeRawEntryFromBackup(raw)) set.add(id)
+                    }
+                    set.forEach { id ->
+                        if (o.has("artist_data_$id")) {
+                            ed.putString("artist_data_$id", normalizeBackupRawEntry(o.getString("artist_data_$id")))
+                        }
+                    }
+                }
+                preservedYtmArtistIds.forEach { id ->
+                    set.add(id)
+                    val raw = preservedYtmArtistData[id].orEmpty()
+                    if (raw.isNotEmpty()) ed.putString("artist_data_$id", raw)
+                }
+                ed.putStringSet("subscribed_ids", set)
+                ed.commit()
             }
             if (restoreRoom && backupData.has("room_databases")) {
                 try { com.musicplayer.lytrix.db.AppDatabase.closeDatabase() } catch (_: Exception) {}
@@ -4159,22 +4354,42 @@ private fun mergeIdCollection(
     sectionKey: String,
     listKey: String,
     dataPrefix: String,
-    out: JSONObject
+    out: JSONObject,
+    skipSpotifyPrefixedIds: Boolean = false,
+    skipRemoteOnlyYtm: Boolean = false,
 ) {
     val localSec = localJson.optJSONObject(sectionKey)
     val cloudSec = cloudJson.optJSONObject(sectionKey)
     if (localSec == null && cloudSec == null) return
 
-    val mergedIds = mergeStringArraysUnion(localSec?.optJSONArray(listKey), cloudSec?.optJSONArray(listKey))
-    val secOut = JSONObject()
-    secOut.put(listKey, mergedIds)
-    for (i in 0 until mergedIds.length()) {
-        val id = mergedIds.getString(i)
+    val rawUnion = mergeStringArraysUnion(localSec?.optJSONArray(listKey), cloudSec?.optJSONArray(listKey))
+    val filteredIds = mutableListOf<String>()
+    val chosenEntries = mutableMapOf<String, String>()
+    for (i in 0 until rawUnion.length()) {
+        val id = rawUnion.getString(i)
+        if (skipSpotifyPrefixedIds && id.startsWith("spotify_")) continue
         val dataKey = "$dataPrefix$id"
         val localVal = localSec?.optString(dataKey, "").orEmpty()
         val cloudVal = cloudSec?.optString(dataKey, "").orEmpty()
-        val chosen = if (localVal.isNotBlank()) localVal else cloudVal
-        if (chosen.isNotBlank()) secOut.put(dataKey, chosen)
+        val localExcluded = skipRemoteOnlyYtm && shouldExcludeRawEntryFromBackup(localVal)
+        val cloudExcluded = skipRemoteOnlyYtm && shouldExcludeRawEntryFromBackup(cloudVal)
+        val chosen = when {
+            localVal.isNotBlank() && !localExcluded -> normalizeBackupRawEntry(localVal)
+            cloudVal.isNotBlank() && !cloudExcluded -> normalizeBackupRawEntry(cloudVal)
+            else -> ""
+        }
+        if (skipRemoteOnlyYtm && (localExcluded || cloudExcluded) && chosen.isBlank()) {
+            continue
+        }
+        filteredIds.add(id)
+        if (chosen.isNotBlank()) chosenEntries[id] = chosen
+    }
+    val mergedIds = JSONArray(filteredIds)
+    val secOut = JSONObject()
+    secOut.put(listKey, mergedIds)
+    filteredIds.forEach { id ->
+        val chosen = chosenEntries[id]
+        if (!chosen.isNullOrBlank()) secOut.put("$dataPrefix$id", chosen)
     }
     out.put(sectionKey, secOut)
 }
@@ -4199,15 +4414,25 @@ private fun mergePlaylistFamily(
     val filteredNames = mutableListOf<String>()
     for (i in 0 until rawUnionNames.length()) {
         val name = rawUnionNames.getString(i)
-        val isSpotify = skipLegacySpotify && (
-            localSrc?.optString(name, "")?.equals("Spotify", ignoreCase = true) == true ||
-                cloudSrc?.optString(name, "")?.equals("Spotify", ignoreCase = true) == true
+        val isRemoteOnly = skipLegacySpotify && (
+            isRemoteOnlyCollectionSource(localSrc?.optString(name, "")) ||
+                isRemoteOnlyCollectionSource(cloudSrc?.optString(name, ""))
             )
-        if (!isSpotify) filteredNames.add(name)
+        if (!isRemoteOnly) filteredNames.add(name)
     }
 
     val metaOut = JSONObject().apply {
         put("names", JSONArray(filteredNames))
+        val localCounts = localMeta?.optJSONObject("counts")
+        val cloudCounts = cloudMeta?.optJSONObject("counts")
+        if (localCounts != null || cloudCounts != null) {
+            val countsOut = JSONObject()
+            filteredNames.forEach { name ->
+                val maxCount = maxOf(localCounts?.optInt(name, 0) ?: 0, cloudCounts?.optInt(name, 0) ?: 0)
+                if (maxCount > 0) countsOut.put(name, maxCount)
+            }
+            if (countsOut.length() > 0) put("counts", countsOut)
+        }
         if (extraListKey != null) {
             val extraUnion = mergeStringArraysUnion(localMeta?.optJSONArray(extraListKey), cloudMeta?.optJSONArray(extraListKey))
             if (extraUnion.length() > 0) put(extraListKey, extraUnion)
@@ -4344,25 +4569,37 @@ fun mergeBackupData(localJson: JSONObject, cloudJson: JSONObject): JSONObject {
         out.put("detailed_playtime", ptOut)
     }
 
-    // 4. Likes & Subscriptions (Union)
-    mergeIdCollection(localJson, cloudJson, "online_liked_songs", "liked_ids", "song_data_", out)
+    // 4. Likes & Subscriptions (Union; strip remote-only YTM & Spotify items from Cloud Backup)
+    mergeIdCollection(localJson, cloudJson, "online_liked_songs", "liked_ids", "song_data_", out, skipSpotifyPrefixedIds = true, skipRemoteOnlyYtm = true)
     mergeIdCollection(localJson, cloudJson, "online_liked_podcasts", "liked_ids", "podcast_data_", out)
     mergeIdCollection(localJson, cloudJson, "online_liked_audiobooks", "liked_ids", "audiobook_data_", out)
-    mergeIdCollection(localJson, cloudJson, "subscribed_artists_prefs", "subscribed_ids", "artist_data_", out)
-    mergeIdCollection(localJson, cloudJson, "subscribed_podcast_channels_prefs", "subscribed_ids", "channel_data_", out)
+    mergeIdCollection(localJson, cloudJson, "subscribed_artists_prefs", "subscribed_ids", "artist_data_", out, skipRemoteOnlyYtm = true)
+    mergeIdCollection(localJson, cloudJson, "subscribed_podcast_channels_prefs", "subscribed_ids", "channel_data_", out, skipRemoteOnlyYtm = true)
     mergeIdCollection(localJson, cloudJson, "subscribed_audiobook_authors_prefs", "subscribed_ids", "author_data_", out)
 
     // 5. Playlist metadata maps & Downloaded metadata
     out.put("downloaded_meta", mergeStringObject(localJson.optJSONObject("downloaded_meta"), cloudJson.optJSONObject("downloaded_meta")))
     out.put("downloaded_audiobooks_meta", mergeStringObject(localJson.optJSONObject("downloaded_audiobooks_meta"), cloudJson.optJSONObject("downloaded_audiobooks_meta")))
-    out.put("playlist_covers", mergeStringObject(localJson.optJSONObject("playlist_covers"), cloudJson.optJSONObject("playlist_covers")))
-    out.put("playlist_ids", mergeStringObject(localJson.optJSONObject("playlist_ids"), cloudJson.optJSONObject("playlist_ids")))
-    out.put("playlist_source", mergeStringObject(localJson.optJSONObject("playlist_source"), cloudJson.optJSONObject("playlist_source")))
-    out.put("playlist_time", mergeMaxLongObject(localJson.optJSONObject("playlist_time"), cloudJson.optJSONObject("playlist_time")))
+    val mergedSources = mergeStringObject(localJson.optJSONObject("playlist_source"), cloudJson.optJSONObject("playlist_source"))
+    val remoteOnlyCollectionKeys = mutableSetOf<String>()
+    mergedSources.keys().forEach { key ->
+        if (isRemoteOnlyCollectionSource(mergedSources.optString(key, ""))) {
+            remoteOnlyCollectionKeys += key
+        }
+    }
+    remoteOnlyCollectionKeys.forEach { mergedSources.remove(it) }
+    val filterOutRemoteMap = { obj: JSONObject ->
+        remoteOnlyCollectionKeys.forEach { obj.remove(it) }
+        obj
+    }
+    out.put("playlist_covers", filterOutRemoteMap(mergeStringObject(localJson.optJSONObject("playlist_covers"), cloudJson.optJSONObject("playlist_covers"))))
+    out.put("playlist_ids", filterOutRemoteMap(mergeStringObject(localJson.optJSONObject("playlist_ids"), cloudJson.optJSONObject("playlist_ids"))))
+    out.put("playlist_source", mergedSources)
+    out.put("playlist_time", filterOutRemoteMap(mergeMaxLongObject(localJson.optJSONObject("playlist_time"), cloudJson.optJSONObject("playlist_time"))))
 
     // 6. Playlists, Albums, Podcasts, Audiobooks, Custom Shows Playlists (Union)
     mergePlaylistFamily(localJson, cloudJson, "online_playlists_meta", "online_playlists_data", out, skipLegacySpotify = true)
-    mergePlaylistFamily(localJson, cloudJson, "online_albums_meta", "online_albums_data", out)
+    mergePlaylistFamily(localJson, cloudJson, "online_albums_meta", "online_albums_data", out, skipLegacySpotify = true)
     mergePlaylistFamily(localJson, cloudJson, "online_shows_playlists_meta", "online_shows_playlists_data", out)
     mergePlaylistFamily(
         localJson,
@@ -4371,7 +4608,8 @@ fun mergeBackupData(localJson: JSONObject, cloudJson: JSONObject): JSONObject {
         "online_podcasts_data",
         out,
         extraListKey = "episodes_for_later_ids",
-        extraSpecialName = "Episodes for later"
+        extraSpecialName = "Episodes for later",
+        skipLegacySpotify = true,
     )
     mergePlaylistFamily(
         localJson,

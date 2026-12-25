@@ -15,6 +15,7 @@ data class NavigationEndpoint(
     val searchEndpoint: SearchEndpoint? = null,
     val queueAddEndpoint: QueueAddEndpoint? = null,
     val shareEntityEndpoint: ShareEntityEndpoint? = null,
+    val feedbackEndpoint: FeedbackEndpoint? = null,
 ) {
     val endpoint: Endpoint?
         get() =
@@ -24,6 +25,7 @@ data class NavigationEndpoint(
                 ?: searchEndpoint
                 ?: queueAddEndpoint
                 ?: shareEntityEndpoint
+                ?: feedbackEndpoint
 
     val anyWatchEndpoint: WatchEndpoint?
         get() =

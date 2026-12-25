@@ -6,6 +6,8 @@ import com.musicplayer.lytrix.spotify.models.SpotifyInternalToken
 import com.musicplayer.lytrix.spotify.models.SpotifyUser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -48,6 +50,21 @@ object SpotifyAuth {
         s = "GM3TMMJTGYZTQNZVGM4DINJZHA4TGOBYGMZTCMRTGEYDSMJRHE4TEOBUG4YTCMRUGQ4DQOJUGQYTAMRRGA2TCMJSHE3TCMBY",
         v = 61
     )
+
+    @Volatile
+    private var serverTimeOffsetMs: Long = 0L
+
+    @Volatile
+    var isSessionExpired: Boolean = false
+        private set
+
+    @Volatile
+    private var lastAuthFailureMs: Long = 0L
+
+    private const val AUTH_FAILURE_COOLDOWN_MS = 30_000L
+    private val tokenMutex = Mutex()
+
+    private fun spotifyNowMs(): Long = System.currentTimeMillis() + serverTimeOffsetMs
 
     /**
      * Fetches an internal web-player access token using session cookies and TOTP.
@@ -127,31 +144,52 @@ object SpotifyAuth {
     }
 
     /**
-     * Ensures an active, non-expired access token. Refreshes if needed.
+     * Ensures an active, non-expired access token. Single-flight Mutex + failure cooldown prevents spamming /api/token.
      */
     suspend fun ensureValidToken(context: Context, forceRefresh: Boolean = false): String? {
         val prefs = SpotifyPreferencesManager.getInstance(context)
-        val token = prefs.accessToken.first()
-        val expiry = prefs.tokenExpiry.first()
+        val cachedToken = prefs.accessToken.first()
+        val cachedExpiry = prefs.tokenExpiry.first()
         val spDc = prefs.spDc.first()
 
-        if (spDc.isBlank()) return null
-
-        val now = System.currentTimeMillis()
-        // If forceRefresh is false and token has at least 60 seconds of validity remaining, use it
-        if (!forceRefresh && token.isNotBlank() && expiry > now + 60_000) {
-            return token
+        if (spDc.isBlank()) {
+            isSessionExpired = false
+            return null
         }
 
-        // Refresh token
-        return try {
-            val result = fetchAccessToken(spDc)
-            val newToken = result.getOrThrow()
-            prefs.updateAccessToken(newToken.accessToken, newToken.accessTokenExpirationTimestampMs)
-            newToken.accessToken
-        } catch (e: Exception) {
-            Timber.e(e, "SpotifyAuth: failed to auto-refresh token")
-            token.ifBlank { null }
+        val now = spotifyNowMs()
+        if (!forceRefresh && cachedToken.isNotBlank() && cachedExpiry > now + 60_000) {
+            isSessionExpired = false
+            return cachedToken
+        }
+
+        return tokenMutex.withLock {
+            val freshToken = prefs.accessToken.first()
+            val freshExpiry = prefs.tokenExpiry.first()
+            val freshNow = spotifyNowMs()
+            if (!forceRefresh && freshToken.isNotBlank() && freshExpiry > freshNow + 60_000) {
+                isSessionExpired = false
+                return@withLock freshToken
+            }
+
+            if (!forceRefresh && System.currentTimeMillis() - lastAuthFailureMs < AUTH_FAILURE_COOLDOWN_MS) {
+                return@withLock freshToken.ifBlank { null }
+            }
+
+            try {
+                val result = fetchAccessToken(spDc)
+                val newToken = result.getOrThrow()
+                isSessionExpired = false
+                lastAuthFailureMs = 0L
+                prefs.updateAccessToken(newToken.accessToken, newToken.accessTokenExpirationTimestampMs)
+                newToken.accessToken
+            } catch (e: Exception) {
+                lastAuthFailureMs = System.currentTimeMillis()
+                isSessionExpired = e.message?.contains("expired", ignoreCase = true) == true ||
+                    e.message?.contains("anonymous", ignoreCase = true) == true
+                Timber.e(e, "SpotifyAuth: failed to auto-refresh token")
+                freshToken.ifBlank { null }
+            }
         }
     }
 
@@ -171,12 +209,16 @@ object SpotifyAuth {
 
     private suspend fun fetchServerTime(): Long = withContext(Dispatchers.IO) {
         try {
+            val beforeMs = System.currentTimeMillis()
             val body = httpGet(SERVER_TIME_URL, emptyMap())
+            val afterMs = System.currentTimeMillis()
             val response = json.decodeFromString<ServerTimeResponse>(body)
+            val midMs = (beforeMs + afterMs) / 2L
+            serverTimeOffsetMs = (response.serverTime * 1000L) - midMs
             response.serverTime
         } catch (e: Exception) {
             Timber.w(e, "SpotifyAuth: Failed to fetch server time, using local: ${e.message}")
-            System.currentTimeMillis() / 1000L
+            spotifyNowMs() / 1000L
         }
     }
 

@@ -85,6 +85,7 @@ object OkHttpDownloader {
         ).build()
 
     private val activeDownloads = ConcurrentHashMap<String, Job>()
+    private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
     private val receiverLock = Any()
     @Volatile
     private var isReceiverRegistered = false
@@ -97,19 +98,57 @@ object OkHttpDownloader {
         DownloadFileHelper.deleteSongFiles(context, songId, title)
     }
 
+    private fun notifyIfActive(
+        manager: NotificationManager,
+        notificationId: Int,
+        songId: String,
+        notification: android.app.Notification,
+    ) {
+        if (!cancelledIds.contains(songId) && activeDownloads.containsKey(songId)) {
+            try {
+                manager.notify(notificationId, notification)
+            } catch (_: Exception) {}
+        }
+    }
+
     // 🔥 স্ক্রিন থেকে ক্যানসেল করার ফাংশন (নোটিফিকেশন ও সব ফাইল সহ মুছে যাবে)
     fun cancelDownload(songId: String, context: Context? = null) {
+        cancelledIds.add(songId)
         val task = _downloadTasks.value[songId]
-        activeDownloads[songId]?.cancel()
-        activeDownloads.remove(songId)
-        if (context != null) {
-            try {
-                val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                notificationManager?.cancel(songId.hashCode())
-                task?.let { deleteSongFiles(context, it.title, songId) }
-            } catch (e: Exception) {}
-        }
+        activeDownloads.remove(songId)?.cancel()
         _downloadTasks.update { it.filterKeys { k -> k != songId } }
+        val appCtx = context?.applicationContext
+        if (appCtx != null) {
+            try {
+                val notificationManager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                notificationManager?.cancel(songId.hashCode())
+            } catch (_: Exception) {}
+            if (task != null) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    try { deleteSongFiles(appCtx, task.title, songId) } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    fun cancelAllDownloads(context: Context) {
+        val appCtx = context.applicationContext
+        val notificationManager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val activeIds = (_downloadTasks.value.filterValues { it.status == DownloadStatus.DOWNLOADING }.keys + activeDownloads.keys).toSet()
+        activeIds.forEach { id ->
+            cancelledIds.add(id)
+            activeDownloads.remove(id)?.cancel()
+            try { notificationManager?.cancel(id.hashCode()) } catch (_: Exception) {}
+        }
+        val tasksToDelete = _downloadTasks.value.filterKeys { it in activeIds }.values.toList()
+        _downloadTasks.update { map -> map.filterKeys { it !in activeIds } }
+        if (tasksToDelete.isNotEmpty()) {
+            CoroutineScope(Dispatchers.IO).launch {
+                tasksToDelete.forEach { task ->
+                    try { deleteSongFiles(appCtx, task.title, task.id) } catch (_: Exception) {}
+                }
+            }
+        }
     }
 
     private val downloadSlots = Semaphore(2)
@@ -369,6 +408,7 @@ object OkHttpDownloader {
         registerReceiver(context)
 
         if (activeDownloads.containsKey(songId)) return
+        cancelledIds.remove(songId)
 
         val destDir = DownloadFileHelper.musicDir(context) ?: return
         val destFile = DownloadFileHelper.canonicalAudioFile(context, songId, title) ?: return
@@ -402,9 +442,7 @@ object OkHttpDownloader {
             .setProgress(100, 0, true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", pendingCancelIntent)
 
-        notificationManager.notify(notificationId, builder.build())
-
-        // 🔥 লাইভ স্ক্রিনের তালিকায় গানটি যোগ করা
+        // 🔥 লাইভ স্ক্রিনের তালিকায় গানটি যোগ করা (স্লট পাওয়ার আগে নোটিফিকেশন ফ্লাড নয়)
         _downloadTasks.update { map ->
             map + (songId to DownloadTask(
                 id = songId,
@@ -423,21 +461,50 @@ object OkHttpDownloader {
         } catch (e: Exception) { Log.e("OkHttpDownloader", "Service start failed", e) }
 
         var hasSlot = false
-        val job = CoroutineScope(Dispatchers.IO).launch {
+        val job = CoroutineScope(Dispatchers.IO).launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 downloadSlots.acquire()
                 hasSlot = true
+                if (!isActive || cancelledIds.contains(songId)) {
+                    throw CancellationException("Download cancelled")
+                }
+                notifyIfActive(notificationManager, notificationId, songId, builder.build())
+
                 var finalUrl = providedUrl
                 val currentTier = AtomicInteger(1)
                 var chosenMime = ""
                 var chosenHeaders: Map<String, String> = emptyMap()
+                var resolvedVideoId = songId
 
                 // 🔥 আগে M4A (AAC) খোঁজো, না পেলে যেকোনো ফরম্যাট
                 if (finalUrl.isBlank() || !finalUrl.startsWith("http")) {
+                    if (songId.startsWith("spotify_")) {
+                        val matchedYtId = com.musicplayer.lytrix.spotify.SpotifyTrackResolver.resolveToYouTubeId(
+                            context = context,
+                            title = title,
+                            artist = artist,
+                            spotifyTrackId = songId
+                        )
+                        if (!isActive || cancelledIds.contains(songId)) {
+                            throw CancellationException("Download cancelled")
+                        }
+                        if (matchedYtId.isBlank() || matchedYtId.startsWith("spotify_")) {
+                            builder.setProgress(0, 0, false).setContentText("Not available on YouTube Music").setOngoing(false).clearActions()
+                            notifyIfActive(notificationManager, notificationId, songId, builder.build())
+                            _downloadTasks.update { map ->
+                                map[songId]?.let { map + (songId to it.copy(status = DownloadStatus.FAILED, errorMessage = "Not available on YouTube Music")) } ?: map
+                            }
+                            return@launch
+                        }
+                        resolvedVideoId = matchedYtId
+                    }
                     val passes = listOf(true to listOf(3, 2), false to listOf(1, 2, 3))
                     outer@ for ((wantM4a, tiers) in passes) {
                         for (tier in tiers) {
-                            val cand = resolveYoutubeStreamUrl(context, songId, tier, wantM4a) ?: continue
+                            if (!isActive || cancelledIds.contains(songId)) {
+                                throw CancellationException("Download cancelled")
+                            }
+                            val cand = resolveYoutubeStreamUrl(context, resolvedVideoId, tier, wantM4a) ?: continue
                             if (wantM4a && !cand.mime.startsWith("audio/mp4")) continue
                             try {
                                 if (getTotalSize(cand.url, cand.headers) > 0) {
@@ -454,15 +521,17 @@ object OkHttpDownloader {
                         }
                     }
                 }
+                if (!isActive || cancelledIds.contains(songId)) {
+                    throw CancellationException("Download cancelled")
+                }
                 val lockedMime = chosenMime.substringBefore(";").trim()
 
                 if (finalUrl.isBlank()) {
                     builder.setProgress(0, 0, false).setContentText("Failed to resolve URL").setOngoing(false).clearActions()
-                    notificationManager.notify(notificationId, builder.build())
+                    notifyIfActive(notificationManager, notificationId, songId, builder.build())
                     _downloadTasks.update { map ->
                         map[songId]?.let { map + (songId to it.copy(status = DownloadStatus.FAILED, errorMessage = "Failed to resolve URL")) } ?: map
                     }
-                    activeDownloads.remove(songId)
                     return@launch
                 }
 
@@ -500,7 +569,7 @@ object OkHttpDownloader {
                                 val nextTiers = tiers.filter { it != curr } + listOf(curr)
                                 for (nextTier in nextTiers) {
                                     val cand = resolveYoutubeStreamUrl(
-                                        context, songId, nextTier, lockedMime.startsWith("audio/mp4")
+                                        context, resolvedVideoId, nextTier, lockedMime.startsWith("audio/mp4")
                                     ) ?: continue
                                     // ফরম্যাট বা সাইজ আলাদা হলে ফাইল করাপ্ট হবে, তাই বাদ
                                     if (lockedMime.isNotEmpty() &&
@@ -529,7 +598,7 @@ object OkHttpDownloader {
                                 val doneMB = String.format(Locale.US, "%.2f", done / (1024f * 1024f))
                                 builder.setProgress(100, progress, false)
                                     .setContentText("$doneMB MB / $totalMB MB ($progress%)")
-                                notificationManager.notify(notificationId, builder.build())
+                                notifyIfActive(notificationManager, notificationId, songId, builder.build())
 
                                 // 🔥 স্ক্রিনে লাইভ আপডেট পাঠানো
                                 _downloadTasks.update { map ->
@@ -567,7 +636,7 @@ object OkHttpDownloader {
                     throw e
                 }
 
-                if (isActive) {
+                if (isActive && !cancelledIds.contains(songId)) {
                     // 🔥 গান পুরোপুরি সফলভাবে নামার পরেই কেবল কভার ছবি ডাউনলোড হবে (৪০৪ হলে নিরাপদ ফলব্যাক)
                     if (!coverFile.exists() && imageUrl.isNotBlank()) {
                         downloadCoverWithFallback(imageUrl, coverFile)
@@ -603,7 +672,9 @@ object OkHttpDownloader {
                         .setOngoing(false)
                         .setAutoCancel(true)
                         .clearActions()
-                    notificationManager.notify(notificationId, builder.build())
+                    if (!cancelledIds.contains(songId)) {
+                        notifyIfActive(notificationManager, notificationId, songId, builder.build())
+                    }
 
                     // 🔥 ফাইল থেকে আসল সাইজ চেক করা
                     val finalMB = if (destFile.exists() && destFile.length() > 0) {
@@ -622,6 +693,7 @@ object OkHttpDownloader {
                         } ?: map
                     }
                 } else {
+                    try { notificationManager.cancel(notificationId) } catch (_: Exception) {}
                     if (destFile.exists()) destFile.delete()
                     if (coverFile.exists()) coverFile.delete()
                     context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE).edit().remove("song_$songId").apply()
@@ -629,7 +701,7 @@ object OkHttpDownloader {
                 }
 
             } catch (e: Exception) {
-                if (e is CancellationException) {
+                if (e is CancellationException || cancelledIds.contains(songId)) {
                     try {
                         notificationManager.cancel(notificationId)
                     } catch (ex: Exception) {}
@@ -648,7 +720,7 @@ object OkHttpDownloader {
                         .setContentText("Download failed")
                         .setOngoing(false)
                         .clearActions()
-                    notificationManager.notify(notificationId, builder.build())
+                    notifyIfActive(notificationManager, notificationId, songId, builder.build())
 
                     // 🔥 স্ক্রিনে ফেইল্ড দেখানো
                     _downloadTasks.update { map ->
@@ -659,7 +731,13 @@ object OkHttpDownloader {
                 }
             } finally {
                 if (hasSlot) downloadSlots.release()
-                activeDownloads.remove(songId)
+                val thisJob = coroutineContext[Job]
+                if (thisJob != null) {
+                    activeDownloads.remove(songId, thisJob)
+                }
+                if (!activeDownloads.containsKey(songId) && cancelledIds.remove(songId)) {
+                    try { notificationManager.cancel(notificationId) } catch (_: Exception) {}
+                }
                 if (activeCount.decrementAndGet() <= 0) {
                     context.applicationContext.stopService(
                         Intent(context.applicationContext, DownloadService::class.java)
@@ -668,6 +746,7 @@ object OkHttpDownloader {
             }
         }
         activeDownloads[songId] = job
+        job.start()
     }
 
     fun isM4aContainer(file: File): Boolean {

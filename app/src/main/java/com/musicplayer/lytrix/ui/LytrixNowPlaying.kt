@@ -927,14 +927,11 @@ fun MeldNowPlayingFullScreen(
                                 if (isAppOnlineSong && song.filePath != "ONLINE_RADIO" && song.mediaType != "RADIO") {
                                     val clickedArtist = annotatedArtistString.getStringAnnotations(tag = "ARTIST", start = offset, end = offset).firstOrNull()?.item ?: cleanArtistDisplayName(song.artist)
                                     onClose()
-                                    val isAb = song.mediaType == "AUDIOBOOK" || song.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
-                                    val isPod = song.mediaType == "PODCAST" || song.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
-                                    val target = when {
-                                        isAb -> "AUDIOBOOK_$clickedArtist"
-                                        isPod && (song.channelId.isNullOrBlank() || !song.channelId!!.startsWith("UC")) -> "PODCAST_${song.album.takeIf { !it.isNullOrBlank() } ?: clickedArtist}"
-                                        !song.channelId.isNullOrBlank() -> song.channelId!!
-                                        else -> clickedArtist
-                                    }
+                                    val target = com.musicplayer.lytrix.ui.player.resolveArtistNavigationTarget(
+                                        context = context,
+                                        song = song,
+                                        clickedArtist = clickedArtist,
+                                    )
                                     onNavigateToArtist(target)
                                 }
                             }
@@ -1782,14 +1779,11 @@ fun MeldNowPlayingFullScreen(
                                 val clickedArtist = annotatedArtistString.getStringAnnotations(tag = "ARTIST", start = offset, end = offset)
                                     .firstOrNull()?.item ?: cleanArtistDisplayName(song.artist)
                                 onClose()
-                                val isAb = song.mediaType == "AUDIOBOOK" || song.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
-                                val isPod = song.mediaType == "PODCAST" || song.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
-                                val target = when {
-                                    isAb -> "AUDIOBOOK_$clickedArtist"
-                                    isPod && (song.channelId.isNullOrBlank() || !song.channelId!!.startsWith("UC")) -> "PODCAST_${song.album.takeIf { !it.isNullOrBlank() } ?: clickedArtist}"
-                                    !song.channelId.isNullOrBlank() -> song.channelId!!
-                                    else -> clickedArtist
-                                }
+                                val target = com.musicplayer.lytrix.ui.player.resolveArtistNavigationTarget(
+                                    context = context,
+                                    song = song,
+                                    clickedArtist = clickedArtist,
+                                )
                                 onNavigateToArtist(target)
                             }
                         }

@@ -168,7 +168,7 @@ fun HistoryScreen(
     }
 
     LaunchedEffect(selectedTab) {
-        if (selectedTab == HistoryTab.REMOTE && isYouTubeLoggedIn && remoteHistoryPage == null) {
+        if (selectedTab == HistoryTab.REMOTE && isYouTubeLoggedIn) {
             viewModel.fetchRemoteHistory()
         }
     }
@@ -480,6 +480,15 @@ fun HistoryScreen(
                             tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
+                    if (selectedTab == HistoryTab.REMOTE && isYouTubeLoggedIn) {
+                        IconButton(onClick = { viewModel.fetchRemoteHistory() }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh YouTube Music history",
+                                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
                     if (selectedTab == HistoryTab.LOCAL && onlineHistory.isNotEmpty()) {
                         IconButton(onClick = { showClearConfirmDialog = true }) {
                             Icon(
@@ -788,7 +797,10 @@ fun HistoryScreen(
                                             index = if (idx >= 0) idx else 0,
                                             context = context
                                         )
-                                    }
+                                    },
+                                    onRemoveFromRemote = song.historyFeedbackToken?.let {
+                                        { viewModel.removeRemoteHistoryItem(context, song) }
+                                    },
                                 )
                             }
                         }
@@ -944,7 +956,8 @@ fun OnlineHistorySongRow(
 @Composable
 fun RemoteYouTubeSongRow(
     song: SongItem,
-    onPlay: () -> Unit
+    onPlay: () -> Unit,
+    onRemoveFromRemote: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -999,6 +1012,19 @@ fun RemoteYouTubeSongRow(
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (onRemoveFromRemote != null) {
+            IconButton(
+                onClick = onRemoveFromRemote,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = TablerIcons.Trash,
+                    contentDescription = "Remove from YouTube Music history",
+                    tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

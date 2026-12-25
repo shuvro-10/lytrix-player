@@ -70,12 +70,19 @@ class MetroClient(
         private set
 
     private var pingSequence = 0L
+    private val hostSequenceCounter = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var negotiatedFeatures: Set<String> = emptySet()
     @Volatile
     private var reconnectAttempts = 0
     @Volatile
     private var reconnectDelay = INITIAL_RECONNECT_DELAY_MS
     @Volatile
     private var isUserInitiatedDisconnect = false
+    @Volatile
+    private var pendingRestartDelayMs: Long? = null
+
+    fun nextHostSequence(): Long = hostSequenceCounter.incrementAndGet()
 
     val isConnected: Boolean
         get() = webSocket != null
@@ -195,7 +202,22 @@ class MetroClient(
                         emitLog("INFO", "WebSocket connection opened")
                         reconnectAttempts = 0
                         reconnectDelay = INITIAL_RECONNECT_DELAY_MS
+                        pendingRestartDelayMs = null
+                        hostSequenceCounter.set(0L)
+                        negotiatedFeatures = emptySet()
                         acquireWakeLock()
+
+                        // First message per metroproto spec: advertise client capabilities
+                        sendImmediate(
+                            MessageTypes.CLIENT_CAPABILITIES,
+                            ClientCapabilities(
+                                supportsProtobuf = true,
+                                supportsCompression = true,
+                                clientVersion = userAgent,
+                                features = ProtocolFeatures.supported,
+                            )
+                        )
+
                         startPingLoop()
 
                         val resumed = sessionToken != null
@@ -219,11 +241,17 @@ class MetroClient(
 
                     override fun onClosing(ws: WebSocket, code: Int, reason: String) {
                         emitLog("INFO", "Server closing connection: $code / $reason")
+                        if (code == 1012 && pendingRestartDelayMs == null) {
+                            pendingRestartDelayMs = 2_000L
+                        }
                         ws.close(code, reason)
                     }
 
                     override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                         emitLog("INFO", "WebSocket closed ($code: $reason)")
+                        if (code == 1012 && pendingRestartDelayMs == null) {
+                            pendingRestartDelayMs = 2_000L
+                        }
                         handleDisconnection(reason, ws)
                     }
 
@@ -287,6 +315,26 @@ class MetroClient(
                     _events.tryEmit(MetroEvent.Message(msgType, payload))
                 }
 
+                MessageTypes.SERVER_CAPABILITIES -> {
+                    val caps = payload as? ServerCapabilities
+                    if (caps != null) {
+                        negotiatedFeatures = caps.features.toSet()
+                        emitLog(
+                            "INFO",
+                            "Server ${caps.serverVersion.ifBlank { "metroserver" }} negotiated features: ${negotiatedFeatures.joinToString().ifBlank { "legacy" }}"
+                        )
+                    }
+                    _events.tryEmit(MetroEvent.Message(msgType, payload))
+                }
+
+                MessageTypes.SERVER_RESTARTING -> {
+                    val restart = payload as? ServerRestartingPayload
+                    val eta = (restart?.etaMs ?: 2_000L).coerceIn(500L, 60_000L)
+                    pendingRestartDelayMs = eta
+                    emitLog("WARN", "Server restarting (${restart?.reason.orEmpty().ifBlank { "maintenance" }}), will reconnect in ${eta / 1000}s")
+                    _events.tryEmit(MetroEvent.Message(msgType, payload))
+                }
+
                 else -> {
                     _events.tryEmit(MetroEvent.Message(msgType, payload))
                 }
@@ -316,6 +364,22 @@ class MetroClient(
         webSocket = null
 
         if (isUserInitiatedDisconnect) {
+            return
+        }
+
+        val restartEta = pendingRestartDelayMs
+        if (restartEta != null) {
+            pendingRestartDelayMs = null
+            val jitter = kotlin.random.Random.nextLong(200L, 1_500L)
+            val delayMs = restartEta + jitter
+            emitLog("INFO", "Graceful server restart reconnect in ${delayMs / 1000}s (attempt counter preserved)")
+            _events.tryEmit(MetroEvent.Disconnected("Server restarting", willRetry = true))
+            reconnectJob?.cancel()
+            reconnectJob = launch {
+                delay(delayMs)
+                if (isUserInitiatedDisconnect) return@launch
+                startConnection()
+            }
             return
         }
 

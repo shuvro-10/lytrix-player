@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 import com.musicplayer.lytrix.innertube.models.BrowseEndpoint.BrowseEndpointContextSupportedConfigs.BrowseEndpointContextMusicConfig.Companion.MUSIC_PAGE_TYPE_ALBUM
 import com.musicplayer.lytrix.innertube.models.BrowseEndpoint.BrowseEndpointContextSupportedConfigs.BrowseEndpointContextMusicConfig.Companion.MUSIC_PAGE_TYPE_ARTIST
 import com.musicplayer.lytrix.innertube.models.BrowseEndpoint.BrowseEndpointContextSupportedConfigs.BrowseEndpointContextMusicConfig.Companion.MUSIC_PAGE_TYPE_AUDIOBOOK
+import com.musicplayer.lytrix.innertube.models.BrowseEndpoint.BrowseEndpointContextSupportedConfigs.BrowseEndpointContextMusicConfig.Companion.MUSIC_PAGE_TYPE_LIBRARY_ARTIST
 import com.musicplayer.lytrix.innertube.models.BrowseEndpoint.BrowseEndpointContextSupportedConfigs.BrowseEndpointContextMusicConfig.Companion.MUSIC_PAGE_TYPE_PLAYLIST
 import com.musicplayer.lytrix.innertube.models.BrowseEndpoint.BrowseEndpointContextSupportedConfigs.BrowseEndpointContextMusicConfig.Companion.MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE
 import com.musicplayer.lytrix.innertube.models.BrowseEndpoint.BrowseEndpointContextSupportedConfigs.BrowseEndpointContextMusicConfig.Companion.MUSIC_PAGE_TYPE_USER_CHANNEL
@@ -51,12 +52,17 @@ data class MusicTwoRowItemRenderer(
                     ?.pageType ==
                 MUSIC_PAGE_TYPE_AUDIOBOOK
     val isArtist: Boolean
-        get() =
-            navigationEndpoint.browseEndpoint
-                ?.browseEndpointContextSupportedConfigs
-                ?.browseEndpointContextMusicConfig
-                ?.pageType ==
-                MUSIC_PAGE_TYPE_ARTIST
+        get() {
+            val pageType =
+                navigationEndpoint.browseEndpoint
+                    ?.browseEndpointContextSupportedConfigs
+                    ?.browseEndpointContextMusicConfig
+                    ?.pageType
+            return pageType == MUSIC_PAGE_TYPE_ARTIST ||
+                pageType == MUSIC_PAGE_TYPE_LIBRARY_ARTIST ||
+                pageType?.contains("ARTIST", ignoreCase = true) == true ||
+                navigationEndpoint.browseEndpoint?.browseId?.startsWith("UC") == true
+        }
     val isPodcast: Boolean
         get() =
             navigationEndpoint.browseEndpoint

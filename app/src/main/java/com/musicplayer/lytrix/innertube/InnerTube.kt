@@ -233,9 +233,8 @@ class InnerTube {
         authState: PlaybackAuthState = currentAuthState(),
     ) {
         val requestOrigin = client.requestOrigin()
-        contentType(ContentType.Application.Json)
         headers {
-            append(HttpHeaders.Accept, ContentType.Application.Json.toString())
+            append(HttpHeaders.Accept, "*/*")
             append(HTTP_HEADER_ACCEPT_LANGUAGE, PLAYBACK_TELEMETRY_ACCEPT_LANGUAGE)
             append(HTTP_HEADER_CACHE_CONTROL, PLAYBACK_TELEMETRY_CACHE_CONTROL)
             append("X-Goog-Api-Format-Version", "1")
@@ -438,14 +437,26 @@ class InnerTube {
         client: YouTubeClient = YouTubeClient.WEB_REMIX,
         authState: PlaybackAuthState = currentAuthState(),
     ) = withRetry {
-        httpClient.get(url) {
+        val safeUrl = if (url.startsWith("http://")) "https://${url.removePrefix("http://")}" else url
+        val parsed = Url(safeUrl)
+        httpClient.get(safeUrl) {
             ytPlaybackTrackingClient(client, authState = authState)
-            parameter("ver", PLAYBACK_TELEMETRY_VER)
-            parameter("c", client.clientName)
-            parameter("cpn", cpn)
-            parameter("prettyPrint", false)
-
-            if (playlistId != null) {
+            if (!parsed.parameters.contains("ver")) {
+                parameter("ver", PLAYBACK_TELEMETRY_VER)
+            }
+            if (!parsed.parameters.contains("c")) {
+                parameter("c", client.clientName)
+            }
+            if (!parsed.parameters.contains("cpn")) {
+                parameter("cpn", cpn)
+            }
+            if (!parsed.parameters.contains("cmt")) {
+                parameter("cmt", "0")
+            }
+            if (!parsed.parameters.contains("el")) {
+                parameter("el", "detailpage")
+            }
+            if (playlistId != null && !parsed.parameters.contains("list")) {
                 parameter("list", playlistId)
                 parameter("referrer", "https://music.youtube.com/playlist?list=$playlistId")
             }
@@ -682,6 +693,21 @@ class InnerTube {
                 LikeBody(
                     context = client.toContext(locale, visitorData, dataSyncId),
                     target = LikeBody.Target.PlaylistTarget(playlistId),
+                ),
+            )
+        }
+    }
+
+    suspend fun feedback(
+        client: YouTubeClient,
+        feedbackTokens: List<String>,
+    ) = withRetry {
+        httpClient.post("feedback") {
+            ytClient(client, setLogin = true)
+            setBody(
+                FeedbackBody(
+                    context = client.toContext(locale, visitorData, dataSyncId),
+                    feedbackTokens = feedbackTokens,
                 ),
             )
         }

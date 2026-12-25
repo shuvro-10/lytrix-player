@@ -72,6 +72,8 @@ class MetroCodec(
 
             MessageTypes.CLIENT_CAPABILITIES -> decode(ClientCapabilities.serializer(), payloadBytes)
             MessageTypes.SERVER_CAPABILITIES -> decode(ServerCapabilities.serializer(), payloadBytes)
+            MessageTypes.SERVER_RESTARTING -> decode(ServerRestartingPayload.serializer(), payloadBytes)
+            MessageTypes.SUGGESTION_SUBMITTED -> decode(SuggestionSubmittedPayload.serializer(), payloadBytes)
 
             else -> null
         }

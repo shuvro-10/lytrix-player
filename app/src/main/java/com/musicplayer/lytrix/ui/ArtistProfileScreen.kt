@@ -239,7 +239,19 @@ fun ArtistProfileScreen(
             } else if (artistPage != null) {
                 val page = artistPage!!
                 val isAudiobookAuthor = viewModel.currentMediaCategory.value == "AUDIOBOOK" || page.artist.id.startsWith("AUDIOBOOK_")
-                val isPodcastChannel = !isAudiobookAuthor && (page.artist.id.startsWith("UC") && (viewModel.currentMediaCategory.value == "PODCAST" || page.artist.title.contains("podcast", ignoreCase = true) || page.sections.any { it.title.contains("Podcast", ignoreCase = true) || it.title.contains("Episode", ignoreCase = true) || it.title.contains("Show", ignoreCase = true) }))
+                val hasMusicSections = page.sections.any { sec ->
+                    sec.title.contains("Songs", ignoreCase = true) ||
+                        sec.title.contains("Albums", ignoreCase = true) ||
+                        sec.title.contains("Singles", ignoreCase = true) ||
+                        sec.title.contains("Videos", ignoreCase = true)
+                }
+                val isPodcastChannel = !isAudiobookAuthor && page.artist.id.startsWith("UC") && (
+                    viewModel.currentMediaCategory.value == "PODCAST" ||
+                        (!hasMusicSections && (
+                            page.artist.title.contains("podcast", ignoreCase = true) ||
+                                page.sections.any { it.title.contains("Podcast", ignoreCase = true) || it.title.contains("Episode", ignoreCase = true) }
+                            ))
+                    )
                 var isSubscribed by remember(page.artist.id, isPodcastChannel, isAudiobookAuthor) {
                     mutableStateOf(
                         if (isAudiobookAuthor) viewModel.isAudiobookAuthorSubscribed(context, page.artist.id)
@@ -478,7 +490,13 @@ fun ArtistProfileScreen(
                                             } else if (isPodcastChannel) {
                                                 viewModel.togglePodcastChannelSubscribe(context, page.artist.id, page.artist.title, page.artist.thumbnail)
                                             } else {
-                                                viewModel.toggleArtistSubscribe(context, page.artist.id, page.artist.title, page.artist.thumbnail)
+                                                viewModel.toggleArtistSubscribe(
+                                                    context = context,
+                                                    artistId = page.artist.id,
+                                                    artistName = page.artist.title,
+                                                    artistThumb = page.artist.thumbnail,
+                                                    channelId = page.artist.channelId,
+                                                )
                                             }
                                             isSubscribed = !isSubscribed
                                             CoroutineScope(Dispatchers.IO).launch {
@@ -777,7 +795,12 @@ fun ArtistProfileScreen(
                     else -> ""
                 }
                 val type = if (item is AlbumItem) "Album" else "Playlist"
-                val title = when (item) {
+                val isCarouselExplicit = when (item) {
+            is AlbumItem -> item.explicit
+            is SongItem -> item.explicit
+            else -> false
+        }
+        val title = when (item) {
                     is AlbumItem -> item.title
                     is PlaylistItem -> item.title
                     else -> ""
@@ -787,7 +810,12 @@ fun ArtistProfileScreen(
                     is PlaylistItem -> item.author?.name.orEmpty()
                     else -> ""
                 }
-                val thumb = when (item) {
+                val isItemExplicit = when (item) {
+        is SongItem -> item.explicit
+        is AlbumItem -> item.explicit
+        else -> false
+    }
+    val thumb = when (item) {
                     is AlbumItem -> item.thumbnail
                     is PlaylistItem -> item.thumbnail
                     else -> ""
@@ -994,18 +1022,7 @@ private fun MetroArtistLatestReleaseCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (album.explicit) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f),
-                        ) {
-                            Text(
-                                text = "E",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                            )
-                        }
+                        LytrixExplicitBadge(tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     val meta = album.year?.toString() ?: "Album"
                     Text(
@@ -1071,6 +1088,11 @@ private fun MetroArtistSongRow(
         is PlaylistItem -> item.viewCountText.orEmpty()
         else -> ""
     }
+    val isItemExplicit = when (item) {
+        is SongItem -> item.explicit
+        is AlbumItem -> item.explicit
+        else -> false
+    }
     val thumb = when (item) {
         is SongItem -> item.thumbnail
         is VideoItem -> item.thumbnail
@@ -1132,6 +1154,7 @@ private fun MetroArtistSongRow(
                 primaryText = primaryArtist,
                 suffixText = suffix,
                 color = subColor,
+                explicit = isItemExplicit,
             )
         }
         IconButton(onClick = onLongClick, modifier = Modifier.size(40.dp)) {
@@ -1170,13 +1193,23 @@ private fun MetroArtistCarouselShelf(
         val item = items[index]
         val isArtist = item is ArtistItem
         val artShape: Shape = if (isArtist) CircleShape else RoundedCornerShape(MetroCarouselCornerRadius)
-        val thumb = when (item) {
+        val isItemExplicit = when (item) {
+        is SongItem -> item.explicit
+        is AlbumItem -> item.explicit
+        else -> false
+    }
+    val thumb = when (item) {
             is AlbumItem -> item.thumbnail
             is PlaylistItem -> item.thumbnail
             is ArtistItem -> item.thumbnail
             is SongItem -> item.thumbnail
             is VideoItem -> item.thumbnail
             else -> null
+        }
+        val isCarouselExplicit = when (item) {
+            is AlbumItem -> item.explicit
+            is SongItem -> item.explicit
+            else -> false
         }
         val title = when (item) {
             is AlbumItem -> item.title
@@ -1237,17 +1270,28 @@ private fun MetroArtistCarouselShelf(
                     textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (sub.isNotBlank()) {
-                    Text(
-                        text = sub,
-                        style = subtitleStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+                if (sub.isNotBlank() || isCarouselExplicit) {
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = if (isArtist) Arrangement.Center else Arrangement.Start,
+                    ) {
+                        if (isCarouselExplicit) {
+                            LytrixExplicitBadge(tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (sub.isNotBlank()) {
+                            Text(
+                                text = sub,
+                                style = subtitleStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
             }

@@ -1397,3 +1397,28 @@ fun NowPlayingLandscapeVideoFullScreen(
         }
     }
 }
+
+/**
+ * Shared artist-link resolver for all Now Playing screens & menus.
+ * Keeps exact channelId shortcut for podcasts and single-artist YouTube tracks,
+ * while routing multi-artist clicks (Spotify/YouTube collaborations) by the clicked artist name.
+ */
+fun resolveArtistNavigationTarget(
+    context: Context,
+    song: com.musicplayer.lytrix.model.Song?,
+    clickedArtist: String,
+): String {
+    val cleanClicked = clickedArtist.trim()
+    if (song == null) return cleanClicked
+    val isAb = song.mediaType == "AUDIOBOOK" || song.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
+    val isPod = song.mediaType == "PODCAST" || song.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
+    val ch = song.channelId?.trim().orEmpty()
+    if (isAb) return "AUDIOBOOK_$cleanClicked"
+    if (isPod) {
+        return if (ch.startsWith("UC")) ch
+        else "PODCAST_${song.album.takeIf { it.isNotBlank() && it != "Unknown Album" } ?: cleanClicked}"
+    }
+    val parsedArtists = com.musicplayer.lytrix.utils.ArtistSeparatorManager.splitArtists(context, song.artist)
+    val isSingleArtist = parsedArtists.size <= 1
+    return if (isSingleArtist && ch.startsWith("UC")) ch else cleanClicked
+}

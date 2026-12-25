@@ -124,8 +124,9 @@ data class LibraryPage(
                 renderer.isArtist || renderer.isUserChannel -> {
                     val thumbnail = renderer.thumbnailRenderer.getThumbnailUrl()
                         ?: renderer.thumbnailRenderer.musicThumbnailRenderer?.getBestThumbnail()?.normalizedUrl
+                    val rawBrowseId = renderer.navigationEndpoint.browseEndpoint?.browseId ?: return null
                     ArtistItem(
-                        id = renderer.navigationEndpoint.browseEndpoint?.browseId ?: return null,
+                        id = normalizeLibraryArtistId(rawBrowseId),
                         title =
                             renderer.title.runs
                                 ?.firstOrNull()
@@ -194,8 +195,9 @@ data class LibraryPage(
                 renderer.isArtist || renderer.isUserChannel -> {
                     val thumbnail = renderer.thumbnail?.musicThumbnailRenderer?.getBestThumbnail()?.normalizedUrl
                         ?: renderer.thumbnail?.getThumbnailUrl()
+                    val rawBrowseId = renderer.navigationEndpoint?.browseEndpoint?.browseId ?: return null
                     ArtistItem(
-                        id = renderer.navigationEndpoint?.browseEndpoint?.browseId ?: return null,
+                        id = normalizeLibraryArtistId(rawBrowseId),
                         title =
                             renderer.flexColumns
                                 .firstOrNull()
@@ -250,6 +252,9 @@ data class LibraryPage(
                 }
             }
         }
+
+        private fun normalizeLibraryArtistId(rawBrowseId: String): String =
+            if (rawBrowseId.startsWith("MPLAUC")) rawBrowseId.removePrefix("MPLA") else rawBrowseId
 
         private fun parseArtists(runs: List<Run>?): List<Artist> {
             val artists = mutableListOf<Artist>()

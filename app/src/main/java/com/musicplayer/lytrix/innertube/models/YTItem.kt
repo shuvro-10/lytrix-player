@@ -61,6 +61,7 @@ data class SongItem(
     val viewCount: Long? = null,
     override val thumbnailWidth: Int? = null,
     override val thumbnailHeight: Int? = null,
+    val historyFeedbackToken: String? = null,
 ) : YTItem() {
     override val shareLink: String
         get() = "https://music.youtube.com/watch?v=$id"

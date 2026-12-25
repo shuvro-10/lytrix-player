@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 val Context.youtubeDataStore: DataStore<Preferences> by preferencesDataStore(name = "youtube_preferences")
@@ -25,6 +27,19 @@ class YoutubePreferencesManager(private val context: Context) {
         val ACCOUNT_AVATAR_URL_KEY = stringPreferencesKey("accountAvatarUrl")
         val USE_LOGIN_FOR_BROWSE_KEY = booleanPreferencesKey("useLoginForBrowse")
         val YTM_SYNC_KEY = booleanPreferencesKey("ytmSync")
+        val LAST_LIBRARY_REFRESH_ACCOUNT_KEY = stringPreferencesKey("lastLibraryRefreshAccount")
+        val LAST_LIBRARY_REFRESH_EPOCH_KEY = longPreferencesKey("lastLibraryRefreshEpoch")
+
+        /** Stable per-account / brand-channel identifier matching Meld's libraryAccountKey. */
+        fun buildAccountKey(
+            dataSyncId: String?,
+            accountEmail: String?,
+            authUser: String?,
+        ): String {
+            val userPart = dataSyncId?.trim().orEmpty().ifBlank { accountEmail?.trim().orEmpty().ifBlank { "signed-out" } }
+            val authPart = authUser?.trim().orEmpty().ifBlank { "0" }
+            return "$userPart|$authPart"
+        }
     }
 
     suspend fun saveAuthData(
@@ -81,6 +96,32 @@ class YoutubePreferencesManager(private val context: Context) {
     val accountAvatarUrl: Flow<String> = context.youtubeDataStore.data.map { it[ACCOUNT_AVATAR_URL_KEY] ?: "" }
     val useLoginForBrowse: Flow<Boolean> = context.youtubeDataStore.data.map { it[USE_LOGIN_FOR_BROWSE_KEY] ?: true }
     val ytmSync: Flow<Boolean> = context.youtubeDataStore.data.map { it[YTM_SYNC_KEY] ?: true }
+
+    val lastLibraryRefreshAccount: Flow<String> = context.youtubeDataStore.data.map { it[LAST_LIBRARY_REFRESH_ACCOUNT_KEY] ?: "" }
+    val lastLibraryRefreshEpoch: Flow<Long> = context.youtubeDataStore.data.map { it[LAST_LIBRARY_REFRESH_EPOCH_KEY] ?: 0L }
+
+    suspend fun currentAccountKey(): String {
+        val prefs = context.youtubeDataStore.data.first()
+        return buildAccountKey(
+            dataSyncId = prefs[DATA_SYNC_ID_KEY],
+            accountEmail = prefs[ACCOUNT_EMAIL_KEY],
+            authUser = prefs[AUTH_USER_KEY],
+        )
+    }
+
+    suspend fun recordLibraryRefresh(accountKey: String, timestampMs: Long = System.currentTimeMillis()) {
+        context.youtubeDataStore.edit { preferences ->
+            preferences[LAST_LIBRARY_REFRESH_ACCOUNT_KEY] = accountKey
+            preferences[LAST_LIBRARY_REFRESH_EPOCH_KEY] = timestampMs
+        }
+    }
+
+    suspend fun clearSyncMetadata() {
+        context.youtubeDataStore.edit { preferences ->
+            preferences[LAST_LIBRARY_REFRESH_ACCOUNT_KEY] = ""
+            preferences[LAST_LIBRARY_REFRESH_EPOCH_KEY] = 0L
+        }
+    }
 
     suspend fun setUseLoginForBrowse(enabled: Boolean) {
         context.youtubeDataStore.edit { preferences ->

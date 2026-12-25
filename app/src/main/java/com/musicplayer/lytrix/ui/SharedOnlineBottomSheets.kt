@@ -28,6 +28,7 @@ import coil.compose.AsyncImage
 import com.musicplayer.lytrix.model.JioSaavnSong
 import java.io.File
 import java.net.URLEncoder
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -474,13 +475,31 @@ fun SharedYtPlaylistBottomSheet(
                         val set = targetPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
 
                         if (isSaved) {
+                            val safeName = playlistTitle.replace('/', '_')
                             set.remove(playlistTitle)
-                            targetPrefs.edit().putStringSet("names", set).apply()
-                            context.getSharedPreferences("$prefix$playlistTitle", Context.MODE_PRIVATE).edit().clear().apply()
-                            coverPrefs.edit().remove(playlistTitle).apply()
-                            timePrefs.edit().remove(playlistTitle).apply()
-                            idPrefs.edit().remove(playlistTitle).apply()
+                            set.remove(safeName)
+                            targetPrefs.edit().putStringSet("names", set).remove("count_$playlistTitle").remove("count_$safeName").remove("editable_$playlistTitle").remove("editable_$safeName").commit()
+                            context.getSharedPreferences("$prefix$playlistTitle", Context.MODE_PRIVATE).edit().clear().commit()
+                            context.getSharedPreferences("$prefix$safeName", Context.MODE_PRIVATE).edit().clear().commit()
+                            coverPrefs.edit().remove(playlistTitle).remove(safeName).commit()
+                            timePrefs.edit().remove(playlistTitle).remove(safeName).commit()
+                            idPrefs.edit().remove(playlistTitle).remove(safeName).commit()
+                            context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit().remove(playlistTitle).remove(safeName).commit()
                             isSaved = false
+                            val isPodType = playlistType.equals("Podcast", ignoreCase = true)
+                            val canSyncPodcast = !isPodType || com.musicplayer.lytrix.sync.YtmSyncMutations.isSyncableYouTubePodcastId(playlistId)
+                            if (canSyncPodcast && playlistId.isNotBlank()) {
+                                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                    com.musicplayer.lytrix.sync.YtmSyncMutations.syncCollectionSave(
+                                        context = context,
+                                        collectionId = playlistId,
+                                        isAlbum = playlistType.equals("Album", ignoreCase = true),
+                                        isPodcast = isPodType,
+                                        saved = false,
+                                        collectionTitle = safeName,
+                                    )
+                                }
+                            }
                         } else {
                             isSaved = true
                             Toast.makeText(context, "Saving $playlistType in background...", Toast.LENGTH_SHORT).show()

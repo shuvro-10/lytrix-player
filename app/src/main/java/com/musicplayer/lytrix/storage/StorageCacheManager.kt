@@ -185,6 +185,12 @@ object SongAudioCacheManager {
     }
 
     @Synchronized
+    fun getCachedResourceKeys(context: Context): Set<String> {
+        val cache = getOrCreateCache(context) ?: return emptySet()
+        return runCatching { cache.keys.toSet() }.getOrDefault(emptySet())
+    }
+
+    @Synchronized
     fun release() {
         runCatching { songCache?.release() }
         songCache = null

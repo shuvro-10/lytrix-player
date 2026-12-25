@@ -19,6 +19,7 @@ class PrivacyPreferencesManager(private val context: Context) {
         val PAUSE_SEARCH_HISTORY_KEY = booleanPreferencesKey("pause_search_history")
         val DISABLE_SCREENSHOT_KEY = booleanPreferencesKey("disable_screenshot")
         val CRASH_REPORTING_ENABLED_KEY = booleanPreferencesKey("crash_reporting_enabled")
+        val QUEUE_YTM_HISTORY_OFFLINE_KEY = booleanPreferencesKey("queue_youtube_history_offline")
 
         private const val PREFS_NAME = "privacy_quick_prefs"
         private const val PREF_PAUSE_LISTEN = "quick_pause_listen"
@@ -26,6 +27,7 @@ class PrivacyPreferencesManager(private val context: Context) {
         private const val PREF_PAUSE_SEARCH = "quick_pause_search"
         private const val PREF_DISABLE_SCREENSHOT = "quick_disable_screenshot"
         private const val PREF_CRASH_REPORTING = "quick_crash_reporting"
+        private const val PREF_QUEUE_YTM_HISTORY_OFFLINE = "quick_queue_ytm_history_offline"
 
         fun isPauseListenHistory(context: Context): Boolean {
             return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -51,6 +53,11 @@ class PrivacyPreferencesManager(private val context: Context) {
             return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getBoolean(PREF_CRASH_REPORTING, true)
         }
+
+        fun isQueueYtmHistoryOffline(context: Context): Boolean {
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(PREF_QUEUE_YTM_HISTORY_OFFLINE, true)
+        }
     }
 
     val pauseListenHistory: Flow<Boolean> = context.privacyDataStore.data.map {
@@ -71,6 +78,10 @@ class PrivacyPreferencesManager(private val context: Context) {
 
     val crashReportingEnabled: Flow<Boolean> = context.privacyDataStore.data.map {
         it[CRASH_REPORTING_ENABLED_KEY] ?: true
+    }
+
+    val queueYouTubeHistoryWhenOffline: Flow<Boolean> = context.privacyDataStore.data.map {
+        it[QUEUE_YTM_HISTORY_OFFLINE_KEY] ?: true
     }
 
     suspend fun setPauseListenHistory(enabled: Boolean) {
@@ -101,5 +112,11 @@ class PrivacyPreferencesManager(private val context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putBoolean(PREF_CRASH_REPORTING, enabled).apply()
         context.privacyDataStore.edit { it[CRASH_REPORTING_ENABLED_KEY] = enabled }
+    }
+
+    suspend fun setQueueYouTubeHistoryWhenOffline(enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(PREF_QUEUE_YTM_HISTORY_OFFLINE, enabled).apply()
+        context.privacyDataStore.edit { it[QUEUE_YTM_HISTORY_OFFLINE_KEY] = enabled }
     }
 }

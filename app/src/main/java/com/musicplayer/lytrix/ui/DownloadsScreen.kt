@@ -97,6 +97,18 @@ fun DownloadsScreen(
                         )
                     }
                 },
+                actions = {
+                    if (activeCount > 0) {
+                        TextButton(onClick = { OkHttpDownloader.cancelAllDownloads(context) }) {
+                            Text(
+                                text = "Cancel all",
+                                color = Color(0xFFFF5252),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = if (isDark) Color(0xFF0F0F0F) else MaterialTheme.colorScheme.background)
             )
         }

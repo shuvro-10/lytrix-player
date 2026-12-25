@@ -86,6 +86,11 @@ data class SearchEndpoint(
 ) : Endpoint()
 
 @Serializable
+data class FeedbackEndpoint(
+    val feedbackToken: String? = null,
+) : Endpoint()
+
+@Serializable
 data class QueueAddEndpoint(
     val queueInsertPosition: String,
     val queueTarget: QueueTarget,

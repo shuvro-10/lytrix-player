@@ -34,6 +34,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Deferred
 import kotlin.random.Random
 
@@ -76,6 +77,18 @@ import com.musicplayer.lytrix.listentogether.metro.MetroRoomRole
 import com.musicplayer.lytrix.listentogether.metro.PlaybackActions
 import com.musicplayer.lytrix.listentogether.metro.TrackInfo
 import kotlinx.coroutines.tasks.await
+
+internal fun isLocalDeviceAudio(song: Song): Boolean =
+    song.filePath !in listOf(
+        "ONLINE",
+        "ONLINE_LYTRIX",
+        "OFFLINE",
+        "ONLINE_PODCAST",
+        "OFFLINE_PODCAST",
+        "ONLINE_AUDIOBOOK",
+        "OFFLINE_AUDIOBOOK",
+        "ONLINE_RADIO",
+    ) && !song.uriString.startsWith("http", ignoreCase = true)
 
 class PlayerViewModel : ViewModel() {
 
@@ -164,6 +177,9 @@ class PlayerViewModel : ViewModel() {
     // 🔥 এক্সপ্লোর ট্যাবের জন্য আলাদা লিস্ট
     private val _exploreYtMusicSections = MutableStateFlow<List<YtMusicSection>>(emptyList())
     val exploreYtMusicSections: StateFlow<List<YtMusicSection>> = _exploreYtMusicSections
+    private val playlistLoadGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    private val _isPlaylistQueueLoading = MutableStateFlow(false)
+    val isPlaylistQueueLoading: StateFlow<Boolean> = _isPlaylistQueueLoading.asStateFlow()
     private val speedDialPrefs: android.content.SharedPreferences?
         get() = (appContext ?: runCatching { com.musicplayer.lytrix.LytrixApplication.instance }.getOrNull())
             ?.getSharedPreferences("speed_dial_db", android.content.Context.MODE_PRIVATE)
@@ -212,6 +228,7 @@ class PlayerViewModel : ViewModel() {
                 val title = obj.optString("title", "")
                 val artist = obj.optString("artist", "")
                 val isShow = id.startsWith("pod_") || id.startsWith("ab_") ||
+                    id.startsWith("spotify_") ||
                     title.contains("audiobook", ignoreCase = true) ||
                     title.contains("podcast", ignoreCase = true) ||
                     artist.contains("audiobook", ignoreCase = true) ||
@@ -2228,7 +2245,44 @@ class PlayerViewModel : ViewModel() {
 
     private var lastSentQueueList: List<Song> = emptyList()
 
+    fun playQueueItem(index: Int, song: Song) {
+        if (shouldBlockGuestPlayback()) {
+            Toast.makeText(appContext ?: com.musicplayer.lytrix.LytrixApplication.instance, "Only the host can control playback in Listen Together", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val controller = mediaController ?: return
+        val count = controller.mediaItemCount
+        if (count <= 0) {
+            playSongInternal(song, _currentQueueList.value.ifEmpty { listOf(song) }, null, cancelLoaderOnNewQueue = false)
+            return
+        }
+        val targetIndex = when {
+            index in 0 until count && controller.getMediaItemAt(index).mediaId == song.id.toString() -> index
+            else -> (0 until count).firstOrNull { controller.getMediaItemAt(it).mediaId == song.id.toString() }
+                ?: index.coerceIn(0, count - 1)
+        }
+        com.musicplayer.lytrix.service.PlaybackService.exit1to1VideoAudioMode()
+        isVideoTrackDisabledInBackground = false
+        _isVideoModeActive.value = false
+        _isVideoHandoffPending.value = false
+        cancelVideoHandoff()
+        releaseVideoPlayer()
+        _currentPosition.value = 0L
+        lastCountedSongId = null
+        controller.seekTo(targetIndex, 0L)
+        controller.play()
+    }
+
     fun playSong(song: Song, contextList: List<Song>? = null, initialPositionMs: Long? = null) {
+        playSongInternal(song, contextList, initialPositionMs, cancelLoaderOnNewQueue = true)
+    }
+
+    private fun playSongInternal(
+        song: Song,
+        contextList: List<Song>? = null,
+        initialPositionMs: Long? = null,
+        cancelLoaderOnNewQueue: Boolean = false,
+    ) {
         if (shouldBlockGuestPlayback()) {
             Toast.makeText(appContext ?: com.musicplayer.lytrix.LytrixApplication.instance, "Only the host can control playback in Listen Together", Toast.LENGTH_SHORT).show()
             return
@@ -2286,6 +2340,10 @@ class PlayerViewModel : ViewModel() {
         }
 
         if (!queueMatches) {
+            if (cancelLoaderOnNewQueue) {
+                playlistLoadGeneration.incrementAndGet()
+                _isPlaylistQueueLoading.value = false
+            }
             val mediaItems = listToPlay.map { s -> buildSongMediaItem(s) }
 
             controller.setMediaItems(mediaItems, index, startPos)
@@ -3029,7 +3087,7 @@ class PlayerViewModel : ViewModel() {
                     .putString("podcast_data_$songIdStr", jsonObj.toString())
                     .putString("audiobook_data_$songIdStr", jsonObj.toString())
                     .putStringSet("liked_ids", newSet)
-                    .apply()
+                    .commit()
             }
             val toastMsg = when (targetPref) {
                 "online_liked_podcasts" -> if (isLikedNow) "Saved to Liked Podcasts" else "Removed from Liked Podcasts"
@@ -3037,6 +3095,28 @@ class PlayerViewModel : ViewModel() {
                 else -> if (isLikedNow) "Saved to Cloud Likes" else "Removed from Cloud Likes"
             }
             Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+            if (targetPref == "online_liked_songs" && songIdStr.startsWith("spotify_")) {
+                com.musicplayer.lytrix.spotify.likes.SpotifyLikeOutbox.enqueue(context, songIdStr, isLikedNow)
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.musicplayer.lytrix.spotify.SpotifyRepository.syncSingleLikeToYouTube(
+                        context = context,
+                        spotifyTrackId = songIdStr,
+                        title = currentSongPlay.title,
+                        artist = currentSongPlay.artist,
+                        liked = isLikedNow,
+                    )
+                }
+            } else if (targetPref == "online_liked_songs") {
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.musicplayer.lytrix.sync.YtmSyncMutations.syncSongLike(
+                        context = context,
+                        songId = songIdStr,
+                        liked = isLikedNow,
+                        imageUrl = currentSongPlay.albumArtUriString.orEmpty(),
+                        mediaUrl = currentSongPlay.uriString,
+                    )
+                }
+            }
             performSilentSync(context)
             com.musicplayer.lytrix.widget.LytrixWidgetUpdater.scheduleUpdate(context, immediate = true)
             com.musicplayer.lytrix.service.PlaybackService.notifyFavoriteStateChanged()
@@ -3226,9 +3306,16 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun getEffectiveYouTubeVideoId(context: Context, song: Song): String? {
-        val baseId = song.originalId?.takeIf { it.isNotBlank() } ?: extractYouTubeIdFromUri(song.uriString) ?: return null
+        val rawOriginal = song.originalId?.takeIf { it.isNotBlank() }
+        if (rawOriginal != null && rawOriginal.startsWith("spotify_")) {
+            val matchPrefs = context.getSharedPreferences("youtube_match_overrides", Context.MODE_PRIVATE)
+            return matchPrefs.getString("override_$rawOriginal", null)?.takeIf { !it.startsWith("spotify_") }
+                ?: com.musicplayer.lytrix.spotify.SpotifyTrackResolver.getCurrentMatchId(context, rawOriginal)
+                ?: extractYouTubeIdFromUri(song.uriString)?.takeIf { !it.startsWith("spotify_") }
+        }
+        val baseId = rawOriginal ?: extractYouTubeIdFromUri(song.uriString) ?: return null
         val prefs = context.getSharedPreferences("youtube_match_overrides", Context.MODE_PRIVATE)
-        return prefs.getString("override_$baseId", null) ?: baseId
+        return (prefs.getString("override_$baseId", null) ?: baseId).takeIf { !it.startsWith("spotify_") }
     }
 
     fun hasYouTubeMatchOverride(context: Context, song: Song): Boolean {
@@ -3394,6 +3481,10 @@ class PlayerViewModel : ViewModel() {
             }
         }.apply()
 
+        if (baseId.startsWith("spotify_")) {
+            com.musicplayer.lytrix.spotify.SpotifyTrackResolver.saveManualOverride(context, baseId, selection.videoId)
+        }
+
         // 🧹 Clear in-memory counterpart and video unavailable cache for this song & video
         songKeys(song, selection.videoId).forEach { key ->
             counterpartMap.remove(key)
@@ -3472,6 +3563,34 @@ class PlayerViewModel : ViewModel() {
         preWarmedSongId = null
         preWarmJob?.cancel()
         releaseVideoPlayer()
+
+        if (baseId.startsWith("spotify_")) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val resolvedAutoYtId = com.musicplayer.lytrix.spotify.SpotifyTrackResolver.resetToAutomatic(
+                    context = context,
+                    title = origTitle,
+                    artist = origArtist,
+                    spotifyTrackId = baseId,
+                )
+                withContext(Dispatchers.Main) {
+                    if (resolvedAutoYtId.isBlank() || resolvedAutoYtId.startsWith("spotify_")) {
+                        Toast.makeText(context, "Could not find an automatic YouTube match", Toast.LENGTH_SHORT).show()
+                        return@withContext
+                    }
+                    val updated = song.copy(
+                        title = origTitle,
+                        artist = origArtist,
+                        uriString = "https://www.youtube.com/watch?v=$resolvedAutoYtId",
+                        albumArtUriString = origThumb,
+                        isVideo = origIsVideo,
+                    )
+                    applyUpdatedSongState(context, song, updated, replaceMediaUri = true)
+                    preWarmVideoIfEligible(context, updated)
+                    Toast.makeText(context, "Restored automatic YouTube match", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
 
         val updated = song.copy(
             title = origTitle,
@@ -3613,7 +3732,13 @@ class PlayerViewModel : ViewModel() {
 
         val isYtSong = !this.imageUrl.contains("saavn", ignoreCase = true)
         if (!isOffline && finalUri.isBlank() && isYtSong && this.id.isNotBlank()) {
-            finalUri = "https://www.youtube.com/watch?v=" + this.id
+            val resolvedId = if (this.id.startsWith("spotify_") && context != null) {
+                com.musicplayer.lytrix.spotify.SpotifyTrackResolver.getCurrentMatchId(context, this.id)
+                    ?.takeIf { it.isNotBlank() } ?: this.id
+            } else {
+                this.id
+            }
+            finalUri = "https://www.youtube.com/watch?v=" + resolvedId
         }
 
         return Song(
@@ -3633,7 +3758,8 @@ class PlayerViewModel : ViewModel() {
 
     fun playOnlineSong(
         selectedSong: com.musicplayer.lytrix.model.JioSaavnSong,
-        currentOnlineList: List<com.musicplayer.lytrix.model.JioSaavnSong>
+        currentOnlineList: List<com.musicplayer.lytrix.model.JioSaavnSong>,
+        isShuffle: Boolean = false,
     ) {
         if (shouldBlockGuestPlayback()) {
             Toast.makeText(appContext ?: com.musicplayer.lytrix.LytrixApplication.instance, "Only the host can control playback in Listen Together", Toast.LENGTH_SHORT).show()
@@ -3646,14 +3772,24 @@ class PlayerViewModel : ViewModel() {
         val context = appContext ?: return
         val appSongs = currentOnlineList.map { it.toAppSong(context) }
         val songToPlay = selectedSong.toAppSong(context)
+        currentOnlineList.forEach { item ->
+            if (item.id.startsWith("spotify_") && !item.albumId.isNullOrBlank() && !item.albumName.isNullOrBlank()) {
+                com.musicplayer.lytrix.spotify.SpotifyRepository.cacheTrackAlbum(
+                    context = context,
+                    spotifyTrackId = item.id,
+                    albumId = item.albumId,
+                    albumName = item.albumName,
+                )
+            }
+        }
         // 🔥 ম্যাজিক লজিক: চেক করছে গানটা ইউটিউবের কি না এবং লোকাল মেমোরিতে আছে কি না
         val isYtSong = !selectedSong.imageUrl.contains("saavn", ignoreCase = true)
         val isOffline = songToPlay.filePath == "OFFLINE"
-        if (isYtSong && !isOffline) {
-            // গানটি ইউটিউবের এবং ডাউনলোড করা নেই -> তাই NewPipe দিয়ে ফ্রেশ লিংক আনবে
+        if (isYtSong && (!isOffline || currentOnlineList.any { it.id.startsWith("spotify_") })) {
+            // গানটি ইউটিউব/স্পটিফাই প্লেলিস্টের -> প্লে-লিস্ট লোডার অফলাইন ও অনলাইন প্রোগ্রেসিভ কিউ হ্যান্ডেল করবে
             val ytList = currentOnlineList.map { PlayerViewModel.YtMusicTrack(it.id, it.name, it.artist, it.imageUrl) }
             val index = ytList.indexOfFirst { it.id == selectedSong.id }
-            playLytrixPlaylist(ytList, if (index != -1) index else 0, context)
+            playLytrixPlaylist(ytList, if (index != -1) index else 0, context, isShuffle = isShuffle)
         } else {
             // গানটি ডাউনলোড করা আছে অথবা জিওসাভনের -> সরাসরি প্লে হবে (ইন্টারনেট ছাড়া)
             playSong(songToPlay, appSongs)
@@ -3682,6 +3818,28 @@ class PlayerViewModel : ViewModel() {
                 android.widget.Toast.LENGTH_SHORT
             ).show()
             performSilentSync(context)
+            if (songIdStr.startsWith("spotify_")) {
+                com.musicplayer.lytrix.spotify.likes.SpotifyLikeOutbox.enqueue(context, songIdStr, false)
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.musicplayer.lytrix.spotify.SpotifyRepository.syncSingleLikeToYouTube(
+                        context = context,
+                        spotifyTrackId = songIdStr,
+                        title = song.name,
+                        artist = song.artist,
+                        liked = false,
+                    )
+                }
+            } else {
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.musicplayer.lytrix.sync.YtmSyncMutations.syncSongLike(
+                        context = context,
+                        songId = songIdStr,
+                        liked = false,
+                        imageUrl = song.imageUrl,
+                        mediaUrl = song.downloadUrl,
+                    )
+                }
+            }
         } else {
             newSet.add(songIdStr)
             _onlineLikedIds.value = newSet.toSet()
@@ -3703,13 +3861,35 @@ class PlayerViewModel : ViewModel() {
             prefs.edit()
                 .putString("song_data_$songIdStr", jsonObj.toString())
                 .putStringSet("liked_ids", newSet)
-                .apply()
+                .commit()
             android.widget.Toast.makeText(
                 context,
                 "Saved to Cloud Likes",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
             performSilentSync(context)
+            if (songIdStr.startsWith("spotify_")) {
+                com.musicplayer.lytrix.spotify.likes.SpotifyLikeOutbox.enqueue(context, songIdStr, true)
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.musicplayer.lytrix.spotify.SpotifyRepository.syncSingleLikeToYouTube(
+                        context = context,
+                        spotifyTrackId = songIdStr,
+                        title = song.name,
+                        artist = song.artist,
+                        liked = true,
+                    )
+                }
+            } else {
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.musicplayer.lytrix.sync.YtmSyncMutations.syncSongLike(
+                        context = context,
+                        songId = songIdStr,
+                        liked = true,
+                        imageUrl = song.imageUrl,
+                        mediaUrl = song.downloadUrl,
+                    )
+                }
+            }
         }
     }
 
@@ -4569,11 +4749,14 @@ class PlayerViewModel : ViewModel() {
     // ==========================================
     private val _searchHistory = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
     val searchHistory = _searchHistory.asStateFlow()
+    private val _searchHistoryClearedAt = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val searchHistoryClearedAt = _searchHistoryClearedAt.asStateFlow()
 
     fun loadSearchHistory(context: Context) {
         val prefs = context.getSharedPreferences("yt_search_history", Context.MODE_PRIVATE)
         val history = prefs.getString("history", "")?.split("||")?.filter { it.isNotBlank() } ?: emptyList()
         _searchHistory.value = history
+        _searchHistoryClearedAt.value = prefs.getLong("recent_search_songs_cleared_at", 0L)
     }
 
     fun saveSearchQuery(context: Context, query: String) {
@@ -4597,9 +4780,14 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun clearSearchHistory(context: Context) {
+        val clearedAt = System.currentTimeMillis()
         val prefs = context.getSharedPreferences("yt_search_history", Context.MODE_PRIVATE)
-        prefs.edit().clear().apply()
+        prefs.edit()
+            .remove("history")
+            .putLong("recent_search_songs_cleared_at", clearedAt)
+            .apply()
         _searchHistory.value = emptyList()
+        _searchHistoryClearedAt.value = clearedAt
     }
 
     fun clearOnlineListenHistory(context: Context) {
@@ -4700,14 +4888,49 @@ class PlayerViewModel : ViewModel() {
 
     fun fetchRemoteHistory() {
         viewModelScope.launch(Dispatchers.IO) {
-            _isRemoteHistoryLoading.value = true
+            if (_remoteHistoryPage.value == null) {
+                _isRemoteHistoryLoading.value = true
+            }
             try {
                 val result = com.musicplayer.lytrix.innertube.YouTube.musicHistory().getOrNull()
-                _remoteHistoryPage.value = result
+                if (result != null) {
+                    _remoteHistoryPage.value = result
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {
                 _isRemoteHistoryLoading.value = false
+            }
+        }
+    }
+
+    fun removeRemoteHistoryItem(
+        context: Context,
+        song: com.musicplayer.lytrix.innertube.models.SongItem,
+    ) {
+        val token = song.historyFeedbackToken?.takeIf { it.isNotBlank() }
+        if (token == null) {
+            android.widget.Toast.makeText(context, "Unavailable for this item", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = com.musicplayer.lytrix.innertube.YouTube.feedback(listOf(token))
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                if (result.isSuccess) {
+                    val current = _remoteHistoryPage.value
+                    if (current != null) {
+                        val updatedSections = current.sections.orEmpty().mapNotNull { sec ->
+                            val filtered = sec.songs.filterNot {
+                                it.historyFeedbackToken == token || (it.id == song.id && it.title == song.title)
+                            }
+                            if (filtered.isEmpty()) null else sec.copy(songs = filtered)
+                        }
+                        _remoteHistoryPage.value = current.copy(sections = updatedSections)
+                    }
+                    android.widget.Toast.makeText(context, "Removed from YouTube history", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    android.widget.Toast.makeText(context, "Could not remove from YouTube history", android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -4792,16 +5015,16 @@ class PlayerViewModel : ViewModel() {
                                 is com.musicplayer.lytrix.innertube.models.SongItem -> {
                                     if (isEpisodeSummary) {
                                         val dur = item.duration?.let { android.text.format.DateUtils.formatElapsedTime(it.toLong()) } ?: ""
-                                        YtMusicTrack(item.id, item.title, item.artists?.joinToString(", ") { it.name } ?: "Episode", item.thumbnail ?: "", dur, itemType = "Episode")
+                                        YtMusicTrack(item.id, item.title, item.artists?.joinToString(", ") { it.name } ?: "Episode", item.thumbnail ?: "", dur, itemType = "Episode", explicit = item.explicit)
                                     } else {
-                                        YtMusicTrack(item.id, item.title, item.artists?.joinToString(", ") { it.name } ?: "Unknown", item.thumbnail ?: "", item.viewCountText ?: "", itemType = "Song")
+                                        YtMusicTrack(item.id, item.title, item.artists?.joinToString(", ") { it.name } ?: "Unknown", item.thumbnail ?: "", item.viewCountText ?: "", itemType = "Song", explicit = item.explicit)
                                     }
                                 }
 
                                 is com.musicplayer.lytrix.innertube.models.AlbumItem -> {
                                     val author = item.artists?.joinToString(", ") { it.name }
                                     val albumText = if (!author.isNullOrBlank()) "Album • $author" else "Album"
-                                    YtMusicTrack(item.browseId, item.title, albumText, item.thumbnail ?: "", itemType = "Album")
+                                    YtMusicTrack(item.browseId, item.title, albumText, item.thumbnail ?: "", itemType = "Album", explicit = item.explicit)
                                 }
 
                                 is com.musicplayer.lytrix.innertube.models.ArtistItem -> {
@@ -4859,16 +5082,16 @@ class PlayerViewModel : ViewModel() {
                             is com.musicplayer.lytrix.innertube.models.SongItem -> {
                                 if (filterContext.equals("Episodes", ignoreCase = true)) {
                                     val dur = item.duration?.let { android.text.format.DateUtils.formatElapsedTime(it.toLong()) } ?: ""
-                                    YtMusicTrack(item.id, item.title, item.artists?.joinToString(", ") { it.name } ?: "Episode", item.thumbnail ?: "", dur, itemType = "Episode")
+                                    YtMusicTrack(item.id, item.title, item.artists?.joinToString(", ") { it.name } ?: "Episode", item.thumbnail ?: "", dur, itemType = "Episode", explicit = item.explicit)
                                 } else {
-                                    YtMusicTrack(item.id, item.title, item.artists?.joinToString(", ") { it.name } ?: "Unknown", item.thumbnail ?: "", item.viewCountText ?: "", itemType = "Song")
+                                    YtMusicTrack(item.id, item.title, item.artists?.joinToString(", ") { it.name } ?: "Unknown", item.thumbnail ?: "", item.viewCountText ?: "", itemType = "Song", explicit = item.explicit)
                                 }
                             }
 
                             is com.musicplayer.lytrix.innertube.models.AlbumItem -> {
                                 val author = item.artists?.joinToString(", ") { it.name }
                                 val albumText = if (!author.isNullOrBlank()) "Album • $author" else "Album"
-                                YtMusicTrack(item.browseId, item.title, albumText, item.thumbnail ?: "", itemType = "Album")
+                                YtMusicTrack(item.browseId, item.title, albumText, item.thumbnail ?: "", itemType = "Album", explicit = item.explicit)
                             }
 
                             is com.musicplayer.lytrix.innertube.models.ArtistItem -> {
@@ -5063,7 +5286,9 @@ class PlayerViewModel : ViewModel() {
         val artist: String,
         val thumbnailUrl: String,
         val playCount: String = "",
-        val itemType: String = ""
+        val itemType: String = "",
+        val explicit: Boolean = false,
+        val setVideoId: String? = null,
     )
 
     data class YtMusicSection(
@@ -5319,7 +5544,7 @@ class PlayerViewModel : ViewModel() {
                     val communitySections = mutableListOf<YtMusicSection>()
                     val standardRemoteSections = mutableListOf<YtMusicSection>()
                     remoteSections.forEach { section ->
-                        val isCommunity = section.title.contains("community", ignoreCase = true)
+                        val isCommunity = section.title.contains("trending community", ignoreCase = true)
                         if (isCommunity && section.tracks.isNotEmpty()) {
                             communitySections.add(section)
                         } else {
@@ -5402,7 +5627,7 @@ class PlayerViewModel : ViewModel() {
                                     browseId = section.endpoint?.browseId,
                                     params = section.endpoint?.params,
                                 )
-                                if (section.title.contains("community", ignoreCase = true)) {
+                                if (section.title.contains("trending community", ignoreCase = true)) {
                                     moreCommunity.add(sec)
                                 } else {
                                     moreStandard.add(sec)
@@ -5467,13 +5692,13 @@ class PlayerViewModel : ViewModel() {
                 ?: "Unknown"
             val dur = duration?.let { android.text.format.DateUtils.formatElapsedTime(it.toLong()) }
             val subtitle = if (dur != null && !viewCountText.isNullOrBlank()) "$viewCountText \u2022 $dur" else viewCountText ?: dur ?: ""
-            YtMusicTrack(id, title, artistName, thumbnail ?: "", subtitle, itemType = "Song")
+            YtMusicTrack(id, title, artistName, thumbnail ?: "", subtitle, itemType = "Song", explicit = explicit)
         }
 
         is com.musicplayer.lytrix.innertube.models.AlbumItem -> {
             val author = artists?.joinToString(", ") { it.name }
             val albumText = if (!author.isNullOrBlank()) "Album \u2022 $author" else "Album"
-            YtMusicTrack(browseId, title, albumText, thumbnail ?: "", itemType = "Album")
+            YtMusicTrack(browseId, title, albumText, thumbnail ?: "", itemType = "Album", explicit = explicit)
         }
 
         is com.musicplayer.lytrix.innertube.models.ArtistItem -> {
@@ -5607,6 +5832,13 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun loadNowPlayingRecommendations(song: Song, forceRefresh: Boolean = false) {
+        if (isLocalDeviceAudio(song)) {
+            nowPlayingRelatedJob?.cancel()
+            pendingRelatedRetrySong = null
+            _isNowPlayingRelatedLoading.value = false
+            _nowPlayingRelatedData.value = null
+            return
+        }
         val rawArtistName = song.artist.trim()
         val cleanPrimaryArtist = rawArtistName
             .split(",", "&", " feat.", " ft.", "/")
@@ -5673,7 +5905,8 @@ class PlayerViewModel : ViewModel() {
                             id = it.id,
                             title = it.title,
                             artist = it.artists?.joinToString(", ") { a -> a.name } ?: targetArtistName,
-                            thumbnailUrl = it.thumbnail ?: ""
+                            thumbnailUrl = it.thumbnail ?: "",
+                            explicit = it.explicit,
                         )
                     } ?: emptyList()
                     val matchedArtist = searchResult?.summaries?.flatMap { it.items }
@@ -5779,7 +6012,8 @@ class PlayerViewModel : ViewModel() {
                             id = songItem.id,
                             title = songItem.title,
                             artist = songItem.artists?.joinToString(", ") { it.name } ?: targetArtistName,
-                            thumbnailUrl = songItem.thumbnail ?: ""
+                            thumbnailUrl = songItem.thumbnail ?: "",
+                            explicit = songItem.explicit,
                         )
                     } ?: emptyList()
                 var similarTracks = relatedResult?.similarSongs
@@ -5789,7 +6023,8 @@ class PlayerViewModel : ViewModel() {
                             id = songItem.id,
                             title = songItem.title,
                             artist = songItem.artists?.joinToString(", ") { it.name } ?: "Unknown",
-                            thumbnailUrl = songItem.thumbnail ?: ""
+                            thumbnailUrl = songItem.thumbnail ?: "",
+                            explicit = songItem.explicit,
                         )
                     } ?: emptyList()
                 // If similarTracks is empty, supplement from nextResult queue (automix radio recommendations)
@@ -5801,7 +6036,8 @@ class PlayerViewModel : ViewModel() {
                                 id = songItem.id,
                                 title = songItem.title,
                                 artist = songItem.artists?.joinToString(", ") { it.name } ?: "Unknown",
-                                thumbnailUrl = songItem.thumbnail ?: ""
+                                thumbnailUrl = songItem.thumbnail ?: "",
+                                explicit = songItem.explicit,
                             )
                         }
 
@@ -5833,7 +6069,8 @@ class PlayerViewModel : ViewModel() {
                                 id = it.id,
                                 title = it.title,
                                 artist = it.artists?.joinToString(", ") { a -> a.name } ?: targetArtistName,
-                                thumbnailUrl = it.thumbnail ?: ""
+                                thumbnailUrl = it.thumbnail ?: "",
+                                explicit = it.explicit,
                             )
                         } ?: emptyList()
                     if (searchSongs.isNotEmpty()) {
@@ -6341,8 +6578,70 @@ class PlayerViewModel : ViewModel() {
     val ytPlaylistId = kotlinx.coroutines.flow.MutableStateFlow("")
     val ytAlbumPageDetails = kotlinx.coroutines.flow.MutableStateFlow<com.musicplayer.lytrix.innertube.pages.AlbumPage?>(null)
     val ytPlaylistPageDetails = kotlinx.coroutines.flow.MutableStateFlow<com.musicplayer.lytrix.innertube.pages.PlaylistPage?>(null)
+    private val _pendingSpotifyCollectionCard =
+        kotlinx.coroutines.flow.MutableStateFlow<com.musicplayer.lytrix.spotify.SpotifyCatalogCard?>(null)
+    val pendingSpotifyCollectionCard: kotlinx.coroutines.flow.StateFlow<com.musicplayer.lytrix.spotify.SpotifyCatalogCard?> =
+        _pendingSpotifyCollectionCard
+
+    fun consumePendingSpotifyCollectionCard() {
+        _pendingSpotifyCollectionCard.value = null
+    }
+
+    fun requestOpenSpotifyCollection(card: com.musicplayer.lytrix.spotify.SpotifyCatalogCard) {
+        _pendingSpotifyCollectionCard.value = card
+    }
+
     fun openAlbumForSong(context: android.content.Context, song: com.musicplayer.lytrix.model.Song) {
         val rawId = song.originalId?.takeIf { it.isNotBlank() } ?: song.id.toString()
+        if (rawId.startsWith("spotify_")) {
+            val cachedSp = com.musicplayer.lytrix.spotify.SpotifyRepository.getCachedTrackAlbum(rawId, context)
+            if (cachedSp != null) {
+                requestOpenSpotifyCollection(
+                    com.musicplayer.lytrix.spotify.SpotifyCatalogCard(
+                        id = cachedSp.first.removePrefix("spotify_album_"),
+                        title = cachedSp.second,
+                        subtitle = song.artist,
+                        imageUrl = song.albumArtUriString.orEmpty(),
+                        type = com.musicplayer.lytrix.spotify.SpotifyCardType.ALBUM,
+                    ),
+                )
+                return
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                val fetchedPair = com.musicplayer.lytrix.spotify.SpotifyRepository.fetchTrackAlbumInfo(context, rawId)
+                if (fetchedPair != null) {
+                    withContext(Dispatchers.Main) {
+                        requestOpenSpotifyCollection(
+                            com.musicplayer.lytrix.spotify.SpotifyCatalogCard(
+                                id = fetchedPair.first.removePrefix("spotify_album_"),
+                                title = fetchedPair.second,
+                                subtitle = song.artist,
+                                imageUrl = song.albumArtUriString.orEmpty(),
+                                type = com.musicplayer.lytrix.spotify.SpotifyCardType.ALBUM,
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+                // Fallback to YouTube /next lookup of the resolved YouTube video ID
+                val ytFallbackId = getEffectiveYouTubeVideoId(context, song)
+                if (!ytFallbackId.isNullOrBlank() && !ytFallbackId.startsWith("spotify_")) {
+                    val ep = com.musicplayer.lytrix.innertube.models.WatchEndpoint(videoId = ytFallbackId)
+                    val alb = runCatching { com.musicplayer.lytrix.innertube.YouTube.next(ep, followAutomixPreview = false).getOrNull() }
+                        .getOrNull()?.items?.firstOrNull()?.album
+                    if (alb?.id != null) {
+                        withContext(Dispatchers.Main) {
+                            loadYtPlaylistDetails(alb.id, "Album", alb.name.takeIf { it.isNotBlank() } ?: "Album")
+                        }
+                        return@launch
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Spotify album not found for this track", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
         val cached = resolvedSongAlbumCache[rawId]
         val currentResolved = _currentSongAlbumInfo.value?.takeIf { it.songKey == rawId }
         val immediateAlbumId = cached?.first
@@ -6429,18 +6728,42 @@ class PlayerViewModel : ViewModel() {
         if (isJioSaavn) return
 
         val directAlbumId = song.albumId?.takeIf { it.isNotBlank() }
+            ?: if (song.id.startsWith("spotify_")) {
+                com.musicplayer.lytrix.spotify.SpotifyRepository.getCachedTrackAlbum(song.id, context)?.first
+            } else null
         if (directAlbumId != null) {
-            loadYtPlaylistDetails(directAlbumId, "Album", song.albumName?.takeIf { it.isNotBlank() } ?: "Album")
+            val resolvedAlbumTitle = song.albumName?.takeIf { it.isNotBlank() }
+                ?: com.musicplayer.lytrix.spotify.SpotifyRepository.getCachedTrackAlbum(song.id, context)?.second
+                ?: "Album"
+            if (directAlbumId.startsWith("spotify_album_") || song.id.startsWith("spotify_")) {
+                requestOpenSpotifyCollection(
+                    com.musicplayer.lytrix.spotify.SpotifyCatalogCard(
+                        id = directAlbumId.removePrefix("spotify_album_"),
+                        title = resolvedAlbumTitle,
+                        subtitle = song.artist,
+                        imageUrl = song.imageUrl,
+                        type = com.musicplayer.lytrix.spotify.SpotifyCardType.ALBUM,
+                    ),
+                )
+            } else {
+                loadYtPlaylistDetails(directAlbumId, "Album", resolvedAlbumTitle)
+            }
             return
         }
 
+        val resolvedPlayableUri = if (song.id.startsWith("spotify_")) {
+            val cachedYt = com.musicplayer.lytrix.spotify.SpotifyTrackResolver.getCurrentMatchId(context, song.id)
+            cachedYt?.let { "https://www.youtube.com/watch?v=$it" } ?: ""
+        } else {
+            "https://www.youtube.com/watch?v=${song.id}"
+        }
         val tempSong = com.musicplayer.lytrix.model.Song(
             id = song.id.hashCode().toLong(),
             title = song.name,
             artist = song.artist,
             album = song.albumName ?: "",
             duration = 0L,
-            uriString = "https://www.youtube.com/watch?v=${song.id}",
+            uriString = resolvedPlayableUri,
             filePath = "ONLINE_LYTRIX",
             albumArtUriString = song.imageUrl,
             originalId = song.id
@@ -6451,6 +6774,19 @@ class PlayerViewModel : ViewModel() {
     // 🔥 প্লেলিস্ট বা অ্যালবামের ভেতরের গান বের করার ফাংশন
 
     fun loadYtPlaylistDetails(id: String, type: String, title: String) {
+        if (id.startsWith("spotify_album_") || id.startsWith("spotify_playlist_")) {
+            val isAlb = id.startsWith("spotify_album_")
+            requestOpenSpotifyCollection(
+                com.musicplayer.lytrix.spotify.SpotifyCatalogCard(
+                    id = id.removePrefix("spotify_album_").removePrefix("spotify_playlist_"),
+                    title = title.ifBlank { if (isAlb) "Album" else "Playlist" },
+                    subtitle = "Spotify",
+                    imageUrl = globalActiveYtCover,
+                    type = if (isAlb) com.musicplayer.lytrix.spotify.SpotifyCardType.ALBUM else com.musicplayer.lytrix.spotify.SpotifyCardType.PLAYLIST,
+                ),
+            )
+            return
+        }
         ytPlaylistType.value = type
         ytPlaylistId.value = id
         if (type == "Album") {
@@ -6474,6 +6810,7 @@ class PlayerViewModel : ViewModel() {
                         thumbnailUrl = ytItem.thumbnail ?: cachedAlbum.album.thumbnail,
                         playCount = durStr,
                         itemType = "Song",
+                        explicit = ytItem.explicit,
                     )
                 }
                 isYtPlaylistLoading.value = false
@@ -6495,7 +6832,25 @@ class PlayerViewModel : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             _ytPlaylistName.value = title
             try {
-                val items = if (type == "Album") {
+                val items = if (id.startsWith("spotify_album_") || id.startsWith("spotify_playlist_")) {
+                    val ctx = appContext ?: com.musicplayer.lytrix.LytrixApplication.instance
+                    val spSongs = if (id.startsWith("spotify_album_")) {
+                        com.musicplayer.lytrix.spotify.SpotifyRepository.fetchRemoteAlbumTracks(ctx, id)
+                    } else {
+                        com.musicplayer.lytrix.spotify.SpotifyRepository.fetchRemotePlaylistTracks(ctx, id)
+                    }
+                    ytAlbumPageDetails.value = null
+                    ytPlaylistPageDetails.value = null
+                    spSongs.map { s ->
+                        YtMusicTrack(
+                            id = s.id,
+                            title = s.name,
+                            artist = s.artist,
+                            thumbnailUrl = s.imageUrl,
+                            itemType = "Song",
+                        )
+                    }
+                } else if (type == "Album") {
                     val albumPage = com.musicplayer.lytrix.innertube.YouTube.album(id).getOrNull()
                     if (albumPage != null) {
                         albumPageCache[id] = albumPage
@@ -6516,7 +6871,8 @@ class PlayerViewModel : ViewModel() {
                             artist = ytItem.artists?.joinToString(", ") { a -> a.name } ?: albumPage.album.artists?.joinToString(", ") { it.name } ?: "Unknown",
                             thumbnailUrl = ytItem.thumbnail ?: albumPage.album.thumbnail,
                             playCount = durStr,
-                            itemType = "Song"
+                            itemType = "Song",
+                            explicit = ytItem.explicit,
                         )
                     }
 
@@ -6630,7 +6986,9 @@ class PlayerViewModel : ViewModel() {
                             artist = ytItem.artists?.joinToString(", ") { a -> a.name } ?: "Unknown",
                             thumbnailUrl = ytItem.thumbnail ?: plPage.playlist.thumbnail ?: "",
                             playCount = durStr,
-                            itemType = "Song"
+                            itemType = "Song",
+                            explicit = ytItem.explicit,
+                            setVideoId = ytItem.setVideoId,
                         )
                     }
                 }
@@ -6646,15 +7004,23 @@ class PlayerViewModel : ViewModel() {
 
     // 🔥 ম্যাজিক ফাংশন: ArchiveToon এর মতো সাইলেন্টলি ইনারটিউব দিয়ে ১০০+ গান একসাথে সেভ করবে
 
-    fun saveYtPlaylistSilently(id: String, type: String, title: String, thumbnailUrl: String, context: android.content.Context) {
+    fun saveYtPlaylistSilently(
+        id: String,
+        type: String,
+        title: String,
+        thumbnailUrl: String,
+        context: android.content.Context,
+        callRemoteSave: Boolean = true,
+    ) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val safeTitle = title.replace('/', '_')
             val dbName = if (type == "Album") "online_albums_meta" else if (type == "Podcast") "online_podcasts_meta" else "online_playlists_meta"
             val prefix = if (type == "Album") "online_album_" else if (type == "Podcast") "online_podcast_" else "online_pl_"
             val targetPrefs = context.getSharedPreferences(dbName, android.content.Context.MODE_PRIVATE)
             val coverPrefs = context.getSharedPreferences("playlist_covers", android.content.Context.MODE_PRIVATE)
             val timePrefs = context.getSharedPreferences("playlist_time", android.content.Context.MODE_PRIVATE)
             val idPrefs = context.getSharedPreferences("playlist_ids", android.content.Context.MODE_PRIVATE)
-            val songPrefs = context.getSharedPreferences("$prefix$title", android.content.Context.MODE_PRIVATE)
+            val songPrefs = context.getSharedPreferences("$prefix$safeTitle", android.content.Context.MODE_PRIVATE)
             try {
                 // ১. ইনারটিউব API দিয়ে চোখের পলকে সব গান ফেচ করে আনা হচ্ছে (NewPipe বাদ!)
                 val items = if (type == "Album") {
@@ -6682,8 +7048,18 @@ class PlayerViewModel : ViewModel() {
                 } else {
                     // "VL" প্রিফিক্স থাকলে রিমুভ করে নেবে, যাতে ইনারটিউব কনফিউজড না হয়
                     val cleanId = id.removePrefix("VL")
-                    com.musicplayer.lytrix.innertube.YouTube.playlist(cleanId).getOrNull()?.songs?.mapNotNull { ytItem ->
-                        YtMusicTrack(ytItem.id, ytItem.title, ytItem.artists?.joinToString(", ") { a -> a.name } ?: "Unknown", ytItem.thumbnail ?: "")
+                    val plPage = com.musicplayer.lytrix.innertube.YouTube.playlist(cleanId).getOrNull()
+                    if (plPage != null && type == "Playlist") {
+                        targetPrefs.edit().putBoolean("editable_$title", plPage.playlist.isEditable).apply()
+                    }
+                    plPage?.songs?.mapNotNull { ytItem ->
+                        YtMusicTrack(
+                            id = ytItem.id,
+                            title = ytItem.title,
+                            artist = ytItem.artists?.joinToString(", ") { a -> a.name } ?: "Unknown",
+                            thumbnailUrl = ytItem.thumbnail ?: "",
+                            setVideoId = ytItem.setVideoId,
+                        )
                     }
                 }
 
@@ -6691,7 +7067,7 @@ class PlayerViewModel : ViewModel() {
                 // ২. গানগুলো ডাটাবেসে সেভ করা হচ্ছে
                 val editor = songPrefs.edit()
                 editor.clear() // পুরনো ডাটা থাকলে ক্লিন করে নেবে
-                tracks.forEach { track ->
+                tracks.forEachIndexed { idx, track ->
                     val obj = org.json.JSONObject()
                     obj.put("id", track.id)
                     obj.put("originalId", track.id)
@@ -6701,22 +7077,42 @@ class PlayerViewModel : ViewModel() {
                     // 🔥 গানের নিজস্ব ছবি থাকলে সেটা, না থাকলে এলবামের ছবি বসবে
                     obj.put("imageUrl", track.thumbnailUrl.ifEmpty { thumbnailUrl })
                     obj.put("downloadUrl", "")
-                    editor.putString(track.id, obj.toString())
+                    obj.put("order_index", idx)
+                    if (!track.setVideoId.isNullOrBlank()) obj.put("setVideoId", track.setVideoId)
+                    val entryKey = if (!track.setVideoId.isNullOrBlank()) "song_${track.id}_${track.setVideoId}" else track.id
+                    editor.putString(entryKey, obj.toString())
                 }
 
                 editor.apply()
                 // ৩. এলবাম/প্লেলিস্টের মেটাডেটা সেভ করা হচ্ছে
+                val isPodType = type.equals("Podcast", ignoreCase = true)
+                val canSyncRemote = (!isPodType || com.musicplayer.lytrix.sync.YtmSyncMutations.isSyncableYouTubePodcastId(id))
+                val isYtmSynced = canSyncRemote &&
+                    com.musicplayer.lytrix.sync.YtmSyncMutations.canSyncWithAccount(context)
+                val sourceLabel = if (isYtmSynced) "$type • YouTube Sync" else "YouTube"
                 val set = targetPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                set.add(title)
-                targetPrefs.edit().putStringSet("names", set).apply()
-                coverPrefs.edit().putString(title, thumbnailUrl).apply()
-                timePrefs.edit().putLong(title, System.currentTimeMillis()).apply()
-                idPrefs.edit().putString(title, id).apply()
+                set.add(safeTitle)
+                targetPrefs.edit()
+                    .putStringSet("names", set)
+                    .putInt("count_$safeTitle", tracks.size)
+                    .commit()
+                coverPrefs.edit().putString(safeTitle, thumbnailUrl).commit()
+                timePrefs.edit().putLong(safeTitle, System.currentTimeMillis()).commit()
+                idPrefs.edit().putString(safeTitle, id).commit()
                 context.getSharedPreferences("playlist_source", android.content.Context.MODE_PRIVATE)
                     .edit()
-                    .putString(title, "YouTube")
-                    .apply()
-                targetPrefs.edit().putInt("count_$title", tracks.size).apply()
+                    .putString(safeTitle, sourceLabel)
+                    .commit()
+                if (callRemoteSave && canSyncRemote && id.isNotBlank()) {
+                    com.musicplayer.lytrix.sync.YtmSyncMutations.syncCollectionSave(
+                        context = context,
+                        collectionId = id,
+                        isAlbum = type.equals("Album", ignoreCase = true),
+                        isPodcast = isPodType,
+                        saved = true,
+                        collectionTitle = safeTitle,
+                    )
+                }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     android.widget.Toast.makeText(context, "$type Synced! (${tracks.size} tracks saved)", android.widget.Toast.LENGTH_SHORT).show()
                 }
@@ -6772,7 +7168,7 @@ class PlayerViewModel : ViewModel() {
                         if (epItems.isNullOrEmpty()) {
                             val cleanId = if (id.startsWith("MPSP")) id.removePrefix("MPSP") else id.removePrefix("VL")
                             val targetId = if (cleanId.startsWith("VL")) cleanId else "VL$cleanId"
-                            epItems = com.musicplayer.lytrix.innertube.YouTube.playlist(targetId).getOrNull()?.songs?.mapNotNull { ytItem ->
+                            epItems = com.musicplayer.lytrix.innertube.YouTube.playlist(targetId).completed().getOrNull()?.songs?.mapNotNull { ytItem ->
                                 YtMusicTrack(ytItem.id, ytItem.title, ytItem.artists?.joinToString(", ") { a -> a.name } ?: "Unknown", ytItem.thumbnail ?: "", itemType = "Episode")
                             }
                         }
@@ -6780,7 +7176,7 @@ class PlayerViewModel : ViewModel() {
                         epItems
                     } else {
                         val cleanId = id.removePrefix("VL")
-                        com.musicplayer.lytrix.innertube.YouTube.playlist(cleanId).getOrNull()?.songs?.mapNotNull { ytItem ->
+                        com.musicplayer.lytrix.innertube.YouTube.playlist(cleanId).completed().getOrNull()?.songs?.mapNotNull { ytItem ->
                             YtMusicTrack(ytItem.id, ytItem.title, ytItem.artists?.joinToString(", ") { a -> a.name } ?: "Unknown", ytItem.thumbnail ?: "")
                         }
                     }
@@ -6831,11 +7227,81 @@ class PlayerViewModel : ViewModel() {
         ytPlaylistPageDetails.value = null
     }
 
+    private suspend fun resolveYtTrackToAppSong(
+        context: Context,
+        track: YtMusicTrack,
+        resolvedAlbum: String,
+    ): Song? {
+        val localFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(
+            context,
+            track.id,
+            track.title,
+        )
+        val cleanArtist = cleanArtistDisplayName(track.artist)
+        if (localFile != null && localFile.exists()) {
+            return Song(
+                id = track.id.hashCode().toLong(),
+                title = track.title,
+                artist = cleanArtist,
+                album = if (resolvedAlbum.isNotBlank()) resolvedAlbum else "Offline Downloaded",
+                duration = 0L,
+                uriString = "file://" + localFile.absolutePath,
+                filePath = "OFFLINE",
+                albumArtUriString = track.thumbnailUrl,
+                isVideo = false,
+                hasLyrics = false,
+                originalId = track.id,
+            )
+        }
+        val thumb = track.thumbnailUrl
+        var realId = if (thumb.contains("ytimg.com/vi/")) {
+            thumb.substringAfter("vi/").substringBefore("/")
+        } else {
+            track.id
+        }
+        if (realId.startsWith("spotify_")) {
+            realId = com.musicplayer.lytrix.spotify.SpotifyTrackResolver.resolveToYouTubeId(
+                context = context,
+                title = track.title,
+                artist = track.artist,
+                spotifyTrackId = realId,
+            )
+        }
+        if (realId.isBlank() || realId.startsWith("spotify_")) return null
+        return Song(
+            id = realId.hashCode().toLong(),
+            title = track.title,
+            artist = cleanArtist,
+            album = resolvedAlbum,
+            duration = 0L,
+            uriString = "https://www.youtube.com/watch?v=$realId",
+            filePath = "ONLINE_LYTRIX",
+            albumArtUriString = track.thumbnailUrl,
+            isVideo = false,
+            hasLyrics = false,
+            originalId = track.id,
+        )
+    }
+
+    private fun trackNeedsNetworkSpotifyResolve(context: Context, track: YtMusicTrack): Boolean {
+        val thumb = track.thumbnailUrl
+        val idCandidate = if (thumb.contains("ytimg.com/vi/")) {
+            thumb.substringAfter("vi/").substringBefore("/")
+        } else {
+            track.id
+        }
+        return idCandidate.startsWith("spotify_") &&
+            com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(context, track.id, track.title)?.exists() != true &&
+            com.musicplayer.lytrix.spotify.SpotifyTrackResolver.getCurrentMatchId(context, idCandidate) == null &&
+            !com.musicplayer.lytrix.spotify.SpotifyTrackResolver.isKnownMissingOnYouTube(context, idCandidate)
+    }
+
     fun playLytrixPlaylist(
         tracks: List<YtMusicTrack>,
         startIndex: Int,
         context: android.content.Context,
-        albumTitle: String? = null
+        albumTitle: String? = null,
+        isShuffle: Boolean = false,
     ) {
         if (shouldBlockGuestPlayback()) {
             Toast.makeText(appContext ?: com.musicplayer.lytrix.LytrixApplication.instance, "Only the host can control playback in Listen Together", Toast.LENGTH_SHORT).show()
@@ -6848,87 +7314,127 @@ class PlayerViewModel : ViewModel() {
         val resolvedAlbum = albumTitle?.takeIf { it.isNotBlank() } ?: ""
         val clickedTrack = tracks[safeStartIndex]
         saveToYtHistory(clickedTrack)
+        val loadGen = playlistLoadGeneration.incrementAndGet()
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val firstThumb = clickedTrack.thumbnailUrl
-            var firstRealId = if (firstThumb.contains("ytimg.com/vi/")) firstThumb.substringAfter("vi/").substringBefore("/") else clickedTrack.id
-            if (firstRealId.startsWith("spotify_")) {
-                firstRealId = com.musicplayer.lytrix.spotify.SpotifyTrackResolver.resolveToYouTubeId(context, clickedTrack.title, clickedTrack.artist, firstRealId)
-            }
-            val cleanFirstArtist = cleanArtistDisplayName(clickedTrack.artist)
-            val firstAppSong = Song(
-                id = firstRealId.hashCode().toLong(), title = clickedTrack.title, artist = cleanFirstArtist,
-                album = resolvedAlbum, duration = 0L,
-                uriString = "https://www.youtube.com/watch?v=$firstRealId",
-                filePath = "ONLINE_LYTRIX", albumArtUriString = clickedTrack.thumbnailUrl,
-                isVideo = false, hasLyrics = false, originalId = clickedTrack.id
-            )
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                playSong(firstAppSong, listOf(firstAppSong))
-            }
-
-            // 🔥 বাগ ফিক্স: ক্লিক করা গানের আগে যে গানগুলো আছে সেগুলোও queue-এ add করো
-            // যাতে Previous বাটনে ক্লিক করলে আগের গান play হয়
-            val prevTracks = tracks.take(safeStartIndex).takeLast(10) // সর্বোচ্চ ১০টা আগের গান
-            val prevSongs = prevTracks.map { track ->
-                val thumb = track.thumbnailUrl
-                var realId = if (thumb.contains("ytimg.com/vi/")) thumb.substringAfter("vi/").substringBefore("/") else track.id
-                if (realId.startsWith("spotify_")) {
-                    realId = com.musicplayer.lytrix.spotify.SpotifyTrackResolver.resolveToYouTubeId(context, track.title, track.artist, realId)
-                }
-                val cleanPrevArtist = cleanArtistDisplayName(track.artist)
-                Song(
-                    id = realId.hashCode().toLong(), title = track.title, artist = cleanPrevArtist,
-                    album = resolvedAlbum, duration = 0L,
-                    uriString = "https://www.youtube.com/watch?v=$realId",
-                    filePath = "ONLINE_LYTRIX", albumArtUriString = track.thumbnailUrl,
-                    isVideo = false, hasLyrics = false, originalId = track.id
-                )
-            }
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                val controller = mediaController ?: return@withContext
-                // Only prepend previous tracks if user is still on the song we just launched
-                if (controller.currentMediaItem?.mediaId != firstAppSong.id.toString()) return@withContext
-
-                if (prevSongs.isNotEmpty()) {
-                    val resumePosMs = controller.currentPosition.coerceAtLeast(0L)
-                    val prevMediaItems = prevSongs.map { song -> buildSongMediaItem(song) }
-
-                    // আগের গানগুলো index 0 এ insert করো (current song index 0 এ আছে, ওগুলো সামনে যাবে)
-                    controller.addMediaItems(0, prevMediaItems)
-                    // Media3 নিজেই current index-কে prevSongs.size-এ না সরালে তবেই seek করো
-                    if (controller.currentMediaItemIndex != prevSongs.size) {
-                        controller.seekTo(prevSongs.size, resumePosMs)
+            val batchSize = 5
+            try {
+                val firstAppSong = runCatching { resolveYtTrackToAppSong(context, clickedTrack, resolvedAlbum) }.getOrNull()
+                if (firstAppSong == null) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        Toast.makeText(context, "Could not find a playable YouTube version for ${clickedTrack.title}", Toast.LENGTH_SHORT).show()
                     }
-                    val updatedList = _currentQueueList.value.toMutableList()
-                    prevSongs.reversed().forEach { updatedList.add(0, it) }
-                    _currentQueueList.value = updatedList
+                    return@launch
                 }
-            }
-
-            // ক্লিক করা গানের পরের গানগুলো (Next songs)
-            val nextTracks = tracks.drop(safeStartIndex + 1).take(15)
-            for (track in nextTracks) {
-                val thumb = track.thumbnailUrl
-                var realId = if (thumb.contains("ytimg.com/vi/")) thumb.substringAfter("vi/").substringBefore("/") else track.id
-                if (realId.startsWith("spotify_")) {
-                    realId = com.musicplayer.lytrix.spotify.SpotifyTrackResolver.resolveToYouTubeId(context, track.title, track.artist, realId)
-                }
-                val cleanNextArtist = cleanArtistDisplayName(track.artist)
-                val nextAppSong = Song(
-                    id = realId.hashCode().toLong(), title = track.title, artist = cleanNextArtist,
-                    album = resolvedAlbum, duration = 0L,
-                    uriString = "https://www.youtube.com/watch?v=$realId",
-                    filePath = "ONLINE_LYTRIX", albumArtUriString = track.thumbnailUrl,
-                    isVideo = false, hasLyrics = false, originalId = track.id
-                )
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    val controller = mediaController ?: return@withContext
-                    if (controller.currentMediaItem?.mediaId != firstAppSong.id.toString()) return@withContext
-                    val mediaItem = buildSongMediaItem(nextAppSong)
-                    val currentList = _currentQueueList.value.toMutableList()
-                    currentList.add(nextAppSong)
-                    _currentQueueList.value = currentList
-                    controller.addMediaItem(mediaItem)
+                    if (loadGen != playlistLoadGeneration.get()) return@withContext
+                    playSongInternal(firstAppSong, listOf(firstAppSong), cancelLoaderOnNewQueue = false)
+                }
+
+                // Previous tracks — nearest-first chunks of 5 behind current song
+                val rawPrev = tracks.take(safeStartIndex)
+                val prevToLoad = if (
+                    isShuffle ||
+                    _shuffleModeEnabled.value ||
+                    rawPrev.size <= 40 ||
+                    !rawPrev.any { trackNeedsNetworkSpotifyResolve(context, it) }
+                ) {
+                    rawPrev
+                } else {
+                    rawPrev.takeLast(40)
+                }
+                val prevChunksNearestFirst = prevToLoad.reversed().chunked(batchSize).map { it.reversed() }
+                for ((prevIdx, prevChunk) in prevChunksNearestFirst.withIndex()) {
+                    if (loadGen != playlistLoadGeneration.get()) break
+                    if (prevIdx > 0 && prevChunk.any { trackNeedsNetworkSpotifyResolve(context, it) }) {
+                        delay(800L)
+                        if (loadGen != playlistLoadGeneration.get()) break
+                    }
+                    if (loadGen == playlistLoadGeneration.get()) _isPlaylistQueueLoading.value = true
+                    val resolvedPrev = coroutineScope {
+                        prevChunk.map { track ->
+                            async { runCatching { resolveYtTrackToAppSong(context, track, resolvedAlbum) }.getOrNull() }
+                        }.awaitAll().filterNotNull()
+                    }
+                    if (resolvedPrev.isEmpty()) continue
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        if (loadGen != playlistLoadGeneration.get()) return@withContext
+                        val controller = mediaController ?: return@withContext
+                        if (controller.mediaItemCount == 0) return@withContext
+                        val curIdx = controller.currentMediaItemIndex.coerceAtLeast(0)
+                        val resumePosMs = controller.currentPosition.coerceAtLeast(0L)
+                        val prevMediaItems = resolvedPrev.map { song -> buildSongMediaItem(song) }
+                        controller.addMediaItems(0, prevMediaItems)
+                        val targetIdx = curIdx + resolvedPrev.size
+                        if (controller.currentMediaItemIndex != targetIdx) {
+                            controller.seekTo(targetIdx, resumePosMs)
+                        }
+                        val updatedList = _currentQueueList.value.toMutableList()
+                        resolvedPrev.reversed().forEach { updatedList.add(0, it) }
+                        _currentQueueList.value = updatedList
+                        lastSentQueueList = updatedList
+                    }
+                }
+
+                // Upcoming tracks — first 5 immediately, then smoothly over time (5 every ~0.85s)
+                // up to ~70 uncached Spotify tracks ahead, and pacing naturally with playback on 100+ track lists
+                // so playlists of 50-100 songs complete without stopping while avoiding YouTube IP blocks.
+                val nextChunks = tracks.drop(safeStartIndex + 1).chunked(batchSize)
+                var uncachedSpotifyBatchesResolved = 0
+                for ((chunkIndex, chunk) in nextChunks.withIndex()) {
+                    if (loadGen != playlistLoadGeneration.get()) break
+
+                    val chunkNeedsNetworkResolve = chunk.any { trackNeedsNetworkSpotifyResolve(context, it) }
+
+                    if (chunkIndex > 0) {
+                        if (chunkNeedsNetworkResolve) {
+                            val gentleDelayMs = if (uncachedSpotifyBatchesResolved >= 14) 1800L else 1500L
+                            delay(gentleDelayMs)
+                            if (loadGen != playlistLoadGeneration.get()) break
+
+                            // On very large uncached Spotify playlists (80+ tracks), hold at ~70 ahead until playback advances
+                            if (uncachedSpotifyBatchesResolved >= 14 && !isShuffle && !_shuffleModeEnabled.value) {
+                                _isPlaylistQueueLoading.value = false
+                                while (loadGen == playlistLoadGeneration.get() && !isShuffle && !_shuffleModeEnabled.value) {
+                                    val aheadCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        val c = mediaController
+                                        if (c == null || c.mediaItemCount == 0) -1
+                                        else (c.mediaItemCount - 1 - c.currentMediaItemIndex)
+                                    }
+                                    if (aheadCount in 0 until 60) break
+                                    delay(800L)
+                                }
+                                if (loadGen != playlistLoadGeneration.get()) break
+                            }
+                        } else {
+                            delay(30L)
+                            if (loadGen != playlistLoadGeneration.get()) break
+                        }
+                    }
+
+                    if (loadGen == playlistLoadGeneration.get()) _isPlaylistQueueLoading.value = true
+                    val resolvedChunk = coroutineScope {
+                        chunk.map { track ->
+                            async { runCatching { resolveYtTrackToAppSong(context, track, resolvedAlbum) }.getOrNull() }
+                        }.awaitAll().filterNotNull()
+                    }
+                    if (chunkNeedsNetworkResolve) uncachedSpotifyBatchesResolved++
+                    if (resolvedChunk.isEmpty()) continue
+                    if (loadGen != playlistLoadGeneration.get()) break
+
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        if (loadGen != playlistLoadGeneration.get()) return@withContext
+                        val controller = mediaController ?: return@withContext
+                        val mediaItems = resolvedChunk.map { buildSongMediaItem(it) }
+                        val currentList = _currentQueueList.value.toMutableList()
+                        currentList.addAll(resolvedChunk)
+                        _currentQueueList.value = currentList
+                        lastSentQueueList = currentList
+                        controller.addMediaItems(mediaItems)
+                    }
+                }
+            } finally {
+                if (loadGen == playlistLoadGeneration.get()) {
+                    _isPlaylistQueueLoading.value = false
                 }
             }
         }
@@ -7012,7 +7518,7 @@ class PlayerViewModel : ViewModel() {
                     Toast.makeText(context, "Could not load tracks for $title", Toast.LENGTH_SHORT).show()
                 } else {
                     val albumArg = if (type == "Album") title else null
-                    playLytrixPlaylist(fetched.shuffled(), 0, context, albumTitle = albumArg)
+                    playLytrixPlaylist(fetched.shuffled(), 0, context, albumTitle = albumArg, isShuffle = true)
                 }
             }
         }
@@ -8558,7 +9064,7 @@ class PlayerViewModel : ViewModel() {
         val context = appContext ?: return
         if (com.musicplayer.lytrix.ui.PrivacyPreferencesManager.isPauseListenHistory(context)) return
         if (currentMediaCategory.value in listOf("PODCAST", "AUDIOBOOK")) return
-        if (track.id.startsWith("pod_") || track.id.startsWith("ab_")) return
+        if (track.id.startsWith("pod_") || track.id.startsWith("ab_") || track.id.startsWith("spotify_")) return
         if (track.title.contains("audiobook", ignoreCase = true) || track.title.contains("podcast", ignoreCase = true) ||
             track.artist.contains("audiobook", ignoreCase = true) || track.artist.contains("podcast", ignoreCase = true) ||
             track.artist.contains("Peaks Audiobooks", ignoreCase = true)) return
@@ -8574,7 +9080,7 @@ class PlayerViewModel : ViewModel() {
                     val id = obj.getString("id")
                     // ডুপ্লিকেট গান বাদ দেওয়া হচ্ছে এবং ম্যাক্সিমাম ৫০ টা গান সেভ থাকবে
                     if (id != track.id && newList.size < 50) {
-                        newList.add(YtMusicTrack(id, obj.getString("title"), obj.getString("artist"), obj.getString("thumbnailUrl")))
+                        newList.add(YtMusicTrack(id, obj.getString("title"), obj.getString("artist"), obj.getString("thumbnailUrl"), explicit = obj.optBoolean("explicit", false)))
                     }
                 }
 
@@ -8585,6 +9091,7 @@ class PlayerViewModel : ViewModel() {
                     obj.put("title", it.title)
                     obj.put("artist", it.artist)
                     obj.put("thumbnailUrl", it.thumbnailUrl)
+                    obj.put("explicit", it.explicit)
                     newArray.put(obj)
                 }
 
@@ -8595,31 +9102,60 @@ class PlayerViewModel : ViewModel() {
 
     // 🔥 ২. আরচিভটুনের মতো লোকাল হিস্ট্রি জেনারেটর (Quick Picks না আসলে এটা ব্যাকআপ দেবে)
 
+    private val playlistPreviewCacheLock = Any()
+    private val playlistPreviewCache = LinkedHashMap<String, Pair<Long, List<YtMusicTrack>>>()
+    private val playlistPreviewTtlMs = 20L * 60L * 1000L
+
+    suspend fun getOrFetchPlaylistPreviewTracks(playlistId: String): List<YtMusicTrack> {
+        val cleanId = playlistId.removePrefix("VL").trim()
+        if (cleanId.isBlank()) return emptyList()
+        val now = System.currentTimeMillis()
+        synchronized(playlistPreviewCacheLock) {
+            val cached = playlistPreviewCache[cleanId]
+            if (cached != null && now - cached.first < playlistPreviewTtlMs) {
+                val hiddenIds = _notInterestedSongIds.value
+                return cached.second.filterNot { hiddenIds.contains(it.id) }
+            }
+        }
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val playlistSongs = com.musicplayer.lytrix.innertube.YouTube.playlist(cleanId).getOrNull()?.songs ?: return@withContext emptyList()
+                val hiddenIds = _notInterestedSongIds.value
+                val tracks = playlistSongs.filterNot { hiddenIds.contains(it.id) }.take(7).mapNotNull { ytItem ->
+                    val durationString = ytItem.duration?.let { seconds ->
+                        val min = seconds / 60
+                        val sec = seconds % 60
+                        String.format("%d:%02d", min, sec)
+                    } ?: ""
+                    YtMusicTrack(
+                        id = ytItem.id,
+                        title = ytItem.title,
+                        artist = ytItem.artists?.joinToString(", ") { a -> a.name } ?: "Unknown",
+                        thumbnailUrl = ytItem.thumbnail ?: "",
+                        playCount = durationString,
+                        explicit = ytItem.explicit,
+                    )
+                }
+                synchronized(playlistPreviewCacheLock) {
+                    if (playlistPreviewCache.size >= 40) {
+                        val firstKey = playlistPreviewCache.keys.firstOrNull()
+                        if (firstKey != null) playlistPreviewCache.remove(firstKey)
+                    }
+                    playlistPreviewCache[cleanId] = now to tracks
+                }
+                tracks
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
     private fun loadPlaylistPreviews(cards: List<FeaturedPlaylistCard>) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            cards.forEach { card ->
+            cards.take(6).forEach { card ->
                 try {
-                    val cleanId = card.id.removePrefix("VL")
-                    val result = com.musicplayer.lytrix.innertube.YouTube.playlist(cleanId)
-                    val playlistSongs = result.getOrNull()?.songs
-                    if (playlistSongs != null) {
-                        val hiddenIds = _notInterestedSongIds.value
-                        val nonHiddenSongs = playlistSongs.filterNot { hiddenIds.contains(it.id) }
-                        val tracks = nonHiddenSongs.take(7).mapNotNull { ytItem ->
-                            val durationString = ytItem.duration?.let { seconds ->
-                                val min = seconds / 60
-                                val sec = seconds % 60
-                                String.format("%d:%02d", min, sec)
-                            } ?: ""
-                            YtMusicTrack(
-                                id = ytItem.id,
-                                title = ytItem.title,
-                                artist = ytItem.artists?.joinToString(", ") { a -> a.name } ?: "Unknown",
-                                thumbnailUrl = ytItem.thumbnail ?: "",
-                                playCount = durationString // Storing duration in playCount to reuse the model
-                            )
-                        }
-
+                    val tracks = getOrFetchPlaylistPreviewTracks(card.id)
+                    if (tracks.isNotEmpty()) {
                         val currentCards = _featuredCards.value.toMutableList()
                         val index = currentCards.indexOfFirst { it.id == card.id }
                         if (index != -1) {
@@ -8627,7 +9163,6 @@ class PlayerViewModel : ViewModel() {
                             _featuredCards.value = currentCards
                         }
                     }
-
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
@@ -8644,7 +9179,7 @@ class PlayerViewModel : ViewModel() {
             val jsonArray = org.json.JSONArray(historyJson)
             for (i in 0 until jsonArray.length()) {
                 val obj = jsonArray.getJSONObject(i)
-                list.add(YtMusicTrack(obj.getString("id"), obj.getString("title"), obj.getString("artist"), obj.getString("thumbnailUrl")))
+                list.add(YtMusicTrack(obj.getString("id"), obj.getString("title"), obj.getString("artist"), obj.getString("thumbnailUrl"), explicit = obj.optBoolean("explicit", false)))
             }
 
         } catch (e: Exception) {}
@@ -8657,47 +9192,61 @@ class PlayerViewModel : ViewModel() {
         return sections
     }
 
+    private suspend fun resolveOnlineSongToAppSong(
+        context: Context,
+        jioSong: com.musicplayer.lytrix.model.JioSaavnSong,
+        onlineAlbumFallback: String,
+    ): Song? {
+        val localFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(
+            context,
+            jioSong.id,
+            jioSong.name,
+        )
+        val isOffline = localFile != null && localFile.exists()
+        val finalUri = when {
+            isOffline -> "file://" + localFile!!.absolutePath
+            jioSong.downloadUrl.startsWith("yt:") ->
+                "https://www.youtube.com/watch?v=${jioSong.downloadUrl.removePrefix("yt:").trim()}"
+            jioSong.downloadUrl.isNotBlank() -> jioSong.downloadUrl
+            jioSong.id.startsWith("spotify_") -> {
+                val resolvedId = com.musicplayer.lytrix.spotify.SpotifyTrackResolver.resolveToYouTubeId(
+                    context = context,
+                    title = jioSong.name,
+                    artist = jioSong.artist,
+                    spotifyTrackId = jioSong.id,
+                )
+                if (resolvedId.isBlank() || resolvedId.startsWith("spotify_")) ""
+                else "https://www.youtube.com/watch?v=$resolvedId"
+            }
+            jioSong.id.isNotBlank() -> "https://www.youtube.com/watch?v=${jioSong.id}"
+            else -> ""
+        }
+        if (finalUri.isBlank()) return null
+        val isYtUri = finalUri.contains("youtube.com", ignoreCase = true) || finalUri.contains("youtu.be", ignoreCase = true)
+        return Song(
+            id = jioSong.id.hashCode().toLong(),
+            title = jioSong.name,
+            artist = jioSong.artist,
+            album = if (isOffline) "Offline Downloaded" else onlineAlbumFallback,
+            duration = 0L,
+            uriString = finalUri,
+            filePath = when {
+                isOffline -> "OFFLINE"
+                isYtUri -> "ONLINE_LYTRIX"
+                else -> "ONLINE"
+            },
+            albumArtUriString = jioSong.imageUrl,
+            isVideo = false,
+            hasLyrics = false,
+            originalId = jioSong.id,
+        )
+    }
+
     fun playNextOnline(context: Context, jioSong: com.musicplayer.lytrix.model.JioSaavnSong) {
         viewModelScope.launch(Dispatchers.IO) {
             withContext(Dispatchers.Main) { Toast.makeText(context, "Adding to Play Next...", Toast.LENGTH_SHORT).show() }
-            val localFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveAudioFile(
-                context,
-                jioSong.id,
-                jioSong.name
-            )
-            val isOffline = localFile != null && localFile.exists()
-            var finalUri = ""
-            if (isOffline) {
-                finalUri = "file://" + localFile!!.absolutePath
-            } else if (jioSong.downloadUrl.startsWith("yt:")) {
-                val vid = jioSong.downloadUrl.removePrefix("yt:").trim()
-                finalUri = "https://www.youtube.com/watch?v=$vid"
-            } else if (jioSong.downloadUrl.isNotBlank()) {
-                finalUri = jioSong.downloadUrl
-            } else {
-                // 🔥 JIT Magic: অরিজিনাল লিংক দেওয়া হলো লিরিক্সের জন্য
-                finalUri = "https://www.youtube.com/watch?v=${jioSong.id}"
-            }
-
-            if (finalUri.isNotBlank()) {
-                val isYtUri = finalUri.contains("youtube.com", ignoreCase = true) || finalUri.contains("youtu.be", ignoreCase = true)
-                val appSong = Song(
-                    id = jioSong.id.hashCode().toLong(),
-                    title = jioSong.name,
-                    artist = jioSong.artist,
-                    album = if (isOffline) "Offline Downloaded" else "Play Next",
-                    duration = 0L,
-                    uriString = finalUri,
-                    filePath = when {
-                        isOffline -> "OFFLINE"
-                        isYtUri -> "ONLINE_LYTRIX"
-                        else -> "ONLINE"
-                    },
-                    albumArtUriString = jioSong.imageUrl,
-                    isVideo = false,
-                    hasLyrics = false,
-                    originalId = jioSong.id
-                )
+            val appSong = resolveOnlineSongToAppSong(context, jioSong, "Play Next")
+            if (appSong != null) {
                 withContext(Dispatchers.Main) {
                     val controller = mediaController ?: return@withContext
                     val mediaItem = buildSongMediaItem(appSong)
@@ -8714,9 +9263,84 @@ class PlayerViewModel : ViewModel() {
                     _currentQueueList.value = currentList
                     Toast.makeText(context, "Added to Play Next!", Toast.LENGTH_SHORT).show()
                 }
-
             } else {
-                withContext(Dispatchers.Main) { Toast.makeText(context, "Failed to load audio!", Toast.LENGTH_SHORT).show() }
+                val msg = if (jioSong.id.startsWith("spotify_")) {
+                    "Not available on YouTube Music"
+                } else {
+                    "Failed to load audio!"
+                }
+                withContext(Dispatchers.Main) { Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    fun enqueueOnlineSongs(
+        context: Context,
+        songs: List<com.musicplayer.lytrix.model.JioSaavnSong>,
+        playNext: Boolean,
+    ) {
+        if (songs.isEmpty()) return
+        if (shouldBlockGuestPlayback()) {
+            Toast.makeText(context, "Only the host can control playback in Listen Together", Toast.LENGTH_SHORT).show()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val hasControllerAndQueue = withContext(Dispatchers.Main) {
+                mediaController != null && _currentQueueList.value.isNotEmpty()
+            }
+            if (!hasControllerAndQueue) {
+                withContext(Dispatchers.Main) {
+                    playOnlineSongWithAd(context, songs.first(), songs)
+                }
+                return@launch
+            }
+
+            var addedCount = 0
+            var skippedCount = 0
+            var insertOffset = 0
+            for (chunk in songs.chunked(5)) {
+                val resolved = coroutineScope {
+                    chunk.map { s ->
+                        async {
+                            resolveOnlineSongToAppSong(
+                                context = context,
+                                jioSong = s,
+                                onlineAlbumFallback = if (playNext) "Play Next" else s.albumName.orEmpty(),
+                            )
+                        }
+                    }.awaitAll()
+                }
+                val validSongs = resolved.filterNotNull()
+                skippedCount += resolved.size - validSongs.size
+                if (validSongs.isEmpty()) continue
+
+                withContext(Dispatchers.Main) {
+                    val controller = mediaController ?: return@withContext
+                    val currentList = _currentQueueList.value.toMutableList()
+                    val mediaItems = validSongs.map { buildSongMediaItem(it) }
+                    if (playNext) {
+                        val insertAt = (controller.currentMediaItemIndex + 1 + insertOffset).coerceIn(0, currentList.size)
+                        currentList.addAll(insertAt, validSongs)
+                        controller.addMediaItems(insertAt, mediaItems)
+                        insertOffset += validSongs.size
+                    } else {
+                        currentList.addAll(validSongs)
+                        controller.addMediaItems(mediaItems)
+                    }
+                    _currentQueueList.value = currentList
+                    addedCount += validSongs.size
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                val msg = when {
+                    addedCount == 0 -> "No playable tracks found on YouTube Music"
+                    skippedCount > 0 && playNext -> "Playing $addedCount tracks next ($skippedCount skipped)"
+                    skippedCount > 0 -> "Added $addedCount tracks to queue ($skippedCount skipped)"
+                    playNext -> "Playing $addedCount tracks next"
+                    else -> "Added $addedCount tracks to queue"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -8912,40 +9536,48 @@ class PlayerViewModel : ViewModel() {
                 }
 
                 if (finalArtistId == null) {
+                    val normQuery = cleanQuery.lowercase().replace(Regex("[^a-z0-9]"), "")
+                    val artistSearch = com.musicplayer.lytrix.innertube.YouTube.search(
+                        query = cleanQuery,
+                        filter = com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_ARTIST,
+                        useAccountContext = false
+                    ).getOrNull()
+                    val artistCandidates = artistSearch?.items?.filterIsInstance<com.musicplayer.lytrix.innertube.models.ArtistItem>().orEmpty()
+                    finalArtistId = artistCandidates.firstOrNull {
+                        it.title.equals(cleanQuery, ignoreCase = true)
+                    }?.id ?: artistCandidates.firstOrNull {
+                        normQuery.isNotEmpty() && it.title.lowercase().replace(Regex("[^a-z0-9]"), "") == normQuery
+                    }?.id ?: artistCandidates.firstOrNull {
+                        normQuery.isNotEmpty() && it.title.lowercase().replace(Regex("[^a-z0-9]"), "").contains(normQuery)
+                    }?.id ?: artistCandidates.firstOrNull()?.id
+                }
+
+                if (finalArtistId == null) {
+                    val profileSearch = com.musicplayer.lytrix.innertube.YouTube.search(
+                        query = cleanQuery,
+                        filter = com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_PROFILE,
+                        useAccountContext = false
+                    ).getOrNull()
+                    finalArtistId = profileSearch?.items?.filterIsInstance<com.musicplayer.lytrix.innertube.models.ArtistItem>()?.firstOrNull()?.id
+                }
+
+                if (finalArtistId == null) {
                     val podSearch = com.musicplayer.lytrix.innertube.YouTube.search(
-                            query = cleanQuery,
-                            filter = com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_PODCAST,
-                            useAccountContext = false
-                        ).getOrNull()
-                        finalArtistId = podSearch?.items?.filterIsInstance<com.musicplayer.lytrix.innertube.models.PodcastItem>()?.firstNotNullOfOrNull { it.author?.id }
-                    }
+                        query = cleanQuery,
+                        filter = com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_PODCAST,
+                        useAccountContext = false
+                    ).getOrNull()
+                    finalArtistId = podSearch?.items?.filterIsInstance<com.musicplayer.lytrix.innertube.models.PodcastItem>()?.firstNotNullOfOrNull { it.author?.id }
+                }
 
-                    if (finalArtistId == null) {
-                        val plSearch = com.musicplayer.lytrix.innertube.YouTube.search(
-                            query = cleanQuery,
-                            filter = com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_COMMUNITY_PLAYLIST,
-                            useAccountContext = false
-                        ).getOrNull()
-                        finalArtistId = plSearch?.items?.filterIsInstance<com.musicplayer.lytrix.innertube.models.PlaylistItem>()?.firstNotNullOfOrNull { it.author?.id }
-                    }
-
-                    if (finalArtistId == null) {
-                        val artistSearch = com.musicplayer.lytrix.innertube.YouTube.search(
-                            query = cleanQuery,
-                            filter = com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_ARTIST,
-                            useAccountContext = false
-                        ).getOrNull()
-                        finalArtistId = artistSearch?.items?.filterIsInstance<com.musicplayer.lytrix.innertube.models.ArtistItem>()?.firstOrNull()?.id
-                    }
-
-                    if (finalArtistId == null) {
-                        val profileSearch = com.musicplayer.lytrix.innertube.YouTube.search(
-                            query = cleanQuery,
-                            filter = com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_PROFILE,
-                            useAccountContext = false
-                        ).getOrNull()
-                        finalArtistId = profileSearch?.items?.filterIsInstance<com.musicplayer.lytrix.innertube.models.ArtistItem>()?.firstOrNull()?.id
-                    }
+                if (finalArtistId == null) {
+                    val plSearch = com.musicplayer.lytrix.innertube.YouTube.search(
+                        query = cleanQuery,
+                        filter = com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_COMMUNITY_PLAYLIST,
+                        useAccountContext = false
+                    ).getOrNull()
+                    finalArtistId = plSearch?.items?.filterIsInstance<com.musicplayer.lytrix.innertube.models.PlaylistItem>()?.firstNotNullOfOrNull { it.author?.id }
+                }
 
                     if (finalArtistId == null) {
                         val generalSearch = com.musicplayer.lytrix.innertube.YouTube.search(
@@ -8991,20 +9623,35 @@ class PlayerViewModel : ViewModel() {
 
     fun clearArtistItems() { _artistItemsPage.value = null }
 
-    fun toggleArtistSubscribe(context: Context, artistId: String, artistName: String, artistThumb: String?) {
+    fun toggleArtistSubscribe(
+        context: Context,
+        artistId: String,
+        artistName: String,
+        artistThumb: String?,
+        channelId: String? = null,
+    ) {
         val prefs = context.getSharedPreferences("subscribed_artists_prefs", Context.MODE_PRIVATE)
         val oldSet = prefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()
         val newSet = java.util.HashSet<String>(oldSet)
-        if (newSet.contains(artistId)) {
+        val willSubscribe = !newSet.contains(artistId)
+        if (!willSubscribe) {
             newSet.remove(artistId)
-            prefs.edit().remove("artist_data_$artistId").putStringSet("subscribed_ids", newSet).apply()
+            prefs.edit().remove("artist_data_$artistId").putStringSet("subscribed_ids", newSet).commit()
             Toast.makeText(context, "Unsubscribed from $artistName", Toast.LENGTH_SHORT).show()
         } else {
             newSet.add(artistId)
             val jsonObj = org.json.JSONObject()
             jsonObj.put("id", artistId); jsonObj.put("name", artistName); jsonObj.put("thumbnail", artistThumb ?: "")
-            prefs.edit().putString("artist_data_$artistId", jsonObj.toString()).putStringSet("subscribed_ids", newSet).apply()
+            prefs.edit().putString("artist_data_$artistId", jsonObj.toString()).putStringSet("subscribed_ids", newSet).commit()
             Toast.makeText(context, "Subscribed to $artistName", Toast.LENGTH_SHORT).show()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            com.musicplayer.lytrix.sync.YtmSyncMutations.syncArtistSubscription(
+                context = context,
+                artistId = artistId,
+                channelId = channelId,
+                subscribed = willSubscribe,
+            )
         }
     }
 
@@ -9016,16 +9663,24 @@ class PlayerViewModel : ViewModel() {
         val prefs = context.getSharedPreferences("subscribed_podcast_channels_prefs", Context.MODE_PRIVATE)
         val oldSet = prefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()
         val newSet = java.util.HashSet<String>(oldSet)
-        if (newSet.contains(channelId)) {
+        val willSubscribe = !newSet.contains(channelId)
+        if (!willSubscribe) {
             newSet.remove(channelId)
-            prefs.edit().remove("channel_data_$channelId").putStringSet("subscribed_ids", newSet).apply()
+            prefs.edit().remove("channel_data_$channelId").putStringSet("subscribed_ids", newSet).commit()
             Toast.makeText(context, "Unsubscribed from channel $channelName", Toast.LENGTH_SHORT).show()
         } else {
             newSet.add(channelId)
             val jsonObj = org.json.JSONObject()
             jsonObj.put("id", channelId); jsonObj.put("name", channelName); jsonObj.put("thumbnail", channelThumb ?: "")
-            prefs.edit().putString("channel_data_$channelId", jsonObj.toString()).putStringSet("subscribed_ids", newSet).apply()
+            prefs.edit().putString("channel_data_$channelId", jsonObj.toString()).putStringSet("subscribed_ids", newSet).commit()
             Toast.makeText(context, "Subscribed to channel $channelName", Toast.LENGTH_SHORT).show()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            com.musicplayer.lytrix.sync.YtmSyncMutations.syncPodcastChannelSubscription(
+                context = context,
+                channelId = channelId,
+                subscribed = willSubscribe,
+            )
         }
     }
 

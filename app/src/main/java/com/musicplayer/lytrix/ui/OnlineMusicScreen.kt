@@ -40,6 +40,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -50,6 +52,7 @@ import com.musicplayer.lytrix.R
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -66,7 +69,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +87,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.musicplayer.lytrix.ui.screens.explore.DiscoverExploreTab
+import com.musicplayer.lytrix.ui.screens.home.DiscoverHomeTab
+import com.musicplayer.lytrix.ui.screens.library.DiscoverLibraryFilter
+import com.musicplayer.lytrix.ui.screens.library.DiscoverLibraryTab
+import com.musicplayer.lytrix.ui.screens.search.DiscoverSearchTab
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.ui.draw.alpha
@@ -91,6 +101,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material.icons.rounded.SwapHoriz
+import compose.icons.TablerIcons
+import compose.icons.tablericons.ChevronRight
+import compose.icons.tablericons.History
+import compose.icons.tablericons.Playlist
+import compose.icons.tablericons.Search
+import compose.icons.tablericons.X
 
 // ==========================================
 
@@ -265,15 +282,21 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     val floatingBarBottomPadding = if (isLandscape) {
         if (hasActiveMiniPlayer) 68.dp else 12.dp
     } else {
-        if (hasActiveMiniPlayer) 90.dp else (navBarInset + 16.dp).coerceAtLeast(16.dp)
+        if (hasActiveMiniPlayer) 118.dp else (navBarInset + 16.dp).coerceAtLeast(16.dp)
     }
     val bottomListPadding = if (isLandscape) {
         if (hasActiveMiniPlayer) 128.dp else 72.dp
     } else {
-        if (hasActiveMiniPlayer) 162.dp else (navBarInset + 104.dp).coerceAtLeast(104.dp)
+        if (hasActiveMiniPlayer) 194.dp else (navBarInset + 104.dp).coerceAtLeast(104.dp)
     }
     var currentBottomTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("HOME") }
     var currentLibraryView by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("MAIN") }
+    var selectedLibraryFilter by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf<DiscoverLibraryFilter?>(null)
+    }
+    var librarySpotifyOnly by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var isLibrarySearchActive by remember { mutableStateOf(false) }
+    var librarySearchQuery by remember { mutableStateOf("") }
     var exploreTopChip by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("YouTube Music") }
     var selectedMoodChip by remember { mutableStateOf<com.musicplayer.lytrix.innertube.pages.HomePage.Chip?>(null) }
 
@@ -285,22 +308,56 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     val shazamState by viewModel.shazamState.collectAsState()
     val isShazamActive = shazamState !is com.musicplayer.lytrix.shazam.RecognitionStatus.Ready
 
-    // 🔥 FAB & TopBar Animation State
-    var isFabExpanded by remember { mutableStateOf(true) }
-    var isTopBarVisible by remember { mutableStateOf(true) }
-    val nestedScrollConnection = remember {
+    // 🔥 Smooth 1:1 scroll-linked TopBar offset (Meld/M3 enterAlways style) + FAB hysteresis
+    val density = LocalDensity.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topBarBaseHeight = if (isLandscape) 54.dp else 62.dp
+    val overlayTopBarHeight = statusBarTop + topBarBaseHeight
+    var measuredTopBarHeightPx by remember { mutableFloatStateOf(0f) }
+    val currentTopBarMaxCollapsePx by rememberUpdatedState(
+        if (measuredTopBarHeightPx > 0f) measuredTopBarHeightPx else with(density) { overlayTopBarHeight.toPx() }
+    )
+    var isFabExpanded by remember(currentBottomTab) { mutableStateOf(true) }
+    var topBarOffsetPx by remember(currentBottomTab) { mutableFloatStateOf(0f) }
+    var scrollAccum by remember(currentBottomTab) { mutableFloatStateOf(0f) }
+    val nestedScrollConnection = remember(currentBottomTab) {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
-                if (available.y < -15) {
-                    isFabExpanded = false
-                    isTopBarVisible = false
+                val dy = available.y
+                val maxCollapse = currentTopBarMaxCollapsePx
+                if (maxCollapse > 0f && dy != 0f) {
+                    topBarOffsetPx = (topBarOffsetPx + dy).coerceIn(-maxCollapse, 0f)
                 }
-                if (available.y > 15) {
-                    isFabExpanded = true
-                    isTopBarVisible = true
+                if (dy < -1f) {
+                    scrollAccum = if (scrollAccum > 0f) dy else scrollAccum + dy
+                    if (scrollAccum < -55f && isFabExpanded) isFabExpanded = false
+                } else if (dy > 1f) {
+                    scrollAccum = if (scrollAccum < 0f) dy else scrollAccum + dy
+                    if (scrollAccum > 35f && !isFabExpanded) isFabExpanded = true
                 }
                 return Offset.Zero
             }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+            ): Offset {
+                if (available.y > 0f) {
+                    val maxCollapse = currentTopBarMaxCollapsePx
+                    if (maxCollapse > 0f) {
+                        topBarOffsetPx = (topBarOffsetPx + available.y).coerceIn(-maxCollapse, 0f)
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(exploreTopChip) {
+        if (currentBottomTab == "EXPLORE") {
+            topBarOffsetPx = 0f
+            scrollAccum = 0f
+            isFabExpanded = true
         }
     }
     var refreshTriggerLocal by remember { mutableStateOf(0) }
@@ -326,9 +383,11 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     val ytPlaylistBottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     var selectedPlaylistName by remember { mutableStateOf("") }
     var showPlaylistDialogForSong by remember { mutableStateOf<JioSaavnSong?>(null) }
+    var chooseVersionSong by remember { mutableStateOf<JioSaavnSong?>(null) }
     var newPlaylistName by remember { mutableStateOf("") }
     var showCreateShowsPlaylistDialog by remember { mutableStateOf(false) }
     var showAddToShowsPlaylistDialog by remember { mutableStateOf<JioSaavnSong?>(null) }
+    var addToSpotifyPlaylistSong by remember { mutableStateOf<JioSaavnSong?>(null) }
     var newShowsPlaylistName by remember { mutableStateOf("") }
     val podcastState by viewModel.podcastState.collectAsState()
     val audiobookState by viewModel.audiobookState.collectAsState()
@@ -435,8 +494,30 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     var activeMediaHubCollectionCard by remember { mutableStateOf<com.musicplayer.lytrix.media.MediaHubCard?>(null) }
     var activeMediaHubCollectionDetails by remember { mutableStateOf<com.musicplayer.lytrix.media.MediaHubCollectionDetails?>(null) }
     var isMediaHubCollectionLoading by remember { mutableStateOf(false) }
+    var activeSpotifyCollectionCard by remember { mutableStateOf<com.musicplayer.lytrix.spotify.SpotifyCatalogCard?>(null) }
+    var activeSpotifyCollectionTracks by remember { mutableStateOf<List<JioSaavnSong>>(emptyList()) }
+    var activeSpotifyCollectionDetails by remember { mutableStateOf<com.musicplayer.lytrix.spotify.SpotifyCollectionDetailsResult?>(null) }
+    var isSpotifyCollectionLoading by remember { mutableStateOf(false) }
+    var spotifyCopyToLocalTracks by remember { mutableStateOf<List<JioSaavnSong>?>(null) }
+    val pendingSpotifyCard by viewModel.pendingSpotifyCollectionCard.collectAsState()
+    val spotifyPrefManager = remember { com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.getInstance(context) }
+    val isSpotifyLoggedIn by spotifyPrefManager.isLoggedIn.collectAsState(initial = false)
+    val spotifyHomeEnabled by spotifyPrefManager.homeEnabled.collectAsState(initial = true)
+    val spotifyRowOrder by spotifyPrefManager.exploreRowOrder.collectAsState(initial = emptyList())
+    val spotifyHiddenRows by spotifyPrefManager.exploreHiddenRows.collectAsState(initial = emptySet())
+    var spotifyHomeShelves by remember { mutableStateOf<List<com.musicplayer.lytrix.spotify.SpotifyHomeShelf>>(emptyList()) }
+    val orderedSpotifyShelves = remember(spotifyHomeShelves, spotifyRowOrder, spotifyHiddenRows) {
+        com.musicplayer.lytrix.spotify.SpotifyRepository.applyExploreRowOrderAndVisibility(
+            shelves = spotifyHomeShelves,
+            savedOrder = spotifyRowOrder,
+            hiddenRows = spotifyHiddenRows,
+        )
+    }
+    var isSpotifyHomeLoading by remember { mutableStateOf(false) }
+    var isSpotifyHomeRefreshing by remember { mutableStateOf(false) }
     var selectedMediaHubSheetCard by remember { mutableStateOf<com.musicplayer.lytrix.media.MediaHubCard?>(null) }
     var selectedMediaHubSheetQueue by remember { mutableStateOf<List<com.musicplayer.lytrix.media.MediaHubCard>>(emptyList()) }
+    var selectedSpotifyActionCard by remember { mutableStateOf<com.musicplayer.lytrix.spotify.SpotifyCatalogCard?>(null) }
     val bgColor = MaterialTheme.colorScheme.background
     val onBgColor = MaterialTheme.colorScheme.onBackground
     val cardBgColor = MaterialTheme.colorScheme.surfaceContainer
@@ -444,6 +525,68 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     val podcastDao = remember { com.musicplayer.lytrix.db.AppDatabase.getDatabase(context).podcastDao() }
     val downloadedPodcasts by podcastDao.getAllDownloadedPodcasts().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
+    LaunchedEffect(isSpotifyLoggedIn, spotifyHomeEnabled) {
+        if (isSpotifyLoggedIn && spotifyHomeEnabled) {
+            isSpotifyHomeLoading = true
+            spotifyHomeShelves = com.musicplayer.lytrix.spotify.SpotifyRepository.fetchHomeFeed(context)
+            isSpotifyHomeLoading = false
+        } else {
+            spotifyHomeShelves = emptyList()
+            isSpotifyHomeLoading = false
+        }
+    }
+    fun openSpotifyCatalogCard(card: com.musicplayer.lytrix.spotify.SpotifyCatalogCard) {
+        when (card.type) {
+            com.musicplayer.lytrix.spotify.SpotifyCardType.TRACK -> {
+                card.song?.let { viewModel.playOnlineSongWithAd(context, it, listOf(it)) }
+            }
+            com.musicplayer.lytrix.spotify.SpotifyCardType.ARTIST -> {
+                onNavigateToArtist(card.title)
+            }
+            com.musicplayer.lytrix.spotify.SpotifyCardType.ALBUM,
+            com.musicplayer.lytrix.spotify.SpotifyCardType.PLAYLIST -> {
+                activeSpotifyCollectionCard = card
+                activeSpotifyCollectionTracks = emptyList()
+                activeSpotifyCollectionDetails = null
+                isSpotifyCollectionLoading = true
+                scope.launch(Dispatchers.IO) {
+                    val details = when {
+                        card.id == "liked_songs" -> {
+                            val liked = com.musicplayer.lytrix.spotify.SpotifyRepository.fetchLikedSongs(context)
+                            com.musicplayer.lytrix.spotify.SpotifyCollectionDetailsResult(
+                                id = "liked_songs",
+                                title = "Liked Songs",
+                                subtitle = "Spotify",
+                                imageUrl = card.imageUrl,
+                                isAlbum = false,
+                                totalCount = liked.size,
+                                tracks = liked,
+                                errorMessage = if (liked.isEmpty() && com.musicplayer.lytrix.spotify.SpotifyAuth.isSessionExpired) {
+                                    "Spotify session expired — reconnect in Settings"
+                                } else null,
+                            )
+                        }
+                        card.type == com.musicplayer.lytrix.spotify.SpotifyCardType.ALBUM ->
+                            com.musicplayer.lytrix.spotify.SpotifyRepository.fetchRemoteAlbumDetails(context, card.id, card.title, card.imageUrl)
+                        else ->
+                            com.musicplayer.lytrix.spotify.SpotifyRepository.fetchRemotePlaylistDetails(context, card.id, card.title, card.imageUrl)
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (activeSpotifyCollectionCard?.id == card.id) {
+                            activeSpotifyCollectionDetails = details
+                            activeSpotifyCollectionTracks = details.tracks
+                            isSpotifyCollectionLoading = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(pendingSpotifyCard) {
+        val target = pendingSpotifyCard ?: return@LaunchedEffect
+        viewModel.consumePendingSpotifyCollectionCard()
+        openSpotifyCatalogCard(target)
+    }
     DisposableEffect(Unit) { onDispose { BannerCache.clear() } }
     var isSearchScreenOpen by remember { mutableStateOf(false) } // 🔥 নতুন লাইন
     var showWrappedStoryDialog by remember { mutableStateOf(false) }
@@ -470,21 +613,29 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             (ytPlaylistDetails != null) || (activeSaavnCollection != null) ||
             (activeMetroSection != null) || (activeSaavnSection != null) || (activeExploreMoodTitle != null) ||
             (activeMediaHubSection != null) || (activeMediaHubCollectionCard != null) ||
+            (activeSpotifyCollectionCard != null) ||
             isSearchScreenOpen || isShazamActive || showDownloadsScreen || showHistoryScreen
-    BackHandler(enabled = currentBottomTab == "HOME" && selectedMoodChip != null && !hideBars) {
-        selectedMoodChip = null
-        viewModel.loadArchiveToonData(null)
-    }
-    BackHandler(enabled = currentBottomTab == "LIBRARY" && currentLibraryView != "MAIN" && ytPlaylistDetails == null) {
-        currentLibraryView = "MAIN"
-        viewModel.ytPlaylistType.value = "Playlist"
-    }
-    BackHandler(enabled = currentBottomTab != "HOME" && !hideBars) {
-        if (currentBottomTab == "EXPLORE") {
-            exploreTopChip = "YouTube Music"
-        }
-        currentBottomTab = "HOME"
-    }
+    val discoverBackState = DiscoverBackState(
+        hasActiveMetroSection = activeMetroSection != null,
+        hasActiveMediaHubCollection = activeMediaHubCollectionCard != null,
+        hasActiveExploreMood = activeExploreMoodTitle != null,
+        hasActiveSaavnSection = activeSaavnSection != null,
+        hasActiveMediaHubSection = activeMediaHubSection != null,
+        hasActiveSaavnCollection = activeSaavnCollection != null,
+        showDownloadsScreen = showDownloadsScreen,
+        showHistoryScreen = showHistoryScreen,
+        isSearchScreenOpen = isSearchScreenOpen,
+        isYtPlaylistDetailOpen = ytPlaylistDetails != null,
+        isShazamActive = isShazamActive,
+        currentBottomTab = currentBottomTab,
+        hasHomeMoodChip = selectedMoodChip != null,
+        exploreTopChip = exploreTopChip,
+        hasSelectedExploreCategory = selectedExploreCategoryName != null,
+        currentLibraryView = currentLibraryView,
+        isLibrarySearchActive = isLibrarySearchActive,
+        hasLibraryFilterOrSpotify = selectedLibraryFilter != null || librarySpotifyOnly,
+    )
+    val tabKeyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     fun loadSaavnLiveHome(langKey: String = saavnLanguageKey, forceRefresh: Boolean = false) {
         val cached = com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.getCachedHomeData(context, langKey)
             ?: com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.getCachedHomeData(context, "all")
@@ -867,6 +1018,16 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
         }
     }
     val handleYtTrackTap: (PlayerViewModel.YtMusicTrack, List<PlayerViewModel.YtMusicTrack>, Int) -> Unit = { track, list, idx ->
+        if (track.id.startsWith("spotify_")) {
+            val spSong = JioSaavnSong(
+                id = track.id,
+                name = track.title,
+                artist = track.artist,
+                imageUrl = track.thumbnailUrl.orEmpty(),
+                downloadUrl = "",
+            )
+            viewModel.playOnlineSongWithAd(context, spSong, listOf(spSong))
+        } else {
         val isEpisode = track.itemType == "Episode"
         val isArtist = track.itemType == "Artist" || track.itemType == "Profile" ||
             track.artist.equals("Artist", ignoreCase = true) || track.artist.equals("Profile", ignoreCase = true)
@@ -906,6 +1067,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                 viewModel.playLytrixPlaylistWithAd(songsOnly.ifEmpty { listOf(track) }, safeIndex, context)
             }
         }
+        }
     }
     val paletteAccentColor by viewModel.paletteAccentColor.collectAsState()
     val onlineAccentColor = com.musicplayer.lytrix.ui.theme.LocalAccentColor.current
@@ -919,8 +1081,31 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             tint = onlineGlowTint,
             intensity = 0.20f
         )
+        // Isolate top bar per tab: Home/Explore use the 1:1 scroll-linked overlay here;
+        // Library renders its own unified collapsing header inside DiscoverLibraryTab;
+        // Search has no logo/top bar at all — so tab switching NEVER flashes or leaks the logo.
+        val isFullBleedTab = currentBottomTab == "HOME" || currentBottomTab == "EXPLORE"
+        val showHomeExploreTopBar = !hideBars && isFullBleedTab
+        val topBarCollapseFraction by remember(currentBottomTab) {
+            derivedStateOf {
+                val maxCollapse = currentTopBarMaxCollapsePx
+                if (maxCollapse > 0f) (-topBarOffsetPx / maxCollapse).coerceIn(0f, 1f) else 0f
+            }
+        }
+        val isTopBarNotFullyCollapsed by remember(currentBottomTab) {
+            derivedStateOf { topBarCollapseFraction < 0.999f }
+        }
+        val isHomeExploreTopBarOnScreen = showHomeExploreTopBar && isTopBarNotFullyCollapsed
+        val boxTopPadding = when {
+            isFullBleedTab -> 0.dp
+            currentBottomTab == "LIBRARY" && currentLibraryView == "MAIN" -> 0.dp
+            else -> statusBarTop
+        }
         Scaffold(
             containerColor = Color.Transparent,
+            contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
+                WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+            ),
         snackbarHost = {},
         floatingActionButton = {
             AnimatedVisibility(
@@ -942,7 +1127,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
 
                     // 🔥 ল্যান্ডস্কেপে নিচে ও ডানে সুন্দরভাবে ডক করা
                     modifier = Modifier.padding(
-                        bottom = if (isLandscape) 20.dp else 160.dp,
+                        bottom = if (isLandscape) 20.dp else if (hasActiveMiniPlayer) 192.dp else (navBarInset + 92.dp).coerceAtLeast(100.dp),
                         end = if (isLandscape) 16.dp else 8.dp
                     )
                 ) {
@@ -950,27 +1135,61 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                 }
             }
         },
-        topBar = {
-            AnimatedVisibility(
-                visible = !hideBars && (currentBottomTab == "HOME" || currentBottomTab == "EXPLORE") && isTopBarVisible,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                LytrixTopAppBar(
-                    logoResId = com.musicplayer.lytrix.R.drawable.lytrix_logo,
-                    onEventClick = onNavigateToWinterEvent,
-                    onHistoryClick = { showHistoryScreen = true },
-                    onProfileClick = { showProfileSheet = true }
-                )
-            }
-        },
+        topBar = {},
         bottomBar = {}
     ) { paddingValues ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .clipToBounds()
         ) {
+            if (showHomeExploreTopBar) {
+                // Soft vertical gradient scrim only as the top bar scrolls away (no hard black band, no double darkening)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(statusBarTop + 20.dp)
+                        .zIndex(11f)
+                        .graphicsLayer { alpha = topBarCollapseFraction }
+                        .background(
+                            Brush.verticalGradient(
+                                0f to bgColor.copy(alpha = 0.78f),
+                                0.55f to bgColor.copy(alpha = 0.34f),
+                                1f to Color.Transparent,
+                            )
+                        )
+                )
+                if (isHomeExploreTopBarOnScreen) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .zIndex(12f)
+                            .onSizeChanged { measuredTopBarHeightPx = it.height.toFloat() }
+                            .graphicsLayer {
+                                translationY = topBarOffsetPx
+                                alpha = 1f - (topBarCollapseFraction * 0.28f)
+                            }
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to bgColor.copy(alpha = 0.88f),
+                                    0.78f to bgColor.copy(alpha = 0.76f),
+                                    1f to Color.Transparent,
+                                )
+                            )
+                    ) {
+                        LytrixTopAppBar(
+                            logoResId = com.musicplayer.lytrix.R.drawable.lytrix_logo,
+                            titleOverride = null,
+                            onEventClick = onNavigateToWinterEvent,
+                            onHistoryClick = { showHistoryScreen = true },
+                            onProfileClick = { showProfileSheet = true }
+                        )
+                    }
+                }
+            }
             if (isLandscape && !hideBars) {
                 LytrixNavigationRail(
                     currentBottomTab = currentBottomTab,
@@ -986,3679 +1205,240 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = if (isLandscape && !hideBars) 72.dp else 0.dp)
+                    .padding(
+                        top = boxTopPadding,
+                        start = if (isLandscape && !hideBars) 72.dp else 0.dp
+                    )
             ) {
+            val tabBackAction = DiscoverBackNavigator.resolveTabAction(discoverBackState)
+            BackHandler(
+                enabled = tabBackAction != DiscoverBackAction.PASS_THROUGH_TO_SYSTEM &&
+                    tabBackAction != DiscoverBackAction.DEFER_TO_SEARCH_SCREEN &&
+                    DiscoverBackNavigator.resolveOverlayAction(discoverBackState) == null,
+            ) {
+                when (tabBackAction) {
+                    DiscoverBackAction.EXIT_LIBRARY_SUBVIEW -> {
+                        currentLibraryView = "MAIN"
+                        viewModel.ytPlaylistType.value = "Playlist"
+                    }
+                    DiscoverBackAction.CLOSE_LIBRARY_SEARCH -> {
+                        isLibrarySearchActive = false
+                        librarySearchQuery = ""
+                        tabKeyboardController?.hide()
+                    }
+                    DiscoverBackAction.CLEAR_LIBRARY_FILTER -> {
+                        selectedLibraryFilter = null
+                        librarySpotifyOnly = false
+                    }
+                    DiscoverBackAction.CLOSE_SEARCH_CATEGORY -> selectedExploreCategoryName = null
+                    DiscoverBackAction.RESET_EXPLORE_CHIP -> exploreTopChip = "YouTube Music"
+                    DiscoverBackAction.CLEAR_HOME_MOOD_CHIP -> {
+                        selectedMoodChip = null
+                        viewModel.loadArchiveToonData(null)
+                    }
+                    DiscoverBackAction.RETURN_TO_HOME_TAB -> currentBottomTab = "HOME"
+                    else -> Unit
+                }
+            }
             when (currentBottomTab) {
                 "HOME" -> {
-                    val homeListState = rememberLazyListState()
-                    val wrappedEligibleHistory by com.musicplayer.lytrix.ui.stats.WrappedHomeCardPrefs.hasEligibleHistoryFlow.collectAsState()
-                    var hasUserScrolledHome by remember { mutableStateOf(false) }
-                    LaunchedEffect(homeListState) {
-                        homeListState.interactionSource.interactions.collect { interaction ->
-                            if (interaction is androidx.compose.foundation.interaction.DragInteraction.Start) {
-                                hasUserScrolledHome = true
-                            }
-                        }
-                    }
-                    LaunchedEffect(archiveToonMoods.isNotEmpty(), wrappedEligibleHistory) {
-                        if (!hasUserScrolledHome) {
-                            homeListState.scrollToItem(0)
-                        }
-                    }
-                    val homeSaavnShelves = remember(newReleasesList, trendingList, saavnHomeData) {
-                        val direct = listOf(
-                            "New Releases" to newReleasesList,
-                            "Trending Now" to trendingList
-                        ).filter { it.second.isNotEmpty() }
-                        if (direct.isNotEmpty()) {
-                            direct
-                        } else {
-                            saavnHomeData?.sections.orEmpty()
-                                .mapNotNull { sec ->
-                                    val songs = sec.items.mapNotNull { it.song }
-                                    if (songs.isNotEmpty()) sec.title to songs else null
-                                }
-                                .take(2)
-                        }
-                    }
-                    LazyColumn(
-                        state = homeListState,
-                        modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection),
-                        contentPadding = PaddingValues(top = 0.dp, bottom = bottomListPadding)
-                    ) {
-                        val ads = BannerCounter()
-                        item(key = "home_mood_chips") {
-                            if (archiveToonMoods.isNotEmpty()) {
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(archiveToonMoods.distinctBy { it.title }) { chip ->
-                                        YTMusicChip(text = chip.title, isSelected = selectedMoodChip == chip) {
-                                            if (selectedMoodChip == chip) {
-                                                selectedMoodChip = null
-                                                viewModel.loadArchiveToonData(null)
-                                            } else {
-                                                selectedMoodChip = chip
-                                                viewModel.loadArchiveToonData(chip)
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    listOf(78.dp, 88.dp, 70.dp, 84.dp).forEach { chipWidth ->
-                                        Box(
-                                            modifier = Modifier
-                                                .width(chipWidth)
-                                                .height(36.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f))
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (archiveToonMoods.isNotEmpty() && selectedMoodChip != null) {
-                            if (homeYtMusicSections.isEmpty()) {
-                                item {
-                                    LytrixHorizontalCardSectionShimmer()
-                                }
-                                items(4) {
-                                    LytrixSongItemShimmer()
-                                }
-                            } else {
-                                homeYtMusicSections.forEach { section ->
-                                    rowWithBanner(ads) {
-                                        MetroHomeShelfRenderer(
-                                            section = section,
-                                            viewModel = viewModel,
-                                            context = context,
-                                            onTrackClick = handleYtTrackTap,
-                                            onTrackLongClick = handleYtTrackMore,
-                                            onNavigateToArtist = onNavigateToArtist,
-                                            onOpenSectionDetail = { payload -> activeMetroSection = payload },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (selectedMoodChip == null) {
-                            item(key = "wrapped_home_card") {
-                                com.musicplayer.lytrix.ui.stats.WrappedHomeCard(
-                                    onClick = { showWrappedStoryDialog = true },
-                                    onDismissed = { msg ->
-                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                    },
-                                )
-                            }
-                        }
-                        item {
-                            AtmosphericMoodCard(
-                                activeMood = activeMood,
-                                isLoading = isAtmosphereLoading,
-                                onMoodSelected = { selectedMood ->
-                                    loadAtmosphereMood(selectedMood, force = false)
-                                }
-                            )
-                        }
-                        val currentMoodInfo = getEffectiveMoodInfo(activeMood)
-                        val visibleMoodSongs = moodSongs.filterNot { notInterestedSongIds.contains(it.id) }
-
-                        // 1. YouTube Music Mood Songs (MetroList Carousel)
-                        if (visibleMoodSongs.isNotEmpty()) rowWithBanner(ads) {
-                            MetroHomeShelfRenderer(
-                                section = PlayerViewModel.YtMusicSection(
-                                    title = "${currentMoodInfo.title} Tracks",
-                                    tracks = visibleMoodSongs,
-                                    subtitle = "YouTube Music",
-                                ),
-                                viewModel = viewModel,
-                                context = context,
-                                onTrackClick = handleYtTrackTap,
-                                onTrackLongClick = handleYtTrackMore,
-                                onNavigateToArtist = onNavigateToArtist,
-                                onOpenSectionDetail = { payload -> activeMetroSection = payload },
-                            )
-                        }
-
-                        // 2. YouTube Music Mood Playlists (MetroList Carousel)
-                        if (moodPlaylists.isNotEmpty()) rowWithBanner(ads) {
-                            MetroHomeShelfRenderer(
-                                section = PlayerViewModel.YtMusicSection(
-                                    title = "${currentMoodInfo.title} Playlists",
-                                    tracks = moodPlaylists,
-                                    subtitle = "YouTube Music Playlists",
-                                ),
-                                viewModel = viewModel,
-                                context = context,
-                                onTrackClick = handleYtTrackTap,
-                                onTrackLongClick = handleYtTrackMore,
-                                onNavigateToArtist = onNavigateToArtist,
-                                onOpenSectionDetail = { payload -> activeMetroSection = payload },
-                            )
-                        }
-
-                        // 3. Mood Podcasts (MetroList Carousel)
-                        if (moodPodcasts.isNotEmpty()) {
-                            val moodPodSection = com.musicplayer.lytrix.media.MediaHubSection(
-                                id = "home_mood_podcasts_${currentMoodInfo.title}",
-                                title = "${currentMoodInfo.title} Podcasts",
-                                items = moodPodcasts.map { ep ->
-                                    com.musicplayer.lytrix.media.MediaHubCard(
-                                        id = ep.id,
-                                        title = ep.title_original ?: "Podcast Episode",
-                                        subtitle = ep.podcast?.publisher_original ?: "Podcast",
-                                        imageUrl = ep.image.orEmpty(),
-                                        kind = com.musicplayer.lytrix.media.MediaHubKind.PODCAST,
-                                        source = if (ep.audio.orEmpty().startsWith("yt:")) com.musicplayer.lytrix.media.MediaHubSource.YOUTUBE else com.musicplayer.lytrix.media.MediaHubSource.APPLE,
-                                        isCollection = false,
-                                        audioUrl = ep.audio.orEmpty(),
-                                        durationSec = ep.audio_length_sec,
-                                    )
-                                },
-                            )
-                            rowWithBanner(ads) {
-                                MetroMediaHubCarouselSection(
-                                    section = moodPodSection,
-                                    onCardClick = { card -> handleMediaHubCardClick(card, moodPodSection.items) },
-                                    onCardLongClick = { card ->
-                                        selectedMediaHubSheetCard = card
-                                        selectedMediaHubSheetQueue = moodPodSection.items
-                                    },
-                                    onSeeAllClick = { sec -> activeMediaHubSection = sec },
-                                )
-                            }
-                        }
-
-                        // 4. Mood Audiobooks (MetroList Carousel)
-                        if (moodAudiobooks.isNotEmpty()) {
-                            val moodAbSection = com.musicplayer.lytrix.media.MediaHubSection(
-                                id = "home_mood_audiobooks_${currentMoodInfo.title}",
-                                title = "${currentMoodInfo.title} Audiobooks",
-                                items = moodAudiobooks.map { ep ->
-                                    com.musicplayer.lytrix.media.MediaHubCard(
-                                        id = ep.id,
-                                        title = ep.title_original ?: "Audiobook",
-                                        subtitle = ep.podcast?.publisher_original ?: "Audiobook",
-                                        imageUrl = ep.image.orEmpty(),
-                                        kind = com.musicplayer.lytrix.media.MediaHubKind.AUDIOBOOK,
-                                        source = if (ep.audio.orEmpty().startsWith("yt:")) com.musicplayer.lytrix.media.MediaHubSource.YOUTUBE else com.musicplayer.lytrix.media.MediaHubSource.APPLE,
-                                        isCollection = false,
-                                        audioUrl = ep.audio.orEmpty(),
-                                        durationSec = ep.audio_length_sec,
-                                    )
-                                },
-                            )
-                            rowWithBanner(ads) {
-                                MetroMediaHubCarouselSection(
-                                    section = moodAbSection,
-                                    onCardClick = { card -> handleMediaHubCardClick(card, moodAbSection.items) },
-                                    onCardLongClick = { card ->
-                                        selectedMediaHubSheetCard = card
-                                        selectedMediaHubSheetQueue = moodAbSection.items
-                                    },
-                                    onSeeAllClick = { sec -> activeMediaHubSection = sec },
-                                )
-                            }
-                        }
-                        homeSaavnShelves.forEach { (title, songs) ->
-                            val homeSaavnSection = com.musicplayer.lytrix.saavn.SaavnHomeSection(
-                                id = "home_$title",
-                                title = title,
-                                items = songs.map { s ->
-                                    com.musicplayer.lytrix.saavn.SaavnCardItem(
-                                        id = s.id,
-                                        title = s.name,
-                                        subtitle = s.artist,
-                                        imageUrl = s.imageUrl,
-                                        type = com.musicplayer.lytrix.saavn.SaavnItemType.SONG,
-                                        song = s,
-                                    )
-                                },
-                            )
-                            rowWithBanner(ads) {
-                                MetroSaavnMultiBrowseSection(
-                                    section = homeSaavnSection,
-                                    onItemClick = { card ->
-                                        val clicked = card.song ?: return@MetroSaavnMultiBrowseSection
-                                        viewModel.playOnlineSongWithAd(context, clicked, songs)
-                                    },
-                                    onSongMoreClick = { song ->
-                                        selectedBottomSong = song
-                                        showBottomSheet = true
-                                    },
-                                    onSeeAllClick = { sec ->
-                                        activeSaavnSection = sec
-                                    },
-                                )
-                            }
-                        }
-                    }
+                    DiscoverHomeTab(
+                        viewModel = viewModel,
+                        selectedMoodChip = selectedMoodChip,
+                        onSelectMoodChip = { selectedMoodChip = it },
+                        activeMood = activeMood,
+                        isAtmosphereLoading = isAtmosphereLoading,
+                        onMoodSelected = { loadAtmosphereMood(it, force = false) },
+                        moodSongs = moodSongs,
+                        moodPlaylists = moodPlaylists,
+                        moodPodcasts = moodPodcasts,
+                        moodAudiobooks = moodAudiobooks,
+                        newReleasesList = newReleasesList,
+                        trendingList = trendingList,
+                        saavnHomeData = saavnHomeData,
+                        nestedScrollConnection = nestedScrollConnection,
+                        bottomListPadding = bottomListPadding,
+                        topContentPadding = overlayTopBarHeight,
+                        onShowWrappedStory = { showWrappedStoryDialog = true },
+                        onTrackClick = handleYtTrackTap,
+                        onTrackLongClick = handleYtTrackMore,
+                        onNavigateToArtist = onNavigateToArtist,
+                        onOpenMetroSectionDetail = { activeMetroSection = it },
+                        onMediaHubCardClick = { card, queue -> handleMediaHubCardClick(card, queue) },
+                        onMediaHubCardLongClick = { card, queue ->
+                            selectedMediaHubSheetCard = card
+                            selectedMediaHubSheetQueue = queue
+                        },
+                        onOpenMediaHubSection = { activeMediaHubSection = it },
+                        onSongMoreClick = { song ->
+                            selectedBottomSong = song
+                            showBottomSheet = true
+                        },
+                        onOpenSaavnSection = { activeSaavnSection = it },
+                    )
                 }
                 "EXPLORE" -> {
-                    val exploreChipsRow: @Composable () -> Unit = {
-                        val exploreChipsList =
-                            listOf("YouTube Music", "JioSaavn", "Shows", "Radio")
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(exploreChipsList) { chip ->
-                                YTMusicChip(
-                                    text = chip,
-                                    isSelected = exploreTopChip == chip
-                                ) { exploreTopChip = chip }
-                            }
-                        }
-                    }
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        when (exploreTopChip) {
-                            "YouTube Music" -> {
-                                var isYtMusicRefreshing by remember { mutableStateOf(false) }
-                                val ytExploreListState = rememberLazyListState()
-                                val combinedMoodItems = remember(exploreMoodSections, explorePageMoods) {
-                                    (exploreMoodSections.flatMap { it.items }.ifEmpty { explorePageMoods })
-                                        .distinctBy { it.title.trim().lowercase() }
-                                }
-                                LaunchedEffect(Unit) {
-                                    if (exploreMoodSections.isEmpty() && explorePageMoods.isEmpty()) {
-                                        viewModel.loadExploreMoods()
-                                    }
-                                }
-                                val shouldLoadNextChipFeed by remember(
-                                    ytExploreListState,
-                                    hasMoreExploreChipFeeds,
-                                    isLoadingExploreChipFeed,
-                                    exploreYtMusicSections.size,
-                                ) {
-                                    derivedStateOf {
-                                        if (!hasMoreExploreChipFeeds || isLoadingExploreChipFeed || exploreYtMusicSections.isEmpty()) {
-                                            false
-                                        } else {
-                                            val info = ytExploreListState.layoutInfo
-                                            val total = info.totalItemsCount
-                                            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                                            total > 0 && lastVisible >= (total - 3).coerceAtLeast(0)
-                                        }
-                                    }
-                                }
-                                LaunchedEffect(shouldLoadNextChipFeed) {
-                                    if (shouldLoadNextChipFeed) {
-                                        viewModel.loadNextExploreChipFeed()
-                                    }
-                                }
-                                androidx.compose.material3.pulltorefresh.PullToRefreshBox(
-                                    isRefreshing = isYtMusicRefreshing,
-                                    onRefresh = {
-                                        isYtMusicRefreshing = true
-                                        viewModel.refreshExploreYtMusic {
-                                            isYtMusicRefreshing = false
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    LazyColumn(
-                                        state = ytExploreListState,
-                                        modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection),
-                                        contentPadding = PaddingValues(bottom = bottomListPadding)
-                                    ) {
-                                        item { exploreChipsRow() }
-                                        if (speedDialItems.isNotEmpty()) {
-                                            item {
-                                                SpeedDialSection(items = speedDialItems, viewModel = viewModel, onClick = { track ->
-                                                    handleYtTrackTap(track, speedDialItems, speedDialItems.indexOf(track).coerceAtLeast(0))
-                                                }, onLongClick = { track ->
-                                                    handleYtTrackMore(track)
-                                                })
-                                            }
-                                        }
-                                        if (featuredCards.isNotEmpty()) {
-                                            item {
-                                                CommunityPlaylistSection(
-                                                    cards = featuredCards,
-                                                    viewModel = viewModel,
-                                                    context = context,
-                                                    onBgColor = onBgColor,
-                                                    onCardClick = { card ->
-                                                        globalActiveYtCover = card.thumbnailUrl
-                                                        viewModel.ytPlaylistType.value = "Playlist"
-                                                        viewModel.loadYtPlaylistDetails(card.id.removePrefix("VL"), "Playlist", card.title)
-                                                    },
-                                                    onCardLongClick = { card ->
-                                                        viewModel.ytPlaylistType.value = "Playlist"
-                                                        selectedYtPlaylist = PlayerViewModel.YtMusicTrack(card.id.removePrefix("VL"), card.title, card.subtitle, card.thumbnailUrl)
-                                                        showYtPlaylistBottomSheet = true
-                                                    },
-                                                    onSongClick = { song, card ->
-                                                        viewModel.playLytrixPlaylistWithAd(card.previewSongs, card.previewSongs.indexOf(song).takeIf { it >= 0 } ?: 0, context)
-                                                    },
-                                                    onSongLongClick = { song ->
-                                                        selectedBottomSong = JioSaavnSong(song.id, song.title, song.artist, song.thumbnailUrl ?: "", "")
-                                                        showBottomSheet = true
-                                                    }
-                                                )
-                                            }
-                                        }
-                                        if (!accountPlaylists.isNullOrEmpty()) {
-                                            item {
-                                                MixesSection(items = accountPlaylists!!, viewModel = viewModel, onBgColor = onBgColor)
-                                            }
-                                        }
-                                        if (exploreYtMusicSections.isEmpty()) {
-                                            item { LytrixHorizontalCardSectionShimmer() }
-                                            items(4) { LytrixSongItemShimmer() }
-                                        } else {
-                                            val ads = BannerCounter()
-                                            exploreYtMusicSections.forEach { section ->
-                                                rowWithBanner(ads) {
-                                                    MetroHomeShelfRenderer(
-                                                        section = section,
-                                                        viewModel = viewModel,
-                                                        context = context,
-                                                        onTrackClick = handleYtTrackTap,
-                                                        onTrackLongClick = handleYtTrackMore,
-                                                        onNavigateToArtist = onNavigateToArtist,
-                                                        onOpenSectionDetail = { payload -> activeMetroSection = payload },
-                                                    )
-                                                }
-                                            }
-                                            if (combinedMoodItems.isNotEmpty()) {
-                                                item(key = "metro_moods_and_genres") {
-                                                    MetroMoodsAndGenresShelf(
-                                                        items = combinedMoodItems,
-                                                        onItemClick = { moodItem ->
-                                                            activeExploreMoodTitle = moodItem.title
-                                                            viewModel.loadExploreCategory(moodItem.endpoint)
-                                                        },
-                                                        onSeeAllClick = {
-                                                            currentBottomTab = "SEARCH"
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                            exploreChipFeeds.forEach { group ->
-                                                item(key = "chip_group_header_${group.chipTitle}") {
-                                                    MetroChipGroupDividerHeader(title = group.chipTitle)
-                                                }
-                                                group.sections.forEachIndexed { secIdx, sec ->
-                                                    item(key = "chip_group_${group.chipTitle}_${secIdx}_${sec.title}") {
-                                                        MetroHomeShelfRenderer(
-                                                            section = sec,
-                                                            viewModel = viewModel,
-                                                            context = context,
-                                                            onTrackClick = handleYtTrackTap,
-                                                            onTrackLongClick = handleYtTrackMore,
-                                                            onNavigateToArtist = onNavigateToArtist,
-                                                            onOpenSectionDetail = { payload -> activeMetroSection = payload },
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            if (isLoadingExploreChipFeed) {
-                                                item(key = "chip_feed_loading") {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(vertical = 20.dp),
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        CircularProgressIndicator(
-                                                            modifier = Modifier.size(28.dp),
-                                                            strokeWidth = 2.5.dp,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                    DiscoverExploreTab(
+                        viewModel = viewModel,
+                        exploreTopChip = exploreTopChip,
+                        onExploreTopChipChange = { exploreTopChip = it },
+                        onBgColor = onBgColor,
+                        nestedScrollConnection = nestedScrollConnection,
+                        bottomListPadding = bottomListPadding,
+                        topContentPadding = overlayTopBarHeight,
+                        saavnLanguageKey = saavnLanguageKey,
+                        onSaavnLanguageKeyChange = { saavnLanguageKey = it },
+                        saavnHomeData = saavnHomeData,
+                        isSaavnLoading = isSaavnLoading,
+                        isSaavnRefreshing = isSaavnRefreshing,
+                        onLoadSaavnLiveHome = { key, force -> loadSaavnLiveHome(key, forceRefresh = force) },
+                        onStartSaavnRefresh = {
+                            isSaavnRefreshing = true
+                            loadSaavnLiveHome(saavnLanguageKey, forceRefresh = true)
+                        },
+                        podcastTopicKey = podcastTopicKey,
+                        onPodcastTopicKeyChange = { podcastTopicKey = it },
+                        audiobookTopicKey = audiobookTopicKey,
+                        podcastFeedData = podcastFeedData,
+                        audiobookFeedData = audiobookFeedData,
+                        isPodcastHubLoading = isPodcastHubLoading,
+                        isPodcastHubRefreshing = isPodcastHubRefreshing,
+                        isAudiobookHubLoading = isAudiobookHubLoading,
+                        isAudiobookHubRefreshing = isAudiobookHubRefreshing,
+                        onLoadPodcastHub = { key, force -> loadPodcastHub(key, forceRefresh = force) },
+                        onLoadAudiobookHub = { key, force -> loadAudiobookHub(key, forceRefresh = force) },
+                        onStartShowsRefresh = {
+                            isPodcastHubRefreshing = true
+                            isAudiobookHubRefreshing = true
+                            loadPodcastHub(podcastTopicKey, forceRefresh = true)
+                            loadAudiobookHub(audiobookTopicKey, forceRefresh = true)
+                        },
+                        onTrackTap = handleYtTrackTap,
+                        onTrackMore = handleYtTrackMore,
+                        onNavigateToArtist = onNavigateToArtist,
+                        onOpenMetroSectionDetail = { activeMetroSection = it },
+                        onOpenExploreMood = { moodItem ->
+                            activeExploreMoodTitle = moodItem.title
+                            viewModel.loadExploreCategory(moodItem.endpoint)
+                        },
+                        onOpenSearchTab = { currentBottomTab = "SEARCH" },
+                        onOpenYtPlaylistSheet = { track ->
+                            selectedYtPlaylist = track
+                            showYtPlaylistBottomSheet = true
+                        },
+                        onOpenSongSheet = { song ->
+                            selectedBottomSong = song
+                            showBottomSheet = true
+                        },
+                        onOpenSaavnCollection = { openSaavnCollection(it) },
+                        onOpenSaavnSection = { activeSaavnSection = it },
+                        onMediaHubCardClick = { card, queue -> handleMediaHubCardClick(card, queue) },
+                        onMediaHubCardLongClick = { card, queue ->
+                            selectedMediaHubSheetCard = card
+                            selectedMediaHubSheetQueue = queue
+                        },
+                        onOpenMediaHubSection = { activeMediaHubSection = it },
+                        isSpotifyAvailable = isSpotifyLoggedIn && spotifyHomeEnabled,
+                        spotifyHomeShelves = orderedSpotifyShelves,
+                        isSpotifyHomeLoading = isSpotifyHomeLoading,
+                        isSpotifyHomeRefreshing = isSpotifyHomeRefreshing,
+                        isSpotifySessionExpired = com.musicplayer.lytrix.spotify.SpotifyAuth.isSessionExpired,
+                        onRefreshSpotifyExplore = {
+                            if (isSpotifyLoggedIn) {
+                                isSpotifyHomeRefreshing = true
+                                scope.launch {
+                                    spotifyHomeShelves = com.musicplayer.lytrix.spotify.SpotifyRepository.fetchHomeFeed(
+                                        context,
+                                        forceRefresh = true,
+                                    )
+                                    isSpotifyHomeRefreshing = false
                                 }
                             }
-                            "JioSaavn" -> {
-                                LaunchedEffect(saavnLanguageKey) {
-                                    loadSaavnLiveHome(saavnLanguageKey, forceRefresh = false)
-                                }
-                                androidx.compose.material3.pulltorefresh.PullToRefreshBox(
-                                    isRefreshing = isSaavnRefreshing,
-                                    onRefresh = {
-                                        isSaavnRefreshing = true
-                                        loadSaavnLiveHome(saavnLanguageKey, forceRefresh = true)
-                                    },
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    val liveSections = saavnHomeData?.sections.orEmpty()
-                                    if (isSaavnLoading && liveSections.isEmpty()) {
-                                        Column(modifier = Modifier.fillMaxSize()) {
-                                            exploreChipsRow()
-                                            LytrixHorizontalCardSectionShimmer()
-                                            LytrixHorizontalCardSectionShimmer()
-                                        }
-                                    } else {
-                                        LazyColumn(
-                                            modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection),
-                                            contentPadding = PaddingValues(bottom = bottomListPadding)
-                                        ) {
-                                            item { exploreChipsRow() }
-                                            item {
-                                                LazyRow(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    items(com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.LANGUAGE_CHIPS) { (key, label) ->
-                                                        val selected = saavnLanguageKey == key
-                                                        FilterChip(
-                                                            selected = selected,
-                                                            onClick = {
-                                                                if (saavnLanguageKey != key) {
-                                                                    saavnLanguageKey = key
-                                                                    com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.setSelectedLanguage(context, key)
-                                                                    loadSaavnLiveHome(key, forceRefresh = false)
-                                                                }
-                                                            },
-                                                            label = { Text(label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
-                                                            shape = RoundedCornerShape(14.dp),
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            val ads = BannerCounter()
-                                            liveSections.forEach { section ->
-                                                rowWithBanner(ads) {
-                                                    MetroSaavnMultiBrowseSection(
-                                                        section = section,
-                                                        onItemClick = { card ->
-                                                            if (card.type == com.musicplayer.lytrix.saavn.SaavnItemType.SONG && card.song != null) {
-                                                                val songList = section.items.mapNotNull { it.song }
-                                                                scope.launch(Dispatchers.IO) {
-                                                                    val playable = com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.resolvePlayableSong(card.song)
-                                                                    withContext(Dispatchers.Main) {
-                                                                        val queue = songList.map { if (it.id == playable.id) playable else it }
-                                                                        viewModel.playOnlineSongWithAd(context, playable, queue.ifEmpty { listOf(playable) })
-                                                                    }
-                                                                }
-                                                            } else {
-                                                                openSaavnCollection(card)
-                                                            }
-                                                        },
-                                                        onSongMoreClick = { song ->
-                                                            selectedBottomSong = song
-                                                            showBottomSheet = true
-                                                        },
-                                                        onSeeAllClick = { sec ->
-                                                            activeSaavnSection = sec
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                        },
+                        onOpenSpotifyCard = { card -> openSpotifyCatalogCard(card) },
+                        onLongClickSpotifyCard = { card ->
+                            if (card.type == com.musicplayer.lytrix.spotify.SpotifyCardType.TRACK && card.song != null) {
+                                selectedBottomSong = card.song
+                                showBottomSheet = true
+                            } else {
+                                selectedSpotifyActionCard = card
                             }
-                            "Shows", "Podcast", "Audiobooks" -> {
-                                LaunchedEffect(podcastTopicKey, audiobookTopicKey) {
-                                    loadPodcastHub(podcastTopicKey, forceRefresh = false)
-                                    loadAudiobookHub(audiobookTopicKey, forceRefresh = false)
-                                }
-                                androidx.compose.material3.pulltorefresh.PullToRefreshBox(
-                                    isRefreshing = isPodcastHubRefreshing || isAudiobookHubRefreshing,
-                                    onRefresh = {
-                                        isPodcastHubRefreshing = true
-                                        isAudiobookHubRefreshing = true
-                                        loadPodcastHub(podcastTopicKey, forceRefresh = true)
-                                        loadAudiobookHub(audiobookTopicKey, forceRefresh = true)
-                                    },
-                                    modifier = Modifier.fillMaxSize(),
-                                ) {
-                                    val livePodcastSections = podcastFeedData?.sections.orEmpty()
-                                    val liveAudiobookSections = audiobookFeedData?.sections.orEmpty()
-                                    val allShowSections = livePodcastSections + liveAudiobookSections
-                                    if ((isPodcastHubLoading || isAudiobookHubLoading) && allShowSections.isEmpty()) {
-                                        Column(modifier = Modifier.fillMaxSize()) {
-                                            exploreChipsRow()
-                                            LytrixHorizontalCardSectionShimmer()
-                                            LytrixHorizontalCardSectionShimmer()
-                                        }
-                                    } else {
-                                        LazyColumn(
-                                            modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection),
-                                            contentPadding = PaddingValues(bottom = bottomListPadding),
-                                        ) {
-                                            item { exploreChipsRow() }
-                                            item {
-                                                LazyRow(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                ) {
-                                                    items(com.musicplayer.lytrix.media.MediaHubRepository.PODCAST_TOPIC_CHIPS) { (key, label) ->
-                                                        val selected = podcastTopicKey == key
-                                                        FilterChip(
-                                                            selected = selected,
-                                                            onClick = {
-                                                                if (podcastTopicKey != key) {
-                                                                    podcastTopicKey = key
-                                                                }
-                                                            },
-                                                            label = {
-                                                                Text(
-                                                                    text = label,
-                                                                    fontSize = 13.sp,
-                                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                                )
-                                                            },
-                                                            shape = RoundedCornerShape(14.dp),
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            if (allShowSections.isEmpty() && !isPodcastHubLoading && !isAudiobookHubLoading) {
-                                                item {
-                                                    LottieErrorStateScreen(
-                                                        state = PlayerViewModel.OnlineUiState.Error("Could not load live shows. Tap to retry.", false),
-                                                        onRetry = {
-                                                            loadPodcastHub(podcastTopicKey, forceRefresh = true)
-                                                            loadAudiobookHub(audiobookTopicKey, forceRefresh = true)
-                                                        },
-                                                    )
-                                                }
-                                            } else {
-                                                val ads = BannerCounter()
-                                                allShowSections.forEach { section ->
-                                                    rowWithBanner(ads) {
-                                                        MetroMediaHubCarouselSection(
-                                                            section = section,
-                                                            onCardClick = { card -> handleMediaHubCardClick(card, section.items) },
-                                                            onCardLongClick = { card ->
-                                                                selectedMediaHubSheetCard = card
-                                                                selectedMediaHubSheetQueue = section.items
-                                                            },
-                                                            onSeeAllClick = { sec -> activeMediaHubSection = sec },
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            "Radio" -> {
-                                com.musicplayer.lytrix.ui.radio.LytrixRadioTab(
-                                    playerViewModel = viewModel,
-                                    onBgColor = onBgColor,
-                                    bottomListPadding = bottomListPadding,
-                                    nestedScrollConnection = nestedScrollConnection,
-                                    exploreChipsRow = exploreChipsRow
-                                )
-                            }
-                        }
-                    }
+                        },
+                        onOpenSpotifySettings = onNavigateToOnlineSettings,
+                    )
                 }
                 "SEARCH" -> {
-                    val searchPlaceholders = remember {
-                        listOf(
-                            "Search for music...",
-                            "Search for playlists...",
-                            "Search for artists...",
-                            "Search for albums...",
-                            "Search for podcasts...",
-                            "Search for moods & genres..."
-                        )
-                    }
-                    var placeholderIndex by remember { mutableIntStateOf(0) }
-                    LaunchedEffect(Unit) {
-                        while (true) {
-                            delay(3000L)
-                            placeholderIndex = (placeholderIndex + 1) % searchPlaceholders.size
-                        }
-                    }
-                    Column(modifier = Modifier.fillMaxSize()) {
-
-                        // 🔥 ডামি সার্চ বার AnimatedVisibility-এর ভেতরে
-                        AnimatedVisibility(
-                            visible = selectedExploreCategoryName == null,
-                            enter = slideInVertically(initialOffsetY = { -it }) + expandVertically(),
-                            exit = slideOutVertically(targetOffsetY = { -it }) + shrinkVertically()
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 12.dp, start = 16.dp, end = 16.dp, bottom = 12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp)
-                                        .clip(RoundedCornerShape(28.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(28.dp))
-                                        .clickable {
-                                            isSearchScreenOpen = true
-                                        },
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
-                                        cornerRadius = 28.dp,
-                                        isLightSurface = !LocalIsDarkTheme.current,
-                                        compact = true,
-                                        enabled = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive(),
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                        Icon(Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.onSurface)
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        AnimatedContent(
-                                            targetState = searchPlaceholders[placeholderIndex],
-                                            transitionSpec = {
-                                                (slideInVertically { height -> height } + fadeIn()).togetherWith(
-                                                    slideOutVertically { height -> -height } + fadeOut()
-                                                )
-                                            },
-                                            label = "SearchPlaceholderAnimation"
-                                        ) { text ->
-                                            Text(
-                                                text = text,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontSize = 16.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (selectedExploreCategoryName == null) {
-                            if (exploreMoodSections.isEmpty() && explorePageMoods.isEmpty()) {
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(2),
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomListPadding),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    item(span = { GridItemSpan(2) }) {
-                                        Box(modifier = Modifier.width(160.dp).height(24.dp).clip(RoundedCornerShape(6.dp)).shimmer())
-                                    }
-                                    items(8) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(2f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .shimmer()
-                                        )
-                                    }
-                                }
-                            } else if (exploreMoodSections.isNotEmpty()) {
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(2),
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomListPadding),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    exploreMoodSections.forEach { section ->
-                                        item(span = { GridItemSpan(2) }) {
-                                            Text(
-                                                text = section.title,
-                                                color = MaterialTheme.colorScheme.onBackground,
-                                                fontSize = 20.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)
-                                            )
-                                        }
-                                        items(section.items, key = { "${section.title}_${it.title}_${it.endpoint.params}" }) { item ->
-                                            LaunchedEffect(item.endpoint.params) {
-                                                item.endpoint.params?.let { params ->
-                                                    viewModel.loadMoodArtwork(params)
-                                                }
-                                            }
-                                            val artUrl = item.endpoint.params?.let { moodArtworks[it] }
-                                            SimpMoodCategoryCard(
-                                                title = item.title,
-                                                artworkUrl = artUrl,
-                                                onClick = {
-                                                    selectedExploreCategoryName = item.title
-                                                    viewModel.loadExploreCategory(item.endpoint)
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(2),
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomListPadding),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    item(span = { GridItemSpan(2) }) {
-                                        Text(
-                                            text = "Mood & Genres",
-                                            color = MaterialTheme.colorScheme.onBackground,
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)
-                                        )
-                                    }
-                                    items(explorePageMoods, key = { it.title }) { item ->
-                                        LaunchedEffect(item.endpoint.params) {
-                                            item.endpoint.params?.let { params ->
-                                                viewModel.loadMoodArtwork(params)
-                                            }
-                                        }
-                                        val artUrl = item.endpoint.params?.let { moodArtworks[it] }
-                                        SimpMoodCategoryCard(
-                                            title = item.title,
-                                            artworkUrl = artUrl,
-                                            onClick = {
-                                                selectedExploreCategoryName = item.title
-                                                viewModel.loadExploreCategory(item.endpoint)
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            BackHandler(enabled = true) { selectedExploreCategoryName = null }
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
-                                    IconButton(onClick = { selectedExploreCategoryName = null }) {
-                                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
-                                    }
-                                    Text(
-                                        text = selectedExploreCategoryName ?: "",
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                if (exploreCategoryPlaylists.isEmpty()) {
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        LytrixHorizontalCardSectionShimmer()
-                                        LytrixHorizontalCardSectionShimmer()
-                                    }
-                                } else {
-                                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomListPadding)) {
-                                        items(exploreCategoryPlaylists) { section ->
-                                            HorizontalYtMusicSection(
-                                                title = section.title,
-                                                tracks = section.tracks,
-                                                viewModel = viewModel,
-                                                onBgColor = onBgColor
-                                            ) { track ->
-                                                val isAlbum = track.itemType == "Album" || track.artist.contains("Album", ignoreCase = true)
-                                                val isPlaylistOrAlbum = isAlbum || track.artist.contains("Playlist", ignoreCase = true) || track.artist.contains("Station", ignoreCase = true)
-                                                if (isPlaylistOrAlbum) {
-                                                    selectedYtPlaylist = track
-                                                    viewModel.ytPlaylistType.value = if (isAlbum) "Album" else "Playlist"
-                                                    showYtPlaylistBottomSheet = true
-                                                } else {
-                                                    selectedBottomSong = JioSaavnSong(track.id, track.title, track.artist, track.thumbnailUrl ?: "", "")
-                                                    showBottomSheet = true
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // ==========================================
-
-                // 🔥 LIBRARY (Lytrix Layout with FAB & Scroll Animations)
-
-                // ==========================================
-                "LIBRARY" -> {
-                    val podcastDaoLocal = remember {
-                        com.musicplayer.lytrix.db.AppDatabase.getDatabase(context).podcastDao()
-                    }
-                    val downloadedPodcastsLocal by podcastDaoLocal.getAllDownloadedPodcasts()
-                        .collectAsState(initial = emptyList())
-                    val podcastLikedPrefsLocal =
-                        context.getSharedPreferences("online_liked_podcasts", Context.MODE_PRIVATE)
-                    val audiobookLikedPrefsLocal = context.getSharedPreferences(
-                        "online_liked_audiobooks",
-                        Context.MODE_PRIVATE
+                    DiscoverSearchTab(
+                        viewModel = viewModel,
+                        selectedExploreCategoryName = selectedExploreCategoryName,
+                        onSelectExploreCategoryName = { selectedExploreCategoryName = it },
+                        onOpenSearchOverlay = { isSearchScreenOpen = true },
+                        onBgColor = onBgColor,
+                        bottomListPadding = bottomListPadding,
+                        onOpenYtPlaylistSheet = { track, type ->
+                            selectedYtPlaylist = track
+                            viewModel.ytPlaylistType.value = type
+                            showYtPlaylistBottomSheet = true
+                        },
+                        onOpenSongSheet = { song ->
+                            selectedBottomSong = song
+                            showBottomSheet = true
+                        },
                     )
-                    val spotifyPrefManager = remember { com.musicplayer.lytrix.spotify.SpotifyPreferencesManager(context) }
-                    val isSpotifyLoggedIn by spotifyPrefManager.isLoggedIn.collectAsState(initial = false)
-                    val spotifyPlaylistsEnabled by spotifyPrefManager.playlistsEnabled.collectAsState(initial = true)
-                    val isSpotifyAvailable = isSpotifyLoggedIn && spotifyPlaylistsEnabled
-
-                    LaunchedEffect(isSpotifyAvailable) {
-                        if (isSpotifyAvailable) {
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                com.musicplayer.lytrix.spotify.SpotifyRepository.syncAll(context)
-                            }
-                            refreshTriggerLocal++
-                        }
-                    }
-
-                    val likedPrefsLocal =
-                        context.getSharedPreferences("online_liked_songs", Context.MODE_PRIVATE)
-                    val likedSongsLocal = remember(
-                        likedPrefsLocal.getStringSet("liked_ids", emptySet()),
-                        refreshTriggerLocal
-                    ) {
-                        (likedPrefsLocal.getStringSet("liked_ids", emptySet())
-                            ?: emptySet()).mapNotNull { id ->
-                            val json = likedPrefsLocal.getString("song_data_$id", null)
-                            if (json != null) {
-                                try {
-                                    val obj = JSONObject(json)
-                                    JioSaavnSong(
-                                        id = obj.optString("id", ""),
-                                        name = obj.optString("name", "Unknown"),
-                                        artist = obj.optString("artist", "Unknown Artist"),
-                                        imageUrl = obj.optString("imageUrl", ""),
-                                        downloadUrl = obj.optString("downloadUrl", "")
-                                    )
-                                } catch (e: Exception) {
-                                    null
-                                }
-                            } else null
-                        }
-                    }
-                    val likedPodcastsListLocal = remember(
-                        podcastLikedPrefsLocal.getStringSet("liked_ids", emptySet()),
-                        refreshTriggerLocal
-                    ) {
-                        (podcastLikedPrefsLocal.getStringSet("liked_ids", emptySet())
-                            ?: emptySet()).mapNotNull { id ->
-                            val json = podcastLikedPrefsLocal.getString("song_data_$id", null)
-                                ?: podcastLikedPrefsLocal.getString("podcast_data_$id", null)
-                            if (json != null) {
-                                try {
-                                    val obj = JSONObject(json)
-                                    val epId = obj.optString("id", id)
-                                    val epTitle = obj.optString("title_original").ifBlank { obj.optString("title", obj.optString("name", "Unknown")) }
-                                    val epAuthor = obj.optString("publisher").ifBlank { obj.optString("artist", obj.optString("subtitle", "Unknown")) }
-                                    val epImg = obj.optString("image").ifBlank { obj.optString("imageUrl", obj.optString("image_url", "")) }
-                                    val epAudio = obj.optString("audio").ifBlank { obj.optString("url", obj.optString("downloadUrl", "")) }
-                                    com.musicplayer.lytrix.PodcastEpisode(
-                                        id = epId,
-                                        title_original = epTitle,
-                                        audio = epAudio,
-                                        image = epImg,
-                                        audio_length_sec = obj.optInt("audio_length_sec", 0),
-                                        podcast = com.musicplayer.lytrix.PodcastInfo(
-                                            publisher_original = epAuthor,
-                                            channelId = obj.optString("channelId", null)
-                                        )
-                                    )
-                                } catch (e: Exception) {
-                                    null
-                                }
-                            } else null
-                        }
-                    }
-                    val likedAudiobooksListLocal = remember(
-                        audiobookLikedPrefsLocal.getStringSet("liked_ids", emptySet()),
-                        refreshTriggerLocal
-                    ) {
-                        (audiobookLikedPrefsLocal.getStringSet("liked_ids", emptySet())
-                            ?: emptySet()).mapNotNull { id ->
-                            val json = audiobookLikedPrefsLocal.getString("song_data_$id", null)
-                                ?: audiobookLikedPrefsLocal.getString("audiobook_data_$id", null)
-                            if (json != null) {
-                                try {
-                                    val obj = JSONObject(json)
-                                    val epId = obj.optString("id", id)
-                                    val epTitle = obj.optString("title_original").ifBlank { obj.optString("title", obj.optString("name", "Unknown")) }
-                                    val epAuthor = obj.optString("publisher").ifBlank { obj.optString("artist", obj.optString("subtitle", "Unknown")) }
-                                    val epImg = obj.optString("image").ifBlank { obj.optString("imageUrl", obj.optString("image_url", "")) }
-                                    val epAudio = obj.optString("audio").ifBlank { obj.optString("url", obj.optString("downloadUrl", "")) }
-                                    com.musicplayer.lytrix.PodcastEpisode(
-                                        id = epId,
-                                        title_original = epTitle,
-                                        audio = epAudio,
-                                        image = epImg,
-                                        audio_length_sec = obj.optInt("audio_length_sec", 0),
-                                        podcast = com.musicplayer.lytrix.PodcastInfo(
-                                            publisher_original = epAuthor,
-                                            channelId = obj.optString("channelId", null)
-                                        )
-                                    )
-                                } catch (e: Exception) {
-                                    null
-                                }
-                            } else null
-                        }
-                    }
-                    val downloadedSongsLocal = remember(currentLibraryView, refreshTriggerLocal) {
-                        val prefs =
-                            context.getSharedPreferences("downloaded_meta", Context.MODE_PRIVATE)
-                        prefs.all.mapNotNull { (key, value) ->
-                            try {
-                                val jsonStr = value.toString()
-                                if (jsonStr.startsWith("{")) {
-                                    val obj = JSONObject(jsonStr)
-                                    JioSaavnSong(
-                                        id = obj.optString("id", key),
-                                        name = obj.optString("name", "Unknown"),
-                                        artist = obj.optString("artist", "Unknown"),
-                                        imageUrl = obj.optString("imageUrl", ""),
-                                        downloadUrl = obj.optString("downloadUrl", "")
-                                    )
-                                } else null
-                            } catch (e: Exception) {
-                                null
-                            }
-                        }
-                    }
-                    val downloadedAudiobooksLocal =
-                        remember(currentLibraryView, refreshTriggerLocal) {
-                            val prefs = context.getSharedPreferences(
-                                "downloaded_audiobooks_meta",
-                                Context.MODE_PRIVATE
-                            )
-                            prefs.all.mapNotNull { (key, value) ->
-                                try {
-                                    val jsonStr = value.toString()
-                                    if (jsonStr.startsWith("{")) {
-                                        val obj = JSONObject(jsonStr)
-                                        com.musicplayer.lytrix.PodcastEpisode(
-                                            id = obj.optString(
-                                                "id",
-                                                key.replace("audiobook_", "")
-                                            ),
-                                            title_original = obj.optString(
-                                                "title_original",
-                                                "Unknown"
-                                            ),
-                                            audio = obj.optString("audio", ""),
-                                            image = obj.optString("image", ""),
-                                            audio_length_sec = 0,
-                                            podcast = com.musicplayer.lytrix.PodcastInfo(
-                                                obj.optString(
-                                                    "publisher",
-                                                    "Unknown"
-                                                )
-                                            )
-                                        )
-                                    } else null
-                                } catch (e: Exception) {
-                                    null
-                                }
-                            }.distinctBy { it.title_original }
-                        }
-                    val plPrefs = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
-                    val coverPrefs = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE)
-                    val timePrefs = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE)
-                    val sourcePrefs = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
-                    val idPrefsMain = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE)
-                    val pinnedPrefs = context.getSharedPreferences("pinned_playlists", Context.MODE_PRIVATE)
-                    fun detectCollectionSource(name: String, songsPrefs: android.content.SharedPreferences, isAlbum: Boolean): String {
-                        val explicit = sourcePrefs.getString(name, null)?.trim().orEmpty()
-                        if (explicit.equals("Spotify", ignoreCase = true)) return "Spotify"
-                        if (explicit.equals("YouTube", ignoreCase = true)) return "YouTube"
-                        if (explicit.equals("JioSaavn", ignoreCase = true)) return "JioSaavn"
-                        if (explicit.equals("Custom", ignoreCase = true)) return "Custom"
-                        val savedId = idPrefsMain.getString(name, null)?.trim().orEmpty()
-                        if (savedId.startsWith("saavn_", ignoreCase = true)) return "JioSaavn"
-                        if (savedId.isNotEmpty()) return "YouTube"
-                        val firstRaw = songsPrefs.all.values.firstOrNull()?.toString().orEmpty()
-                        if (firstRaw.contains("saavncdn", ignoreCase = true)) return "JioSaavn"
-                        if (isAlbum) return "YouTube"
-                        return "Custom"
-                    }
-                    val allPlaylistData = remember(plPrefs.getStringSet("names", emptySet()), refreshTriggerLocal) {
-                        val names = plPrefs.getStringSet("names", emptySet())?.toList() ?: emptyList()
-                        names.map { plName ->
-                            val plSongsPrefs = context.getSharedPreferences("online_pl_$plName", Context.MODE_PRIVATE)
-                            val customCover = coverPrefs.getString(plName, null)
-                            val plSource = detectCollectionSource(plName, plSongsPrefs, isAlbum = false)
-                            val time = timePrefs.getLong(plName, 0L)
-                            var firstThumb = "https://images.unsplash.com/photo-1470225620780-dba8ba36b745"
-                            if (plSongsPrefs.all.isNotEmpty()) try { firstThumb = org.json.JSONObject(plSongsPrefs.all.values.firstOrNull()?.toString() ?: "").optString("imageUrl", firstThumb) } catch(e:Exception){}
-                            val storedCount = plPrefs.getInt("count_$plName", -1)
-                            val isSpotify = plSource.equals("Spotify", ignoreCase = true)
-                            val isLiked = plName.equals("Liked Songs", ignoreCase = true)
-                            val isSessionSynced = com.musicplayer.lytrix.spotify.SpotifyRepository.isPlaylistSyncedInSession(plName)
-
-                            val finalCount = when {
-                                isLiked -> com.musicplayer.lytrix.spotify.SpotifyRepository.getCachedLikedSongs(context).size
-                                isSpotify && !isSessionSynced && plSongsPrefs.all.isEmpty() -> -1
-                                plSongsPrefs.all.isNotEmpty() -> plSongsPrefs.all.size
-                                storedCount > 0 -> storedCount
-                                else -> 0
-                            }
-                            mapOf("name" to plName, "cover" to (customCover ?: firstThumb), "count" to finalCount, "source" to plSource, "time" to time)
-                        }
-                    }
-
-                    // 🔥 Local Album Fetch Logic
-                    val albumPrefsLocal = context.getSharedPreferences("online_albums_meta", Context.MODE_PRIVATE)
-                    val allAlbumDataLocal = remember(albumPrefsLocal.getStringSet("names", emptySet()), refreshTriggerLocal) {
-                        val names = albumPrefsLocal.getStringSet("names", emptySet())?.toList() ?: emptyList()
-                        names.map { albumName ->
-                            val albumSongsPrefs = context.getSharedPreferences("online_album_$albumName", Context.MODE_PRIVATE)
-                            val customCover = coverPrefs.getString(albumName, null)
-                            val albSource = detectCollectionSource(albumName, albumSongsPrefs, isAlbum = true)
-                            val time = timePrefs.getLong(albumName, 0L)
-                            var firstThumb = "https://images.unsplash.com/photo-1470225620780-dba8ba36b745"
-                            if (albumSongsPrefs.all.isNotEmpty()) {
-                                try { firstThumb = org.json.JSONObject(albumSongsPrefs.all.values.firstOrNull()?.toString() ?: "").optString("imageUrl", firstThumb) } catch(e:Exception){}
-                            }
-                            val storedCount = albumPrefsLocal.getInt("count_$albumName", plPrefs.getInt("count_$albumName", -1))
-                            val finalCount = when {
-                                albumSongsPrefs.all.isNotEmpty() -> albumSongsPrefs.all.size
-                                storedCount > 0 -> storedCount
-                                else -> 0
-                            }
-                            mapOf("name" to albumName, "cover" to (customCover ?: firstThumb), "count" to finalCount, "source" to albSource, "time" to time)
-                        }
-                    }
-
-// 🔥 Subscribed Artists Fetch Logic
-                    val subscribedArtistsLocal = remember(refreshTriggerLocal) {
-                        val prefs = context.getSharedPreferences("subscribed_artists_prefs", Context.MODE_PRIVATE)
-                        (prefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()).mapNotNull { id ->
-                            val json = prefs.getString("artist_data_$id", null)
-                            if (json != null) {
-                                try {
-                                    val obj = JSONObject(json)
-                                    com.musicplayer.lytrix.innertube.models.ArtistItem(
-                                        id = obj.optString("id", ""),
-                                        title = obj.optString("name", "Unknown"),
-                                        thumbnail = obj.optString("thumbnail", ""),
-                                        thumbnailWidth = null,
-                                        thumbnailHeight = null,
-                                        channelId = null,
-                                        shuffleEndpoint = null,
-                                        radioEndpoint = null
-                                    )
-                                } catch (e: Exception) { null }
-                            } else null
-                        }
-                    }
-                    var currentMediaType by remember { mutableStateOf("MUSIC") }
-                    var currentSubTab by remember { mutableStateOf("PLAYLISTS") }
-                    var isLibrarySearchActive by remember { mutableStateOf(false) }
-                    var librarySearchQuery by remember { mutableStateOf("") }
-                    var plSortOrder by remember { mutableStateOf("Recently added") }
-                    var showPlSortMenu by remember { mutableStateOf(false) }
-                    var isGridView by remember { mutableStateOf(false) }
-                    var showOuterRenameDialog by remember { mutableStateOf(false) }
-                    var showOuterDeleteWarning by remember { mutableStateOf(false) }
-                    var playlistToRename by remember { mutableStateOf("") }
-                    var playlistToDelete by remember { mutableStateOf("") }
-                    var outerRenameInput by remember { mutableStateOf("") }
-                    var songFilter by remember { mutableStateOf("All Songs") }
-                    var sortOrder by remember { mutableStateOf("Recently added") }
-                    var showSortMenu by remember { mutableStateOf(false) }
-                    var albumSortOrder by remember { mutableStateOf("Newest") }
-                    var showAlbumSortMenu by remember { mutableStateOf(false) }
-                    var isAlbumGridView by remember { mutableStateOf(true) }
-
-                    // 🔥 Local YT Podcast Fetch Logic
-                    val autoPodcastTitles = remember { setOf("new episodes", "episodes for later", "continue listening", "books for later") }
-                    val podcastPrefsLocal = context.getSharedPreferences("online_podcasts_meta", Context.MODE_PRIVATE)
-                    val audiobookPrefsLocal = context.getSharedPreferences("online_audiobooks_meta", Context.MODE_PRIVATE)
-
-                    // Clean poisoned auto-playlists from meta prefs on launch
-                    LaunchedEffect(Unit) {
-                        val rawPodcastNames = podcastPrefsLocal.getStringSet("names", emptySet()) ?: emptySet()
-                        val poisonedPods = rawPodcastNames.filter { it.trim().lowercase() in autoPodcastTitles }
-                        if (poisonedPods.isNotEmpty()) {
-                            val cleaned = rawPodcastNames.toMutableSet()
-                            cleaned.removeAll(poisonedPods.toSet())
-                            podcastPrefsLocal.edit().putStringSet("names", cleaned).commit()
-                        }
-                        val rawAbNames = audiobookPrefsLocal.getStringSet("names", emptySet()) ?: emptySet()
-                        val poisonedAbs = rawAbNames.filter { it.trim().lowercase() in autoPodcastTitles }
-                        if (poisonedAbs.isNotEmpty()) {
-                            val cleaned = rawAbNames.toMutableSet()
-                            cleaned.removeAll(poisonedAbs.toSet())
-                            audiobookPrefsLocal.edit().putStringSet("names", cleaned).commit()
-                        }
-                        val podChanPrefs = context.getSharedPreferences("subscribed_podcast_channels_prefs", Context.MODE_PRIVATE)
-                        val subChanIds = podChanPrefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()
-                        val poisonedChans = subChanIds.filter { id ->
-                            val json = podChanPrefs.getString("channel_data_$id", null)
-                            val name = try { JSONObject(json ?: "{}").optString("name", "") } catch (e: Exception) { "" }
-                            name.trim().lowercase() in autoPodcastTitles || id.trim().lowercase() in autoPodcastTitles
-                        }
-                        if (poisonedChans.isNotEmpty()) {
-                            val cleanChanIds = subChanIds.toMutableSet()
-                            cleanChanIds.removeAll(poisonedChans.toSet())
-                            val editor = podChanPrefs.edit().putStringSet("subscribed_ids", cleanChanIds)
-                            poisonedChans.forEach { editor.remove("channel_data_$it") }
-                            editor.commit()
-                        }
-                    }
-
-                    val allPodcastDataLocal = remember(podcastPrefsLocal.getStringSet("names", emptySet()), refreshTriggerLocal) {
-                        val names = podcastPrefsLocal.getStringSet("names", emptySet())?.toList() ?: emptyList()
-                        names.filter { it.trim().lowercase() !in autoPodcastTitles }.map { podName ->
-                            val podSongsPrefs = context.getSharedPreferences("online_podcast_$podName", Context.MODE_PRIVATE)
-                            val customCover = coverPrefs.getString(podName, null)
-                            val time = timePrefs.getLong(podName, 0L)
-                            val src = sourcePrefs.getString(podName, "Podcast") ?: "Podcast"
-                            var firstThumb = "https://images.unsplash.com/photo-1470225620780-dba8ba36b745"
-                            if (podSongsPrefs.all.isNotEmpty()) {
-                                try { firstThumb = org.json.JSONObject(podSongsPrefs.all.values.firstOrNull()?.toString() ?: "").optString("imageUrl", firstThumb) } catch(e:Exception){}
-                            }
-                            val storedCount = podcastPrefsLocal.getInt("count_$podName", -1)
-                            val finalCount = if (storedCount != -1) storedCount else podSongsPrefs.all.size
-                            mapOf("name" to podName, "cover" to (customCover ?: firstThumb), "count" to finalCount, "time" to time, "source" to src)
-                        }
-                    }
-                    val allAudiobookDataLocal = remember(audiobookPrefsLocal.getStringSet("names", emptySet()), refreshTriggerLocal) {
-                        val names = audiobookPrefsLocal.getStringSet("names", emptySet())?.toList() ?: emptyList()
-                        names.filter { it.trim().lowercase() !in autoPodcastTitles }.map { abName ->
-                            val abSongsPrefs = context.getSharedPreferences("online_ab_$abName", Context.MODE_PRIVATE)
-                            val customCover = coverPrefs.getString(abName, null)
-                            val time = timePrefs.getLong(abName, 0L)
-                            val src = sourcePrefs.getString(abName, "Audiobook") ?: "Audiobook"
-                            var firstThumb = "https://images.unsplash.com/photo-1512820790803-83ca734da794"
-                            if (abSongsPrefs.all.isNotEmpty()) {
-                                try { firstThumb = org.json.JSONObject(abSongsPrefs.all.values.firstOrNull()?.toString() ?: "").optString("imageUrl", firstThumb) } catch(e:Exception){}
-                            }
-                            val storedCount = audiobookPrefsLocal.getInt("count_$abName", -1)
-                            val finalCount = if (storedCount != -1) storedCount else abSongsPrefs.all.size
-                            mapOf("name" to abName, "cover" to (customCover ?: firstThumb), "count" to finalCount, "time" to time, "source" to src)
-                        }
-                    }
-                    var podcastSortOrder by remember { mutableStateOf("Newest") }
-                    var showPodcastSortMenu by remember { mutableStateOf(false) }
-                    var isPodcastGridView by remember { mutableStateOf(true) }
-                    var podcastSubTab by remember { mutableStateOf("Episodes") }
-                    var audiobookSubTab by remember { mutableStateOf("Books") }
-                    var podcastDownloadSort by remember { mutableStateOf("Date Added") }
-                    var podcastDownloadDescending by remember { mutableStateOf(true) }
-                    var audiobookDownloadSort by remember { mutableStateOf("Date Added") }
-                    var audiobookDownloadDescending by remember { mutableStateOf(true) }
-                    var audiobookSortOrder by remember { mutableStateOf("Newest") }
-                    var showAudiobookSortMenu by remember { mutableStateOf(false) }
-                    var isAudiobookGridView by remember { mutableStateOf(true) }
-                    var artistFilter by remember { mutableStateOf("All Artists") }
-                    var showArtistFilterMenu by remember { mutableStateOf(false) }
-                    var artistSortOrder by remember { mutableStateOf("A → Z") }
-                    var showArtistSortMenu by remember { mutableStateOf(false) }
-                    var isArtistGridView by remember { mutableStateOf(false) }
-                    if (currentLibraryView == "MAIN") {
-                        val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-                        BackHandler(enabled = isLibrarySearchActive) {
-                            isLibrarySearchActive = false
-                            librarySearchQuery = ""
-                            keyboardController?.hide()
-                        }
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
-                            ) {
-
-                                // প্রথম AnimatedVisibility (মেনু চিপস এর জন্য - অপরিবর্তিত)
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible = !isLibrarySearchActive,
-                                    enter = fadeIn() + slideInHorizontally(initialOffsetX = { fullWidth -> -fullWidth }),
-                                    exit = fadeOut() + slideOutHorizontally(targetOffsetX = { fullWidth -> -fullWidth })
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        LazyRow(
-                                            modifier = Modifier.weight(1f),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            val mediaTypes = listOf("MUSIC", "SHOWS")
-                                            items(mediaTypes) { type ->
-                                                val isSelected = if (type == "MUSIC") currentMediaType == "MUSIC" else currentMediaType in listOf("SHOWS", "PODCAST", "AUDIOBOOK")
-                                                val label = if (type == "MUSIC") "Music" else "Shows"
-                                                val isDark = LocalIsDarkTheme.current
-                                                val chipBg = if (isSelected) accentColor else if (isDark) Color(0xFF2D2D2D) else MaterialTheme.colorScheme.surfaceContainerHigh
-                                                val chipTextColor = if (isSelected) {
-                                                    if (isDark) Color.Black else if (accentColor.luminance() > 0.5f) Color.Black else Color.White
-                                                } else {
-                                                    if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
-                                                }
-                                                Box(
-                                                    modifier = Modifier.clip(RoundedCornerShape(24.dp))
-                                                        .background(chipBg)
-                                                        .clickable { currentMediaType = if (type == "MUSIC") "MUSIC" else "SHOWS" }
-                                                        .padding(
-                                                            horizontal = 16.dp,
-                                                            vertical = 8.dp
-                                                        )
-                                                ) {
-                                                    Text(
-                                                        text = label,
-                                                        color = chipTextColor,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = { isLibrarySearchActive = true },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Search,
-                                                contentDescription = "Search",
-                                                tint = MaterialTheme.colorScheme.onBackground
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // দ্বিতীয় AnimatedVisibility (সার্চ বার - স্লিম ও সুন্দর করা হলো)
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible = isLibrarySearchActive,
-                                    enter = fadeIn() + slideInHorizontally(initialOffsetX = { fullWidth -> fullWidth }),
-                                    exit = fadeOut() + slideOutHorizontally(targetOffsetX = { fullWidth -> fullWidth })
-                                ) {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
-                                            cornerRadius = 26.dp,
-                                            isLightSurface = !LocalIsDarkTheme.current,
-                                            compact = true,
-                                            enabled = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive(),
-                                        )
-                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                            IconButton(onClick = { isLibrarySearchActive = false; librarySearchQuery = "" }, modifier = Modifier.size(24.dp)) {
-                                                Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
-                                            }
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            androidx.compose.foundation.text.BasicTextField(
-                                                value = librarySearchQuery,
-                                                onValueChange = { librarySearchQuery = it },
-                                                modifier = Modifier.weight(1f),
-                                                singleLine = true,
-                                                textStyle = androidx.compose.ui.text.TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp),
-                                                cursorBrush = androidx.compose.ui.graphics.SolidColor(accentColor),
-                                                decorationBox = { innerTextField ->
-                                                    if (librarySearchQuery.isEmpty()) {
-                                                        Text("Find in ${currentSubTab.lowercase()}...", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
-                                                    }
-                                                    innerTextField()
-                                                }
-                                            )
-                                            if (librarySearchQuery.isNotEmpty()) {
-                                                IconButton(onClick = { librarySearchQuery = "" }, modifier = Modifier.size(24.dp)) {
-                                                    Icon(Icons.Default.Clear, contentDescription = "Clear", tint = MaterialTheme.colorScheme.onSurface)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if (currentMediaType == "MUSIC") {
-                                LaunchedEffect(currentSubTab) {
-                                    if (currentSubTab == "YT PODCASTS") currentSubTab = "PLAYLISTS"
-                                }
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    val tabs = listOf("PLAYLISTS", "SONGS", "ARTISTS", "ALBUMS")
-                                    items(tabs) { tab ->
-                                        val isSelected = currentSubTab == tab
-                                        val isDark = LocalIsDarkTheme.current
-                                        val tabBorderColor = if (isSelected) accentColor else if (isDark) Color.Gray.copy(alpha = 0.3f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                        val tabTextColor = if (isSelected) accentColor else if (isDark) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
-                                        val isWinterFrostTabs = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActiveFor(
-                                            com.musicplayer.lytrix.ui.component.FrostedIceMath.FrostTarget.TABS_NAV
-                                        )
-                                        Box(
-                                            modifier = Modifier.clip(RoundedCornerShape(24.dp))
-                                                .border(
-                                                    1.dp,
-                                                    if (isSelected && isWinterFrostTabs) Color.Transparent else tabBorderColor,
-                                                    RoundedCornerShape(24.dp)
-                                                )
-                                                .background(if (isSelected) accentColor.copy(alpha = 0.1f) else Color.Transparent)
-                                                .clickable { currentSubTab = tab },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
-                                                modifier = Modifier.matchParentSize(),
-                                                cornerRadius = 24.dp,
-                                                isLightSurface = !isDark,
-                                                compact = true,
-                                                skaterCount = 0,
-                                                enabled = isSelected && isWinterFrostTabs,
-                                            )
-                                            Text(
-                                                text = tab.lowercase()
-                                                    .replaceFirstChar { it.uppercase() },
-                                                color = if (isSelected && isWinterFrostTabs && isDark) Color.White else tabTextColor,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            } else if (currentMediaType in listOf("SHOWS", "PODCAST", "AUDIOBOOK")) {
-                                MetroSubTabChips(
-                                    options = listOf("Episodes / Books", "Channels / Authors", "Downloaded", "Liked"),
-                                    selected = when (podcastSubTab.lowercase()) {
-                                        "channels", "authors" -> "Channels / Authors"
-                                        "downloaded" -> "Downloaded"
-                                        "liked" -> "Liked"
-                                        else -> "Episodes / Books"
-                                    },
-                                    onSelect = { selectedTitle ->
-                                        podcastSubTab = when (selectedTitle) {
-                                            "Channels / Authors" -> "channels"
-                                            "Downloaded" -> "downloaded"
-                                            "Liked" -> "liked"
-                                            else -> "episodes"
-                                        }
-                                    },
-                                    modifier = Modifier.padding(bottom = 8.dp)
+                }
+                "LIBRARY" -> {
+                    DiscoverLibraryTab(
+                        viewModel = viewModel,
+                        currentLibraryView = currentLibraryView,
+                        onLibraryViewChange = { currentLibraryView = it },
+                        selectedLibraryFilter = selectedLibraryFilter,
+                        onSelectLibraryFilter = { selectedLibraryFilter = it },
+                        librarySpotifyOnly = librarySpotifyOnly,
+                        onLibrarySpotifyOnlyChange = { librarySpotifyOnly = it },
+                        isLibrarySearchActive = isLibrarySearchActive,
+                        onLibrarySearchActiveChange = { isLibrarySearchActive = it },
+                        librarySearchQuery = librarySearchQuery,
+                        onLibrarySearchQueryChange = { librarySearchQuery = it },
+                        selectedPlaylistName = selectedPlaylistName,
+                        onSelectedPlaylistNameChange = { selectedPlaylistName = it },
+                        refreshTriggerLocal = refreshTriggerLocal,
+                        onRefresh = { refreshTriggerLocal++ },
+                        bgColor = bgColor,
+                        onBgColor = onBgColor,
+                        cardBgColor = cardBgColor,
+                        accentColor = accentColor,
+                        bottomListPadding = bottomListPadding,
+                        nestedScrollConnection = nestedScrollConnection,
+                        topBarContent = {
+                            if (!hideBars) {
+                                LytrixTopAppBar(
+                                    logoResId = com.musicplayer.lytrix.R.drawable.lytrix_logo,
+                                    titleOverride = "Library",
+                                    useRailPadding = false,
+                                    onEventClick = onNavigateToWinterEvent,
+                                    onHistoryClick = { showHistoryScreen = true },
+                                    onProfileClick = { showProfileSheet = true },
                                 )
                             }
-                            val autoPlaylistFilterSet = setOf("new episodes", "episodes for later", "continue listening", "books for later")
-                            val podcastChannels = remember(refreshTriggerLocal) {
-                                val podcastChannelPrefs = context.getSharedPreferences("subscribed_podcast_channels_prefs", Context.MODE_PRIVATE)
-                                (podcastChannelPrefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()).mapNotNull { id ->
-                                    val json = podcastChannelPrefs.getString("channel_data_$id", null)
-                                    if (json != null) {
-                                        try {
-                                            val obj = JSONObject(json)
-                                            val cName = obj.optString("name", "Unknown Channel")
-                                            if (cName.trim().lowercase() !in autoPlaylistFilterSet) {
-                                                mapOf("name" to cName, "cover" to obj.optString("thumbnail", ""), "id" to id)
-                                            } else null
-                                        } catch (e: Exception) { null }
-                                    } else null
-                                }.distinctBy { (it["name"] as? String)?.trim()?.lowercase() }
-                            }
-                            val sortedPodcastDl = remember(downloadedPodcastsLocal, podcastDownloadSort, podcastDownloadDescending) {
-                                val sorted = when (podcastDownloadSort) {
-                                    "Name" -> downloadedPodcastsLocal.sortedBy { it.title.lowercase() }
-                                    "Artist" -> downloadedPodcastsLocal.sortedBy { it.publisher.lowercase() }
-                                    else -> downloadedPodcastsLocal.sortedBy { it.addedTime }
-                                }
-                                if (podcastDownloadDescending) sorted.reversed() else sorted
-                            }
-                            val audiobookAuthors = remember(allAudiobookDataLocal, refreshTriggerLocal) {
-                                val authorPrefs = context.getSharedPreferences("subscribed_audiobook_authors_prefs", Context.MODE_PRIVATE)
-                                val fromSubscribed = (authorPrefs.getStringSet("subscribed_ids", emptySet()) ?: emptySet()).mapNotNull { id ->
-                                    val json = authorPrefs.getString("author_data_$id", null)
-                                    if (json != null) {
-                                        try {
-                                            val obj = JSONObject(json)
-                                            val aName = obj.optString("name", "Unknown Author")
-                                            if (aName.trim().lowercase() !in autoPlaylistFilterSet) {
-                                                mapOf("name" to aName, "cover" to obj.optString("thumbnail", ""), "id" to id)
-                                            } else null
-                                        } catch (e: Exception) { null }
-                                    } else null
-                                }
-                                val fromPlaylists = allAudiobookDataLocal.mapNotNull { data ->
-                                    val src = data["source"] as? String
-                                    val cover = data["cover"] as? String
-                                    if (!src.isNullOrBlank() && src != "Audiobook") {
-                                        mapOf("name" to src, "cover" to cover, "id" to src)
-                                    } else null
-                                }
-                                (fromSubscribed + fromPlaylists).distinctBy { (it["name"] as? String)?.trim()?.lowercase() }
-                            }
-                            val sortedAudiobookDl = remember(downloadedAudiobooksLocal, audiobookDownloadSort, audiobookDownloadDescending) {
-                                val sorted = when (audiobookDownloadSort) {
-                                    "Name" -> downloadedAudiobooksLocal.sortedBy { it.title_original.lowercase() }
-                                    "Artist" -> downloadedAudiobooksLocal.sortedBy { it.podcast.publisher_original.lowercase() }
-                                    else -> downloadedAudiobooksLocal
-                                }
-                                if (audiobookDownloadDescending) sorted.reversed() else sorted
-                            }
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize()
-                                    .nestedScroll(nestedScrollConnection),
-                                contentPadding = PaddingValues(bottom = bottomListPadding)
-                            ) {
-                                if (currentMediaType == "MUSIC") {
-                                    when (currentSubTab) {
-                                        "PLAYLISTS" -> {
-                                            val searchedPlaylists = if (librarySearchQuery.isNotBlank()) {
-                                                allPlaylistData.filter { (it["name"] as String).contains(librarySearchQuery, ignoreCase = true) }
-                                            } else { allPlaylistData }
-                                            val pinnedPlaylists = pinnedPrefs.getStringSet("names", emptySet()) ?: emptySet()
-                                            val sortedPlaylists = when(plSortOrder) {
-                                                "A → Z" -> searchedPlaylists.sortedWith(compareByDescending<Map<String, Any>> { pinnedPlaylists.contains(it["name"] as String) }.thenBy { (it["name"] as String).lowercase() })
-                                                "Oldest" -> searchedPlaylists.sortedWith(compareByDescending<Map<String, Any>> { pinnedPlaylists.contains(it["name"] as String) }.thenBy { it["time"] as Long })
-                                                else -> searchedPlaylists.sortedWith(compareByDescending<Map<String, Any>> { pinnedPlaylists.contains(it["name"] as String) }.thenByDescending { it["time"] as Long })
-                                            }
-                                            item {
-                                                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Box {
-                                                            Row(modifier = Modifier.clip(RoundedCornerShape(24.dp)).border(1.dp, Color.Gray.copy(alpha=0.3f), RoundedCornerShape(24.dp)).clickable { showPlSortMenu = true }.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                                Text(text = plSortOrder, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface)
-                                                                Spacer(modifier = Modifier.width(6.dp))
-                                                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
-                                                            }
-                                                            DropdownMenu(expanded = showPlSortMenu, onDismissRequest = { showPlSortMenu = false }, modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                                                                DropdownMenuItem(text = { Text("Recently added", color = MaterialTheme.colorScheme.onSurface) }, onClick = { plSortOrder = "Recently added"; showPlSortMenu = false })
-                                                                DropdownMenuItem(text = { Text("Oldest", color = MaterialTheme.colorScheme.onSurface) }, onClick = { plSortOrder = "Oldest"; showPlSortMenu = false })
-                                                                DropdownMenuItem(text = { Text("A → Z", color = MaterialTheme.colorScheme.onSurface) }, onClick = { plSortOrder = "A → Z"; showPlSortMenu = false })
-                                                            }
-                                                        }
-                                                        Spacer(modifier = Modifier.width(12.dp))
-                                                        Box(modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(Color.White).clickable { showCreatePlaylistDialog = true }.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                                Icon(Icons.Default.Add, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                                                                Spacer(modifier = Modifier.width(4.dp))
-                                                                Text(text = "New", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color.Black)
-                                                            }
-                                                        }
-                                                    }
-                                                    Row(modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                        Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(if (!isGridView) accentColor else Color.Transparent).clickable { isGridView = false }, contentAlignment = Alignment.Center) { Icon(Icons.Default.List, contentDescription = null, tint = if (!isGridView) Color.Black else Color.Gray, modifier = Modifier.size(16.dp)) }
-                                                        Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(if (isGridView) accentColor else Color.Transparent).clickable { isGridView = true }, contentAlignment = Alignment.Center) { Icon(Icons.Default.GridView, contentDescription = null, tint = if (isGridView) Color.Black else Color.Gray, modifier = Modifier.size(16.dp)) }
-                                                    }
-                                                }
-                                            }
-                                            if (isGridView) {
-                                                item {
-                                                    LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.height(600.dp).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                                        items(sortedPlaylists) { plData ->
-                                                            val plName = plData["name"] as String
-                                                            LytrixPlaylistGridCard(
-                                                                playlistName = plName, sourceText = plData["source"] as String, songCount = plData["count"] as Int, thumbnailUrl = plData["cover"] as String,
-                                                                isPinned = pinnedPlaylists.contains(plName),
-                                                                onClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Playlist"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                                onPlayClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Playlist"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                                onRenameClick = { playlistToRename = plName; outerRenameInput = plName; showOuterRenameDialog = true },
-                                                                onDeleteClick = { playlistToDelete = plName; showOuterDeleteWarning = true },
-                                                                onPinClick = {
-                                                                    val set = pinnedPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                                                    if (set.contains(plName)) set.remove(plName) else set.add(plName)
-                                                                    pinnedPrefs.edit().putStringSet("names", set).apply()
-                                                                    refreshTriggerLocal++
-                                                                }
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            } else {
-                                                items(sortedPlaylists) { plData ->
-                                                    val plName = plData["name"] as String
-                                                    LytrixPlaylistListCard(
-                                                        playlistName = plName, sourceText = plData["source"] as String, thumbnailUrl = plData["cover"] as String, isSynced = false, songCount = plData["count"] as Int,
-                                                        isPinned = pinnedPlaylists.contains(plName),
-                                                        onClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Playlist"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                        onPlayClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Playlist"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                        onRenameClick = { playlistToRename = plName; outerRenameInput = plName; showOuterRenameDialog = true },
-                                                        onDeleteClick = { playlistToDelete = plName; showOuterDeleteWarning = true },
-                                                        onPinClick = {
-                                                            val set = pinnedPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                                            if (set.contains(plName)) set.remove(plName) else set.add(plName)
-                                                            pinnedPrefs.edit().putStringSet("names", set).apply()
-                                                            refreshTriggerLocal++
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        "SONGS" -> {
-                                            item {
-                                                LazyRow(
-                                                    modifier = Modifier.fillMaxWidth().padding(
-                                                        start = 16.dp,
-                                                        end = 16.dp,
-                                                        bottom = 8.dp
-                                                    ),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    val filters = if (isSpotifyAvailable) {
-                                                        listOf(
-                                                            "Liked",
-                                                            "Downloaded",
-                                                            "JioSaavn",
-                                                            "YT Music",
-                                                            "Spotify",
-                                                            "All Songs"
-                                                        )
-                                                    } else {
-                                                        listOf(
-                                                            "Liked",
-                                                            "Downloaded",
-                                                            "JioSaavn",
-                                                            "YT Music",
-                                                            "All Songs"
-                                                        )
-                                                    }
-                                                    items(filters) { f ->
-                                                        val isSelected = songFilter == f
-                                                        val isSpotifyFilter = f == "Spotify"
-                                                        val chipBg = when {
-                                                            isSelected && isSpotifyFilter -> Color(0xFF1DB954)
-                                                            isSelected -> Color(0xFFFFCDD2)
-                                                            else -> Color(0xFF2D2D2D)
-                                                        }
-                                                        val chipTextColor = when {
-                                                            isSelected && isSpotifyFilter -> Color.White
-                                                            isSelected -> Color.Black
-                                                            else -> Color.White
-                                                        }
-                                                        Box(
-                                                            modifier = Modifier.clip(
-                                                                RoundedCornerShape(24.dp)
-                                                            ).background(chipBg).clickable { songFilter = f }.padding(
-                                                                horizontal = 16.dp,
-                                                                vertical = 6.dp
-                                                            )
-                                                        ) {
-                                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                                if (isSpotifyFilter) {
-                                                                    Icon(
-                                                                        painter = painterResource(id = com.musicplayer.lytrix.R.drawable.ic_spotify),
-                                                                        contentDescription = null,
-                                                                        tint = if (isSelected) Color.White else Color(0xFF1DB954),
-                                                                        modifier = Modifier.size(13.dp).padding(end = 4.dp)
-                                                                    )
-                                                                }
-                                                                Text(
-                                                                    text = f,
-                                                                    color = chipTextColor,
-                                                                    fontSize = 13.sp,
-                                                                    fontWeight = FontWeight.SemiBold
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                    item {
-                                                        Box {
-                                                            Row(
-                                                                modifier = Modifier.clip(
-                                                                    RoundedCornerShape(24.dp)
-                                                                ).border(
-                                                                    1.dp,
-                                                                    Color.Gray.copy(alpha = 0.3f),
-                                                                    RoundedCornerShape(24.dp)
-                                                                ).clickable { showSortMenu = true }
-                                                                    .padding(
-                                                                        horizontal = 12.dp,
-                                                                        vertical = 6.dp
-                                                                    ),
-                                                                verticalAlignment = Alignment.CenterVertically
-                                                            ) {
-                                                                Text(
-                                                                    text = sortOrder,
-                                                                    color = Color.White,
-                                                                    fontSize = 13.sp,
-                                                                    fontWeight = FontWeight.SemiBold
-                                                                )
-                                                                Spacer(modifier = Modifier.width(4.dp))
-                                                                Icon(
-                                                                    Icons.Default.KeyboardArrowDown,
-                                                                    contentDescription = null,
-                                                                    tint = Color.White,
-                                                                    modifier = Modifier.size(16.dp)
-                                                                )
-                                                            }
-                                                            DropdownMenu(
-                                                                expanded = showSortMenu,
-                                                                onDismissRequest = {
-                                                                    showSortMenu = false
-                                                                },
-                                                                modifier = Modifier.background(
-                                                                    Color(0xFF2D2D2D)
-                                                                )
-                                                            ) {
-                                                                DropdownMenuItem(
-                                                                    text = {
-                                                                        Text(
-                                                                            "Recently added",
-                                                                            color = Color.White
-                                                                        )
-                                                                    },
-                                                                    onClick = {
-                                                                        sortOrder =
-                                                                            "Recently added"; showSortMenu =
-                                                                        false
-                                                                    })
-                                                                DropdownMenuItem(
-                                                                    text = {
-                                                                        Text(
-                                                                            "Oldest",
-                                                                            color = Color.White
-                                                                        )
-                                                                    },
-                                                                    onClick = {
-                                                                        sortOrder =
-                                                                            "Oldest"; showSortMenu =
-                                                                        false
-                                                                    })
-                                                                DropdownMenuItem(
-                                                                    text = {
-                                                                        Text(
-                                                                            "A → Z",
-                                                                            color = Color.White
-                                                                        )
-                                                                    },
-                                                                    onClick = {
-                                                                        sortOrder =
-                                                                            "A → Z"; showSortMenu =
-                                                                        false
-                                                                    })
-                                                                DropdownMenuItem(
-                                                                    text = {
-                                                                        Text(
-                                                                            "Artist",
-                                                                            color = Color.White
-                                                                        )
-                                                                    },
-                                                                    onClick = {
-                                                                        sortOrder =
-                                                                            "Artist"; showSortMenu =
-                                                                        false
-                                                                    })
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            // 🔥 Magic Fix: Combining Liked and Downloaded songs, filtering by 'saavn' in image URL!
-
-                                            // 🔥 ম্যাজিক ফিক্স ২: আইডি নষ্ট থাকলেও নামের সাহায্যে ডুপ্লিকেট গান রিমুভ করবে
-                                            val spotifyLikedSongs = if (isSpotifyAvailable) {
-                                                com.musicplayer.lytrix.spotify.SpotifyRepository.getCachedLikedSongs(context)
-                                            } else {
-                                                emptyList()
-                                            }
-                                            val allLibrarySongs = (likedSongsLocal + downloadedSongsLocal + spotifyLikedSongs).distinctBy { it.name.trim().lowercase() }
-                                            val filteredSongs = when (songFilter) {
-                                                "Liked" -> likedSongsLocal.reversed()
-                                                "Downloaded" -> downloadedSongsLocal.reversed()
-                                                "JioSaavn" -> allLibrarySongs.filter { it.imageUrl.contains("saavn", ignoreCase = true) }.reversed()
-                                                "YT Music" -> allLibrarySongs.filter { !it.imageUrl.contains("saavn", ignoreCase = true) && !it.id.startsWith("spotify_") }.reversed()
-                                                "Spotify" -> spotifyLikedSongs
-                                                else -> allLibrarySongs.reversed()
-                                            }
-                                            val searchedSongs =
-                                                if (librarySearchQuery.isNotBlank()) {
-                                                    filteredSongs.filter {
-                                                        it.name.contains(
-                                                            librarySearchQuery,
-                                                            ignoreCase = true
-                                                        ) || it.artist.contains(
-                                                            librarySearchQuery,
-                                                            ignoreCase = true
-                                                        )
-                                                    }
-                                                } else {
-                                                    filteredSongs
-                                                }
-                                            val sortedSongs = when (sortOrder) {
-                                                "A → Z" -> searchedSongs.sortedBy { it.name }
-                                                "Oldest" -> searchedSongs.reversed()
-                                                "Artist" -> searchedSongs.sortedBy { it.artist }
-                                                else -> searchedSongs
-                                            }
-                                            item {
-                                                Box(
-                                                    modifier = Modifier.fillMaxWidth().padding(
-                                                        start = 16.dp,
-                                                        top = 8.dp,
-                                                        end = 16.dp,
-                                                        bottom = 12.dp
-                                                    ).clip(RoundedCornerShape(24.dp))
-                                                        .background(Color(0xFF5D4037)).clickable { }
-                                                        .padding(16.dp)
-                                                ) {
-                                                    Column {
-                                                        Text(
-                                                            "Your Collection",
-                                                            color = Color.White,
-                                                            fontSize = 20.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                        Spacer(modifier = Modifier.height(4.dp))
-                                                        Text(
-                                                            "${sortedSongs.size} Songs",
-                                                            color = Color.White.copy(alpha = 0.8f),
-                                                            fontSize = 14.sp
-                                                        )
-                                                    }
-                                                    IconButton(
-                                                        onClick = {
-                                                            if (sortedSongs.isNotEmpty()) {
-                                                                viewModel.playOnlineSongWithAd(context, sortedSongs.first(), sortedSongs)
-                                                            }
-                                                        },
-                                                        modifier = Modifier.align(Alignment.CenterEnd).background(Color(0xFFFFCDD2), CircleShape)
-                                                    ) {
-                                                        Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = Color.Black)
-                                                    }
-                                                }
-                                            }
-                                            items(sortedSongs) { song ->
-                                                PremiumOnlineSongItem(
-                                                    song = song,
-                                                    onBgColor = onBgColor,
-                                                    cardBgColor = cardBgColor,
-                                                    onClick = {
-                                                        viewModel.playOnlineSongWithAd(context, song, sortedSongs)
-                                                    },
-                                                    onMoreClick = {
-                                                        selectedBottomSong = song; showBottomSheet = true
-                                                    })
-                                            }
-                                        }
-                                        "ARTISTS" -> {
-                                            item {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Box {
-                                                        Row(
-                                                            modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                                                .clickable { showArtistFilterMenu = true }.padding(horizontal = 14.dp, vertical = 8.dp),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Text(text = artistFilter, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface)
-                                                            Spacer(modifier = Modifier.width(6.dp))
-                                                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
-                                                        }
-                                                        DropdownMenu(
-                                                            expanded = showArtistFilterMenu,
-                                                            onDismissRequest = { showArtistFilterMenu = false },
-                                                            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                                        ) {
-                                                            DropdownMenuItem(
-                                                                text = { Text("All Artists (Local)", color = MaterialTheme.colorScheme.onSurface) },
-                                                                onClick = { artistFilter = "All Artists"; showArtistFilterMenu = false })
-                                                            DropdownMenuItem(
-                                                                text = { Text("Subscribed (Online)", color = MaterialTheme.colorScheme.onSurface) },
-                                                                onClick = { artistFilter = "Subscribed"; showArtistFilterMenu = false })
-                                                        }
-                                                    }
-                                                    Row(
-                                                        modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(4.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier.size(32.dp).clip(CircleShape).background(if (!isArtistGridView) accentColor else Color.Transparent).clickable { isArtistGridView = false },
-                                                            contentAlignment = Alignment.Center
-                                                        ) { Icon(Icons.Default.List, contentDescription = null, tint = if (!isArtistGridView) Color.Black else Color.Gray, modifier = Modifier.size(16.dp)) }
-                                                        Box(
-                                                            modifier = Modifier.size(32.dp).clip(CircleShape).background(if (isArtistGridView) accentColor else Color.Transparent).clickable { isArtistGridView = true },
-                                                            contentAlignment = Alignment.Center
-                                                        ) { Icon(Icons.Default.GridView, contentDescription = null, tint = if (isArtistGridView) Color.Black else Color.Gray, modifier = Modifier.size(16.dp)) }
-                                                    }
-                                                }
-                                            }
-                                            val uniqueArtistsLocal = likedSongsLocal.distinctBy { it.artist }.reversed()
-
-                                            // Filter Application
-                                            if (artistFilter == "Subscribed") {
-                                                val searchedArtists = if (librarySearchQuery.isNotBlank()) {
-                                                    subscribedArtistsLocal.filter { it.title.contains(librarySearchQuery, ignoreCase = true) }
-                                                } else { subscribedArtistsLocal }
-                                                val sortedArtists = if (artistSortOrder == "A → Z") searchedArtists.sortedBy { it.title } else searchedArtists
-                                                if (sortedArtists.isEmpty()) {
-                                                    item { Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { Text("No Subscribed Artists.", color = Color.Gray) } }
-                                                } else {
-                                                    if (isArtistGridView) {
-                                                        val chunks = sortedArtists.chunked(2)
-                                                        items(chunks) { rowItems ->
-                                                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                                                for (artist in rowItems) {
-                                                                    Box(modifier = Modifier.weight(1f).clickable {
-
-                                                                        // 🔥 OnlineMusicScreen থেকে Artist পেজে যাওয়ার জন্য Navigation কল
-                                                                        onNavigateToArtist(artist.id)
-                                                                    }) {
-                                                                        LytrixAlbumCard(title = artist.title, artist = "Artist", thumbnailUrl = artist.thumbnail ?: "")
-                                                                    }
-                                                                }
-                                                                if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
-                                                            }
-                                                        }
-                                                    } else {
-                                                        items(sortedArtists) { artist ->
-                                                            Box(modifier = Modifier.clickable {
-
-                                                                // 🔥 OnlineMusicScreen থেকে Artist পেজে যাওয়ার জন্য Navigation কল
-                                                                onNavigateToArtist(artist.id)
-                                                            }) {
-                                                                LytrixArtistCard(name = artist.title, thumbnailUrl = artist.thumbnail ?: "")
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            } else {
-
-                                                // Local Artists Logic
-                                                val searchedArtists = if (librarySearchQuery.isNotBlank()) {
-                                                    uniqueArtistsLocal.filter { it.artist.contains(librarySearchQuery, ignoreCase = true) }
-                                                } else { uniqueArtistsLocal }
-                                                val sortedArtists = if (artistSortOrder == "A → Z") searchedArtists.sortedBy { it.artist } else searchedArtists
-                                                if (isArtistGridView) {
-                                                    val chunks = sortedArtists.chunked(2)
-                                                    items(chunks) { rowItems ->
-                                                        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                                            for (artist in rowItems) {
-                                                                Box(modifier = Modifier.weight(1f)) {
-                                                                    LytrixAlbumCard(title = artist.artist, artist = "Local", thumbnailUrl = artist.imageUrl)
-                                                                }
-                                                            }
-                                                            if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
-                                                        }
-                                                    }
-                                                } else {
-                                                    items(sortedArtists) { artist ->
-                                                        LytrixArtistCard(name = artist.artist, thumbnailUrl = artist.imageUrl)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        "ALBUMS" -> {
-                                            item {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth().padding(
-                                                        horizontal = 16.dp,
-                                                        vertical = 8.dp
-                                                    ),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Box {
-                                                        Row(
-                                                            modifier = Modifier.clip(
-                                                                RoundedCornerShape(24.dp)
-                                                            ).border(
-                                                                1.dp,
-                                                                Color.Gray.copy(alpha = 0.3f),
-                                                                RoundedCornerShape(24.dp)
-                                                            ).clickable { showAlbumSortMenu = true }
-                                                                .padding(
-                                                                    horizontal = 14.dp,
-                                                                    vertical = 8.dp
-                                                                ),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Text(
-                                                                text = albumSortOrder,
-                                                                style = MaterialTheme.typography.labelLarge.copy(
-                                                                    fontWeight = FontWeight.SemiBold
-                                                                ),
-                                                                color = Color.White
-                                                            )
-                                                            Spacer(modifier = Modifier.width(6.dp))
-                                                            Icon(
-                                                                Icons.Default.KeyboardArrowDown,
-                                                                contentDescription = null,
-                                                                tint = Color.White,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                        }
-                                                        DropdownMenu(
-                                                            expanded = showAlbumSortMenu,
-                                                            onDismissRequest = { showAlbumSortMenu = false },
-                                                            modifier = Modifier.background(Color(0xFF2D2D2D))
-                                                        ) {
-                                                            DropdownMenuItem(
-                                                                text = { Text("Newest", color = Color.White) },
-                                                                onClick = { albumSortOrder = "Newest"; showAlbumSortMenu = false })
-                                                            DropdownMenuItem(
-                                                                text = { Text("Oldest", color = Color.White) },
-                                                                onClick = { albumSortOrder = "Oldest"; showAlbumSortMenu = false })
-                                                            DropdownMenuItem(
-                                                                text = { Text("A → Z", color = Color.White) },
-                                                                onClick = { albumSortOrder = "A → Z"; showAlbumSortMenu = false })
-                                                        }
-                                                    }
-                                                    Row(
-                                                        modifier = Modifier.clip(CircleShape)
-                                                            .background(Color(0xFF2D2D2D))
-                                                            .padding(4.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier.size(32.dp)
-                                                                .clip(CircleShape)
-                                                                .background(if (!isAlbumGridView) accentColor else Color.Transparent)
-                                                                .clickable { isAlbumGridView = false },
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Icon(Icons.Default.List, contentDescription = null, tint = if (!isAlbumGridView) Color.Black else Color.Gray, modifier = Modifier.size(16.dp))
-                                                        }
-                                                        Box(
-                                                            modifier = Modifier.size(32.dp)
-                                                                .clip(CircleShape)
-                                                                .background(if (isAlbumGridView) accentColor else Color.Transparent)
-                                                                .clickable { isAlbumGridView = true },
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Icon(Icons.Default.GridView, contentDescription = null, tint = if (isAlbumGridView) Color.Black else Color.Gray, modifier = Modifier.size(16.dp))
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            // 🔥 Local Album Fetch Logic Apply
-                                            val searchedAlbums =
-                                                if (librarySearchQuery.isNotBlank()) {
-                                                    allAlbumDataLocal.filter {
-                                                        (it["name"] as String).contains(
-                                                            librarySearchQuery,
-                                                            ignoreCase = true
-                                                        )
-                                                    }
-                                                } else {
-                                                    allAlbumDataLocal
-                                                }
-                                            val sortedAlbums = when (albumSortOrder) {
-                                                "A → Z" -> searchedAlbums.sortedBy { (it["name"] as String).lowercase() }
-                                                "Oldest" -> searchedAlbums.sortedBy { it["time"] as Long }
-                                                else -> searchedAlbums.sortedByDescending { it["time"] as Long } // Newest
-                                            }
-                                            if (sortedAlbums.isEmpty()) {
-                                                item {
-                                                    Box(
-                                                        modifier = Modifier.fillMaxWidth()
-                                                            .padding(32.dp),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Text(
-                                                            "No albums saved yet.",
-                                                            color = Color.Gray,
-                                                            fontSize = 16.sp
-                                                        )
-                                                    }
-                                                }
-                                            } else {
-                                                if (isAlbumGridView) {
-                                                    item {
-                                                        LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.height(600.dp).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                                            items(sortedAlbums) { plData ->
-                                                                val plName = plData["name"] as String
-                                                                LytrixPlaylistGridCard(
-                                                                    playlistName = plName, sourceText = (plData["source"] as? String) ?: "YouTube", songCount = plData["count"] as Int, thumbnailUrl = plData["cover"] as String,
-                                                                    isPinned = false,
-                                                                    onClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Album"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                                    onPlayClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Album"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                                    onRenameClick = { playlistToRename = plName; outerRenameInput = plName; showOuterRenameDialog = true },
-                                                                    onDeleteClick = { playlistToDelete = plName; showOuterDeleteWarning = true },
-                                                                    onPinClick = { }
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                } else {
-                                                    items(sortedAlbums) { plData ->
-                                                        val plName = plData["name"] as String
-                                                        LytrixPlaylistListCard(
-                                                            playlistName = plName, sourceText = (plData["source"] as? String) ?: "YouTube", thumbnailUrl = plData["cover"] as String, isSynced = false, songCount = plData["count"] as Int,
-                                                            isPinned = false,
-                                                            onClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Album"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                            onPlayClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Album"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                            onRenameClick = { playlistToRename = plName; outerRenameInput = plName; showOuterRenameDialog = true },
-                                                            onDeleteClick = { playlistToDelete = plName; showOuterDeleteWarning = true },
-                                                            onPinClick = { }
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        "YT PODCASTS" -> {
-                                            item {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Box {
-                                                        Row(
-                                                            modifier = Modifier.clip(RoundedCornerShape(20.dp))
-                                                                .background(Color(0xFF2D2D2D))
-                                                                .clickable { showPodcastSortMenu = true }
-                                                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Text(podcastSortOrder, color = Color.White, fontSize = 13.sp)
-                                                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                                        }
-                                                        DropdownMenu(
-                                                            expanded = showPodcastSortMenu,
-                                                            onDismissRequest = { showPodcastSortMenu = false },
-                                                            modifier = Modifier.background(Color(0xFF2D2D2D))
-                                                        ) {
-                                                            DropdownMenuItem(
-                                                                text = { Text("Newest", color = Color.White) },
-                                                                onClick = { podcastSortOrder = "Newest"; showPodcastSortMenu = false })
-                                                            DropdownMenuItem(
-                                                                text = { Text("Oldest", color = Color.White) },
-                                                                onClick = { podcastSortOrder = "Oldest"; showPodcastSortMenu = false })
-                                                            DropdownMenuItem(
-                                                                text = { Text("A → Z", color = Color.White) },
-                                                                onClick = { podcastSortOrder = "A → Z"; showPodcastSortMenu = false })
-                                                        }
-                                                    }
-                                                    Row(
-                                                        modifier = Modifier.clip(CircleShape)
-                                                            .background(Color(0xFF2D2D2D))
-                                                            .padding(4.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier.size(32.dp)
-                                                                .clip(CircleShape)
-                                                                .background(if (!isPodcastGridView) accentColor else Color.Transparent)
-                                                                .clickable { isPodcastGridView = false },
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Icon(Icons.Default.List, contentDescription = null, tint = if (!isPodcastGridView) Color.Black else Color.Gray, modifier = Modifier.size(16.dp))
-                                                        }
-                                                        Box(
-                                                            modifier = Modifier.size(32.dp)
-                                                                .clip(CircleShape)
-                                                                .background(if (isPodcastGridView) accentColor else Color.Transparent)
-                                                                .clickable { isPodcastGridView = true },
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Icon(Icons.Default.GridView, contentDescription = null, tint = if (isPodcastGridView) Color.Black else Color.Gray, modifier = Modifier.size(16.dp))
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            val searchedPodcasts =
-                                                if (librarySearchQuery.isNotBlank()) {
-                                                    allPodcastDataLocal.filter {
-                                                        (it["name"] as String).contains(
-                                                            librarySearchQuery,
-                                                            ignoreCase = true
-                                                        )
-                                                    }
-                                                } else {
-                                                    allPodcastDataLocal
-                                                }
-                                            val sortedPodcasts = when (podcastSortOrder) {
-                                                "A → Z" -> searchedPodcasts.sortedBy { (it["name"] as String).lowercase() }
-                                                "Oldest" -> searchedPodcasts.sortedBy { it["time"] as Long }
-                                                else -> searchedPodcasts.sortedByDescending { it["time"] as Long } // Newest
-                                            }
-                                            if (sortedPodcasts.isEmpty()) {
-                                                item {
-                                                    Box(
-                                                        modifier = Modifier.fillMaxWidth()
-                                                            .padding(32.dp),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Text(
-                                                            "No podcasts saved yet.",
-                                                            color = Color.Gray,
-                                                            fontSize = 16.sp
-                                                        )
-                                                    }
-                                                }
-                                            } else {
-                                                if (isPodcastGridView) {
-                                                    item {
-                                                        LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.height(600.dp).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                                            items(sortedPodcasts) { plData ->
-                                                                val plName = plData["name"] as String
-                                                                LytrixPlaylistGridCard(
-                                                                    playlistName = plName, sourceText = "Podcast", songCount = plData["count"] as Int, thumbnailUrl = plData["cover"] as String,
-                                                                    isPinned = false,
-                                                                    onClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Podcast"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                                    onPlayClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Podcast"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                                    onRenameClick = { playlistToRename = plName; outerRenameInput = plName; showOuterRenameDialog = true },
-                                                                    onDeleteClick = { playlistToDelete = plName; showOuterDeleteWarning = true },
-                                                                    onPinClick = { }
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                } else {
-                                                    items(sortedPodcasts) { plData ->
-                                                        val plName = plData["name"] as String
-                                                        LytrixPlaylistListCard(
-                                                            playlistName = plName, sourceText = "Podcast", thumbnailUrl = plData["cover"] as String, isSynced = false, songCount = plData["count"] as Int,
-                                                            isPinned = false,
-                                                            onClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Podcast"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                            onPlayClick = { selectedPlaylistName = plName; viewModel.ytPlaylistType.value = "Podcast"; currentLibraryView = "PLAYLIST_DETAIL" },
-                                                            onRenameClick = { playlistToRename = plName; outerRenameInput = plName; showOuterRenameDialog = true },
-                                                            onDeleteClick = { playlistToDelete = plName; showOuterDeleteWarning = true },
-                                                            onPinClick = { }
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else if (currentMediaType in listOf("SHOWS", "PODCAST", "AUDIOBOOK")) {
-                                    when (podcastSubTab.lowercase()) {
-                                        "episodes", "books" -> {
-                                            item(key = "pod_auto_new") {
-                                                MetroAutoPlaylistCard(
-                                                    title = "New episodes",
-                                                    subtitle = "Auto playlist",
-                                                    coverRes = R.drawable.library_cover_podcasts,
-                                                    fallbackIcon = Icons.Default.Mic,
-                                                    onClick = {
-                                                        selectedPlaylistName = "New episodes"
-                                                        viewModel.ytPlaylistType.value = "Podcast"
-                                                        currentLibraryView = "PLAYLIST_DETAIL"
-                                                    }
-                                                )
-                                            }
-                                            item(key = "pod_auto_later") {
-                                                MetroAutoPlaylistCard(
-                                                    title = "Episodes for later",
-                                                    subtitle = "Auto playlist",
-                                                    coverRes = R.drawable.library_cover_episodes_for_later,
-                                                    fallbackIcon = Icons.Default.Bookmark,
-                                                    onClick = {
-                                                        selectedPlaylistName = "Episodes for later"
-                                                        viewModel.ytPlaylistType.value = "Podcast"
-                                                        currentLibraryView = "PLAYLIST_DETAIL"
-                                                    }
-                                                )
-                                            }
-                                            item(key = "ab_auto_continue") {
-                                                MetroAutoPlaylistCard(
-                                                    title = "Continue Listening",
-                                                    subtitle = "Auto playlist",
-                                                    coverRes = R.drawable.library_cover_episodes_for_later,
-                                                    fallbackIcon = Icons.Default.PlayArrow,
-                                                    onClick = {
-                                                        selectedPlaylistName = "Continue Listening"
-                                                        viewModel.ytPlaylistType.value = "Audiobook"
-                                                        currentLibraryView = "PLAYLIST_DETAIL"
-                                                    }
-                                                )
-                                            }
-                                            item(key = "ab_auto_later") {
-                                                MetroAutoPlaylistCard(
-                                                    title = "Books for later",
-                                                    subtitle = "Auto playlist",
-                                                    coverRes = R.drawable.library_cover_liked,
-                                                    fallbackIcon = Icons.Default.Bookmark,
-                                                    onClick = {
-                                                        selectedPlaylistName = "Books for later"
-                                                        viewModel.ytPlaylistType.value = "Audiobook"
-                                                        currentLibraryView = "PLAYLIST_DETAIL"
-                                                    }
-                                                )
-                                            }
-
-                                            // 🔥 Custom Shows Playlists
-                                            val customShowsPlPrefs = context.getSharedPreferences("online_shows_playlists_meta", Context.MODE_PRIVATE)
-                                            val customShowsPlNames = customShowsPlPrefs.getStringSet("names", emptySet())?.toList() ?: emptyList()
-                                            item(key = "shows_custom_header") {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(start = 18.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = "Shows Playlists",
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        color = MaterialTheme.colorScheme.secondary,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                    Surface(
-                                                        onClick = { showCreateShowsPlaylistDialog = true },
-                                                        shape = RoundedCornerShape(20.dp),
-                                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                                    ) {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                                        ) {
-                                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                                                            Spacer(modifier = Modifier.width(4.dp))
-                                                            Text(
-                                                                text = "New Playlist",
-                                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            if (customShowsPlNames.isNotEmpty()) {
-                                                items(customShowsPlNames, key = { "custom_show_pl_$it" }) { plName ->
-                                                    val plDataPrefs = context.getSharedPreferences("online_show_pl_$plName", Context.MODE_PRIVATE)
-                                                    val count = plDataPrefs.all.size
-                                                    val firstItemJson = plDataPrefs.all.values.firstOrNull()?.toString()
-                                                    val coverUrl = try {
-                                                        if (firstItemJson != null) JSONObject(firstItemJson).optString("imageUrl", "") else ""
-                                                    } catch (_: Exception) { "" }
-                                                    MetroShowRow(
-                                                        title = plName,
-                                                        author = "Shows Playlist • $count tracks",
-                                                        thumbnailUrl = coverUrl,
-                                                        trackCount = count,
-                                                        onClick = {
-                                                            selectedPlaylistName = plName
-                                                            viewModel.ytPlaylistType.value = "ShowsPlaylist"
-                                                            currentLibraryView = "PLAYLIST_DETAIL"
-                                                        },
-                                                        onMenuClick = {
-                                                            playlistToDelete = plName
-                                                            viewModel.ytPlaylistType.value = "ShowsPlaylist"
-                                                            showOuterDeleteWarning = true
-                                                        }
-                                                    )
-                                                }
-                                            }
-
-                                            val autoPodcastTitles = setOf("new episodes", "episodes for later")
-                                            val searchedShows = allPodcastDataLocal.filter {
-                                                val name = (it["name"] as? String)?.trim()?.lowercase().orEmpty()
-                                                name !in autoPodcastTitles && (librarySearchQuery.isBlank() || name.contains(librarySearchQuery.trim().lowercase()))
-                                            }
-                                            val autoAudiobookTitles = setOf("continue listening", "books for later")
-                                            val searchedBooks = allAudiobookDataLocal.filter {
-                                                val name = (it["name"] as? String)?.trim()?.lowercase().orEmpty()
-                                                name !in autoAudiobookTitles && (librarySearchQuery.isBlank() || name.contains(librarySearchQuery.trim().lowercase()))
-                                            }
-                                            if (searchedShows.isNotEmpty()) {
-                                                item(key = "pod_shows_header") {
-                                                    MetroSectionLabel("Podcasts")
-                                                }
-                                                items(searchedShows, key = { "pod_${it["name"]}" }) { podData ->
-                                                    val plName = podData["name"] as String
-                                                    val src = podData["source"] as? String ?: "Podcast"
-                                                    MetroShowRow(
-                                                        title = plName,
-                                                        author = "$src • Podcast",
-                                                        thumbnailUrl = podData["cover"] as String,
-                                                        trackCount = podData["count"] as? Int,
-                                                        onClick = {
-                                                            selectedPlaylistName = plName
-                                                            viewModel.ytPlaylistType.value = "Podcast"
-                                                            currentLibraryView = "PLAYLIST_DETAIL"
-                                                        },
-                                                        onMenuClick = {
-                                                            playlistToDelete = plName
-                                                            viewModel.ytPlaylistType.value = "Podcast"
-                                                            showOuterDeleteWarning = true
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                            if (searchedBooks.isNotEmpty()) {
-                                                item(key = "ab_header") {
-                                                    MetroSectionLabel("Audiobooks")
-                                                }
-                                                items(searchedBooks, key = { "ab_${it["name"]}" }) { abData ->
-                                                    val abName = abData["name"] as String
-                                                    val src = abData["source"] as? String ?: "Audiobook"
-                                                    MetroShowRow(
-                                                        title = abName,
-                                                        author = "$src • Audiobook",
-                                                        thumbnailUrl = abData["cover"] as String,
-                                                        trackCount = abData["count"] as? Int,
-                                                        onClick = {
-                                                            selectedPlaylistName = abName
-                                                            viewModel.ytPlaylistType.value = "Audiobook"
-                                                            currentLibraryView = "PLAYLIST_DETAIL"
-                                                        },
-                                                        onMenuClick = {
-                                                            playlistToDelete = abName
-                                                            viewModel.ytPlaylistType.value = "Audiobook"
-                                                            showOuterDeleteWarning = true
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                            if (searchedShows.isEmpty() && searchedBooks.isEmpty()) {
-                                                item(key = "shows_empty") {
-                                                    MetroEmptyState("Your library is empty")
-                                                }
-                                            }
-                                        }
-                                        "channels", "authors" -> {
-                                            if (podcastChannels.isNotEmpty()) {
-                                                item(key = "channels_header") {
-                                                    MetroSectionLabel("Podcast Channels")
-                                                }
-                                                items(podcastChannels, key = { "chan_${it["name"]}" }) { channel ->
-                                                    val name = channel["name"] as String
-                                                    val cover = channel["cover"] as? String
-                                                    MetroChannelRow(
-                                                        name = name,
-                                                        thumbnailUrl = cover,
-                                                        subtitle = "Podcast Channel",
-                                                        onClick = {
-                                                            val chanId = channel["id"] as? String
-                                                            if (!chanId.isNullOrBlank()) {
-                                                                onNavigateToArtist(chanId)
-                                                            } else {
-                                                                onNavigateToArtist(name)
-                                                            }
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                            if (audiobookAuthors.isNotEmpty()) {
-                                                item(key = "ab_authors_header") {
-                                                    MetroSectionLabel("Audiobook Authors")
-                                                }
-                                                items(audiobookAuthors, key = { "ab_auth_${it["name"]}" }) { author ->
-                                                    val name = author["name"] as String
-                                                    val cover = author["cover"] as? String
-                                                    MetroChannelRow(
-                                                        name = name,
-                                                        thumbnailUrl = cover,
-                                                        subtitle = "Author",
-                                                        onClick = {
-                                                            selectedPlaylistName = name
-                                                            viewModel.ytPlaylistType.value = "Audiobook"
-                                                            currentLibraryView = "PLAYLIST_DETAIL"
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                            if (podcastChannels.isEmpty() && audiobookAuthors.isEmpty()) {
-                                                item(key = "no_channels_authors") {
-                                                    MetroEmptyState("No subscribed channels or authors")
-                                                }
-                                            }
-                                        }
-                                        "downloaded" -> {
-                                            val totalDl = downloadedPodcastsLocal.size + downloadedAudiobooksLocal.size
-                                            if (totalDl > 0) {
-                                                item(key = "shows_dl_sort") {
-                                                    MetroDownloadSortHeader(
-                                                        sort = podcastDownloadSort,
-                                                        descending = podcastDownloadDescending,
-                                                        onSortSelected = {
-                                                            podcastDownloadSort = it
-                                                            audiobookDownloadSort = it
-                                                        },
-                                                        onToggleDirection = {
-                                                            podcastDownloadDescending = !podcastDownloadDescending
-                                                            audiobookDownloadDescending = !audiobookDownloadDescending
-                                                        },
-                                                        count = totalDl
-                                                    )
-                                                }
-                                                if (downloadedPodcastsLocal.isNotEmpty()) {
-                                                    items(sortedPodcastDl, key = { "dl_pod_${it.id}" }) { ep ->
-                                                        MetroEpisodeRow(
-                                                            title = ep.title,
-                                                            subtitle = "${ep.publisher} • Podcast",
-                                                            thumbnailUrl = ep.image,
-                                                            durationText = if (ep.durationMs > 0) "${ep.durationMs / 60000} min" else null,
-                                                            onClick = {
-                                                                val podEp = com.musicplayer.lytrix.PodcastEpisode(
-                                                                    id = ep.id,
-                                                                    title_original = ep.title,
-                                                                    audio = ep.audioUrl,
-                                                                    image = ep.image,
-                                                                    audio_length_sec = (ep.durationMs / 1000).toInt(),
-                                                                    podcast = com.musicplayer.lytrix.PodcastInfo(
-                                                                        publisher_original = ep.publisher
-                                                                    )
-                                                                )
-                                                                viewModel.playPodcastWithAd(context, podEp, listOf(podEp))
-                                                            },
-                                                            onMenuClick = {
-                                                                selectedBottomPodcast = com.musicplayer.lytrix.PodcastEpisode(
-                                                                    id = ep.id,
-                                                                    title_original = ep.title,
-                                                                    audio = ep.audioUrl,
-                                                                    image = ep.image,
-                                                                    audio_length_sec = (ep.durationMs / 1000).toInt(),
-                                                                    podcast = com.musicplayer.lytrix.PodcastInfo(
-                                                                        publisher_original = ep.publisher
-                                                                    )
-                                                                )
-                                                                selectedBottomSong = null
-                                                                showBottomSheet = true
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                                if (downloadedAudiobooksLocal.isNotEmpty()) {
-                                                    items(sortedAudiobookDl, key = { "dl_ab_${it.id}" }) { ep ->
-                                                        MetroEpisodeRow(
-                                                            title = ep.title_original,
-                                                            subtitle = "${ep.podcast.publisher_original} • Audiobook",
-                                                            thumbnailUrl = ep.image,
-                                                            durationText = if (ep.audio_length_sec > 0) "${ep.audio_length_sec / 60} min" else null,
-                                                            onClick = {
-                                                                viewModel.playAudiobookWithAd(context, ep, sortedAudiobookDl)
-                                                            },
-                                                            onMenuClick = {
-                                                                selectedBottomPodcast = ep
-                                                                selectedBottomSong = null
-                                                                showBottomSheet = true
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                            } else {
-                                                item(key = "no_dl_shows") {
-                                                    MetroEmptyState("No downloaded shows")
-                                                }
-                                            }
-                                        }
-                                        "liked" -> {
-                                            val totalLiked = likedPodcastsListLocal.size + likedAudiobooksListLocal.size
-                                            if (totalLiked > 0) {
-                                                item(key = "shows_liked_header") {
-                                                    MetroSectionLabel("Liked Shows ($totalLiked)")
-                                                }
-                                                items(likedPodcastsListLocal, key = { "liked_pod_${it.id}" }) { ep ->
-                                                    MetroEpisodeRow(
-                                                        title = ep.title_original,
-                                                        subtitle = "${ep.podcast.publisher_original} • Podcast",
-                                                        thumbnailUrl = ep.image,
-                                                        durationText = if (ep.audio_length_sec > 0) "${ep.audio_length_sec / 60} min" else null,
-                                                        onClick = {
-                                                            viewModel.playPodcastWithAd(context, ep, likedPodcastsListLocal)
-                                                        },
-                                                        onMenuClick = {
-                                                            selectedBottomPodcast = ep
-                                                            selectedBottomSong = null
-                                                            showBottomSheet = true
-                                                        }
-                                                    )
-                                                }
-                                                items(likedAudiobooksListLocal, key = { "liked_ab_${it.id}" }) { ep ->
-                                                    MetroEpisodeRow(
-                                                        title = ep.title_original,
-                                                        subtitle = "${ep.podcast.publisher_original} • Audiobook",
-                                                        thumbnailUrl = ep.image,
-                                                        durationText = if (ep.audio_length_sec > 0) "${ep.audio_length_sec / 60} min" else null,
-                                                        onClick = {
-                                                            viewModel.playAudiobookWithAd(context, ep, likedAudiobooksListLocal)
-                                                        },
-                                                        onMenuClick = {
-                                                            selectedBottomPodcast = ep
-                                                            selectedBottomSong = null
-                                                            showBottomSheet = true
-                                                        }
-                                                    )
-                                                }
-                                            } else {
-                                                item(key = "no_liked_shows") {
-                                                    MetroEmptyState("No liked shows")
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // 🔥 Dialogs moved outside LazyColumn to prevent hidden scroll bug
-                            if (showOuterDeleteWarning) {
-                                AlertDialog(
-                                    onDismissRequest = { showOuterDeleteWarning = false },
-                                    containerColor = Color(0xFF1C1C1C),
-                                    title = { Text("Delete Playlist?", color = Color.White, fontWeight = FontWeight.Bold) },
-                                    text = { Text("Are you sure you want to delete this playlist? This action cannot be undone.", color = Color.LightGray) },
-                                    confirmButton = {
-                                        TextButton(onClick = {
-
-                                            // 🔥 অ্যালবাম/পডকাস্ট/অডিওবুক/প্লেলিস্ট চেক করে ডিলিট করবে
-                                            val currentDbType = viewModel.ytPlaylistType.value
-                                            val dbName = when {
-                                                currentMediaType == "PODCAST" || currentDbType == "Podcast" -> "online_podcasts_meta"
-                                                currentMediaType == "AUDIOBOOK" || currentDbType == "Audiobook" -> "online_audiobooks_meta"
-                                                currentSubTab == "ALBUMS" || currentDbType == "Album" -> "online_albums_meta"
-                                                else -> "online_playlists_meta"
-                                            }
-                                            val prefix = when {
-                                                currentMediaType == "PODCAST" || currentDbType == "Podcast" -> "online_podcast_"
-                                                currentMediaType == "AUDIOBOOK" || currentDbType == "Audiobook" -> "online_ab_"
-                                                currentSubTab == "ALBUMS" || currentDbType == "Album" -> "online_album_"
-                                                else -> "online_pl_"
-                                            }
-                                            val targetPrefs = context.getSharedPreferences(dbName, Context.MODE_PRIVATE)
-                                            val set = targetPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                            set.remove(playlistToDelete)
-                                            targetPrefs.edit().putStringSet("names", set).remove("count_$playlistToDelete").apply()
-
-                                            // ভেতরের গান এবং কভার ছবি ডিলিট করা
-                                            context.getSharedPreferences("$prefix$playlistToDelete", Context.MODE_PRIVATE).edit().clear().apply()
-                                            coverPrefs.edit().remove(playlistToDelete).apply()
-                                            sourcePrefs.edit().remove(playlistToDelete).apply()
-                                            idPrefsMain.edit().remove(playlistToDelete).apply()
-                                            val file = File(context.filesDir, "cover_${playlistToDelete.replace(" ", "_")}.jpg")
-                                            if(file.exists()) file.delete()
-                                            refreshTriggerLocal++
-                                            showOuterDeleteWarning = false
-                                            currentLibraryView = "MAIN"
-                                        }) { Text("Delete", color = Color.Red, fontWeight = FontWeight.Bold) }
-                                    },
-                                    dismissButton = { TextButton(onClick = { showOuterDeleteWarning = false }) { Text("Cancel", color = Color.White) } }
-                                )
-                            }
-                            if (showOuterRenameDialog) {
-                                AlertDialog(
-                                    onDismissRequest = { showOuterRenameDialog = false }, containerColor = cardBgColor,
-                                    title = { Text("Rename Playlist", color = Color.White) },
-                                    text = { OutlinedTextField(value = outerRenameInput, onValueChange = { outerRenameInput = it }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)) },
-                                    confirmButton = {
-                                        TextButton(onClick = {
-                                            val trimmedNew = outerRenameInput.trim()
-                                            if (trimmedNew.isNotBlank() && trimmedNew != playlistToRename) {
-                                                val set = plPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                                set.remove(playlistToRename)
-                                                set.add(trimmedNew)
-                                                val oldCount = plPrefs.getInt("count_$playlistToRename", -1)
-                                                plPrefs.edit().putStringSet("names", set).remove("count_$playlistToRename").apply {
-                                                    if (oldCount >= 0) putInt("count_$trimmedNew", oldCount)
-                                                }.apply()
-                                                val oldSongsPrefs = context.getSharedPreferences("online_pl_$playlistToRename", Context.MODE_PRIVATE)
-                                                val newSongsPrefs = context.getSharedPreferences("online_pl_$trimmedNew", Context.MODE_PRIVATE)
-                                                val editor = newSongsPrefs.edit()
-                                                oldSongsPrefs.all.forEach { (key, value) -> editor.putString(key, value.toString()) }
-                                                editor.apply()
-                                                oldSongsPrefs.edit().clear().apply()
-                                                val oldFile = File(context.filesDir, "cover_${playlistToRename.replace(" ", "_")}.jpg")
-                                                val newFile = File(context.filesDir, "cover_${trimmedNew.replace(" ", "_")}.jpg")
-                                                val coverUri = coverPrefs.getString(playlistToRename, null)
-                                                val migratedCover = if (oldFile.exists() && coverUri == oldFile.absolutePath) {
-                                                    oldFile.renameTo(newFile)
-                                                    newFile.absolutePath
-                                                } else {
-                                                    if (oldFile.exists()) oldFile.renameTo(newFile)
-                                                    coverUri
-                                                }
-                                                if (migratedCover != null) coverPrefs.edit().remove(playlistToRename).putString(trimmedNew, migratedCover).apply()
-                                                val oldTime = timePrefs.getLong(playlistToRename, System.currentTimeMillis())
-                                                val oldSource = sourcePrefs.getString(playlistToRename, "Custom") ?: "Custom"
-                                                timePrefs.edit().remove(playlistToRename).putLong(trimmedNew, oldTime).apply()
-                                                sourcePrefs.edit().remove(playlistToRename).putString(trimmedNew, oldSource).apply()
-                                                val pinnedSet = pinnedPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                                if (pinnedSet.remove(playlistToRename)) {
-                                                    pinnedSet.add(trimmedNew)
-                                                    pinnedPrefs.edit().putStringSet("names", pinnedSet).apply()
-                                                }
-                                                refreshTriggerLocal++
-                                                showOuterRenameDialog = false
-                                            }
-                                        }) { Text("Save", color = accentColor) }
-                                    },
-                                    dismissButton = { TextButton(onClick = { showOuterRenameDialog = false }) { Text("Cancel", color = Color.White) } }
-                                )
-                            }
-                        }
-                    } else if (currentLibraryView == "LIKED") {
-                        val lazyListState = rememberLazyListState()
-                        val heroScope = rememberCoroutineScope()
-                        val isScrolled by remember { derivedStateOf { lazyListState.firstVisibleItemIndex > 0 } }
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            LazyColumn(
-                                state = lazyListState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(bottom = bottomListPadding)
-                            ) {
-                                item {
-                                    LytrixMediaDetailHero(
-                                        title = "Liked Songs",
-                                        songCount = likedSongsLocal.size,
-                                        thumbnailUrl = likedSongsLocal.lastOrNull()?.imageUrl ?: "",
-                                        onPlay = {
-                                            if (likedSongsLocal.isNotEmpty()) {
-                                                viewModel.playOnlineSongWithAd(context, likedSongsLocal.reversed().first(), likedSongsLocal.reversed())
-                                            }
-                                        },
-                                        onShuffle = {
-                                            if (likedSongsLocal.isNotEmpty()) {
-                                                viewModel.playOnlineSongWithAd(context, likedSongsLocal.random(), likedSongsLocal.shuffled())
-                                            }
-                                        },
-                                        onScrollToList = if (likedSongsLocal.isNotEmpty()) {
-                                            { heroScope.launch { lazyListState.animateScrollToItem(1) } }
-                                        } else null)
-                                }
-                                items(likedSongsLocal.reversed()) { song ->
-                                    PremiumOnlineSongItem(
-                                        song = song,
-                                        onBgColor = onBgColor,
-                                        cardBgColor = cardBgColor,
-                                        onClick = {
-                                            viewModel.playOnlineSongWithAd(context, song, likedSongsLocal.reversed())
-                                        },
-                                        onMoreClick = {
-                                            selectedBottomSong = song; showBottomSheet = true
-                                        })
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth()
-                                    .background(if (isScrolled) bgColor else Color.Transparent)
-                                    .padding(top = 32.dp, start = 8.dp, end = 8.dp, bottom = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(onClick = {
-                                    currentLibraryView = "MAIN"
-                                }) {
-                                    Icon(
-                                        Icons.Default.ArrowBack,
-                                        contentDescription = "Back",
-                                        tint = Color.White
-                                    )
-                                }
-                            }
-                        }
-                    } else if (currentLibraryView == "LIKED_PODCASTS") {
-                        MetroLibraryMediaCollectionScreen(
-                            title = "Liked Podcasts",
-                            subtitle = "${likedPodcastsListLocal.size} episodes",
-                            kind = com.musicplayer.lytrix.media.MediaHubKind.PODCAST,
-                            episodes = likedPodcastsListLocal,
-                            isDownloadedView = false,
-                            context = context,
-                            viewModel = viewModel,
-                            onBack = { currentLibraryView = "MAIN" },
-                            onToggleLike = { ep ->
-                                toggleMediaHubEpisodeLiked(context, com.musicplayer.lytrix.media.MediaHubKind.PODCAST, ep)
-                                refreshTriggerLocal++
-                            },
-                            onDownload = { ep -> downloadPodcastSecurely(context, ep) },
-                            bottomPadding = bottomListPadding,
-                        )
-                    } else if (currentLibraryView == "LIKED_AUDIOBOOKS") {
-                        MetroLibraryMediaCollectionScreen(
-                            title = "Liked Audiobooks",
-                            subtitle = "${likedAudiobooksListLocal.size} items",
-                            kind = com.musicplayer.lytrix.media.MediaHubKind.AUDIOBOOK,
-                            episodes = likedAudiobooksListLocal,
-                            isDownloadedView = false,
-                            context = context,
-                            viewModel = viewModel,
-                            onBack = { currentLibraryView = "MAIN" },
-                            onToggleLike = { ep ->
-                                toggleMediaHubEpisodeLiked(context, com.musicplayer.lytrix.media.MediaHubKind.AUDIOBOOK, ep)
-                                refreshTriggerLocal++
-                            },
-                            onDownload = { ep -> downloadAudiobookSecurely(context, ep) },
-                            bottomPadding = bottomListPadding,
-                        )
-                    } else if (currentLibraryView == "PODCAST_DOWNLOADS") {
-                        val dlPodcastEpisodes = remember(downloadedPodcastsLocal) {
-                            downloadedPodcastsLocal.map { dbPodcast ->
-                                com.musicplayer.lytrix.PodcastEpisode(
-                                    id = dbPodcast.id,
-                                    title_original = dbPodcast.title,
-                                    audio = dbPodcast.audioUrl,
-                                    image = dbPodcast.image,
-                                    audio_length_sec = (dbPodcast.durationMs / 1000).toInt(),
-                                    podcast = com.musicplayer.lytrix.PodcastInfo(dbPodcast.publisher),
-                                )
-                            }
-                        }
-                        MetroLibraryMediaCollectionScreen(
-                            title = "Downloaded Podcasts",
-                            subtitle = "${dlPodcastEpisodes.size} offline episodes",
-                            kind = com.musicplayer.lytrix.media.MediaHubKind.PODCAST,
-                            episodes = dlPodcastEpisodes,
-                            isDownloadedView = true,
-                            context = context,
-                            viewModel = viewModel,
-                            onBack = { currentLibraryView = "MAIN" },
-                            onToggleLike = { },
-                            onEpisodeClick = { clickedEp, queue ->
-                                val offlineQueue = queue.map { ep ->
-                                    val localPath = context.getExternalFilesDir(Environment.DIRECTORY_PODCASTS)?.absolutePath + "/${ep.id}.mp3"
-                                    com.musicplayer.lytrix.model.Song(
-                                        id = ep.id.hashCode().toLong(),
-                                        title = ep.title_original ?: "Podcast",
-                                        artist = ep.podcast?.publisher_original ?: "Podcast",
-                                        album = "Offline Podcast",
-                                        duration = ep.audio_length_sec * 1000L,
-                                        uriString = "file://$localPath",
-                                        filePath = "OFFLINE_PODCAST",
-                                        albumArtUriString = ep.image ?: "",
-                                        isVideo = false,
-                                        hasLyrics = false,
-                                    )
-                                }
-                                val target = offlineQueue.firstOrNull { it.id == clickedEp.id.hashCode().toLong() } ?: offlineQueue.first()
-                                viewModel.playSong(target, offlineQueue)
-                            },
-                            onDeleteDownload = { ep ->
-                                val match = downloadedPodcastsLocal.firstOrNull { it.id == ep.id }
-                                if (match != null) {
-                                    val localFile = File(context.getExternalFilesDir(Environment.DIRECTORY_PODCASTS), "${match.id}.mp3")
-                                    if (localFile.exists()) localFile.delete()
-                                    scope.launch(Dispatchers.IO) { podcastDao.deletePodcast(match) }
-                                }
-                            },
-                            bottomPadding = bottomListPadding,
-                        )
-                    } else if (currentLibraryView == "AUDIOBOOK_DOWNLOADS") {
-                        MetroLibraryMediaCollectionScreen(
-                            title = "Downloaded Audiobooks",
-                            subtitle = "${downloadedAudiobooksLocal.size} offline books",
-                            kind = com.musicplayer.lytrix.media.MediaHubKind.AUDIOBOOK,
-                            episodes = downloadedAudiobooksLocal,
-                            isDownloadedView = true,
-                            context = context,
-                            viewModel = viewModel,
-                            onBack = { currentLibraryView = "MAIN" },
-                            onToggleLike = { },
-                            onEpisodeClick = { clickedEp, queue ->
-                                val offlineQueue = queue.map { ep ->
-                                    val file = File(context.getExternalFilesDir(Environment.DIRECTORY_PODCASTS), "AB_${ep.id}.mp3")
-                                    com.musicplayer.lytrix.model.Song(
-                                        id = ep.id.hashCode().toLong(),
-                                        title = ep.title_original ?: "Audiobook",
-                                        artist = ep.podcast?.publisher_original ?: "Audiobook",
-                                        album = "Offline Audiobook",
-                                        duration = ep.audio_length_sec * 1000L,
-                                        uriString = "file://${file.absolutePath}",
-                                        filePath = "OFFLINE_PODCAST",
-                                        albumArtUriString = ep.image ?: "",
-                                        isVideo = false,
-                                        hasLyrics = false,
-                                    )
-                                }
-                                val target = offlineQueue.firstOrNull { it.id == clickedEp.id.hashCode().toLong() } ?: offlineQueue.first()
-                                viewModel.playSong(target, offlineQueue)
-                            },
-                            onDeleteDownload = { ep ->
-                                val file = File(context.getExternalFilesDir(Environment.DIRECTORY_PODCASTS), "AB_${ep.id}.mp3")
-                                if (file.exists()) file.delete()
-                                context.getSharedPreferences("downloaded_audiobooks_meta", Context.MODE_PRIVATE)
-                                    .edit().remove("audiobook_${ep.id}").apply()
-                                refreshTriggerLocal++
-                            },
-                            bottomPadding = bottomListPadding,
-                        )
-                    } else if (currentLibraryView == "DOWNLOADS") {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth()
-                                    .padding(top = 32.dp, bottom = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(onClick = {
-                                    currentLibraryView = "MAIN"
-                                }) {
-                                    Icon(
-                                        Icons.Default.ArrowBack,
-                                        contentDescription = "Back",
-                                        tint = Color.White
-                                    )
-                                }
-                                Text(
-                                    "Offline & Downloaded",
-                                    color = Color.White,
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(bottom = bottomListPadding)
-                            ) {
-                                items(downloadedSongsLocal) { song ->
-                                    PremiumOnlineSongItem(
-                                        song = song,
-                                        onBgColor = onBgColor,
-                                        cardBgColor = cardBgColor,
-                                        onClick = {
-                                            viewModel.playOnlineSongWithAd(context, song, downloadedSongsLocal)
-                                        },
-                                        onMoreClick = {
-                                            selectedBottomSong = song; showBottomSheet = true
-                                        })
-                                }
-                            }
-                        }
-                    } else if (currentLibraryView == "PLAYLIST_DETAIL") {
-                        val rawDbType = viewModel.ytPlaylistType.collectAsState().value
-                        val isShowsPlaylist = remember(selectedPlaylistName, refreshTriggerLocal) {
-                            context.getSharedPreferences("online_shows_playlists_meta", Context.MODE_PRIVATE)
-                                .getStringSet("names", emptySet())?.contains(selectedPlaylistName) == true
-                        }
-                        val isMusicPlaylist = remember(selectedPlaylistName, refreshTriggerLocal) {
-                            context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
-                                .getStringSet("names", emptySet())?.contains(selectedPlaylistName) == true
-                        }
-                        val isPodcastShow = remember(selectedPlaylistName, refreshTriggerLocal) {
-                            context.getSharedPreferences("online_podcasts_meta", Context.MODE_PRIVATE)
-                                .getStringSet("names", emptySet())?.contains(selectedPlaylistName) == true
-                        }
-                        val isAudiobookShow = remember(selectedPlaylistName, refreshTriggerLocal) {
-                            context.getSharedPreferences("online_audiobooks_meta", Context.MODE_PRIVATE)
-                                .getStringSet("names", emptySet())?.contains(selectedPlaylistName) == true
-                        }
-                        val isAlbumShow = remember(selectedPlaylistName, refreshTriggerLocal) {
-                            context.getSharedPreferences("online_albums_meta", Context.MODE_PRIVATE)
-                                .getStringSet("names", emptySet())?.contains(selectedPlaylistName) == true
-                        }
-                        val dbType = when {
-                            isShowsPlaylist -> "ShowsPlaylist"
-                            isMusicPlaylist -> "Playlist"
-                            isPodcastShow -> "Podcast"
-                            isAudiobookShow -> "Audiobook"
-                            isAlbumShow -> "Album"
-                            selectedPlaylistName.trim().lowercase() in setOf("episodes for later", "new episodes", "continue listening") -> "Podcast"
-                            selectedPlaylistName.trim().lowercase() == "books for later" -> "Audiobook"
-                            else -> rawDbType
-                        }
-                        val dbName = when (dbType) {
-                            "Album" -> "online_albums_meta"
-                            "Podcast" -> "online_podcasts_meta"
-                            "Audiobook" -> "online_audiobooks_meta"
-                            "ShowsPlaylist" -> "online_shows_playlists_meta"
-                            else -> "online_playlists_meta"
-                        }
-                        val prefix = when (dbType) {
-                            "Album" -> "online_album_"
-                            "Podcast" -> "online_podcast_"
-                            "Audiobook" -> "online_ab_"
-                            "ShowsPlaylist" -> "online_show_pl_"
-                            else -> "online_pl_"
-                        }
-                        val plPrefs = context.getSharedPreferences(dbName, Context.MODE_PRIVATE)
-                        val plSongsPrefs = context.getSharedPreferences("$prefix$selectedPlaylistName", Context.MODE_PRIVATE)
-                        val coverPrefs = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE)
-                        val idPrefs = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE) // 🔥 আইডি রিড করা
-                        var customCoverUri by remember(selectedPlaylistName, refreshTriggerLocal) { mutableStateOf(coverPrefs.getString(selectedPlaylistName, null)) }
-                        var showCoverMenu by remember { mutableStateOf(false) }
-                        var songToRemoveFromPlaylist by remember { mutableStateOf<JioSaavnSong?>(null) }
-
-                        if (dbType == "Podcast" || dbType == "Audiobook" || dbType == "ShowsPlaylist") {
-                            val autoCoverRes: Any? = when (selectedPlaylistName.trim().lowercase()) {
-                                "new episodes" -> com.musicplayer.lytrix.R.drawable.library_cover_podcasts
-                                "episodes for later" -> com.musicplayer.lytrix.R.drawable.library_cover_episodes_for_later
-                                "continue listening" -> com.musicplayer.lytrix.R.drawable.library_cover_episodes_for_later
-                                "books for later" -> com.musicplayer.lytrix.R.drawable.library_cover_liked
-                                else -> null
-                            }
-                            val podcastSongs = remember(selectedPlaylistName, refreshTriggerLocal) {
-                                val lower = selectedPlaylistName.trim().lowercase()
-                                when (lower) {
-                                    "new episodes" -> {
-                                        val direct = plSongsPrefs.all.values.mapNotNull { value ->
-                                            try {
-                                                val jsonStr = value.toString()
-                                                if (jsonStr.startsWith("{")) {
-                                                    val obj = JSONObject(jsonStr)
-                                                    JioSaavnSong(
-                                                        id = obj.optString("id", ""),
-                                                        name = obj.optString("name", obj.optString("title", "Episode")),
-                                                        artist = obj.optString("artist", obj.optString("publisher", "")),
-                                                        imageUrl = obj.optString("imageUrl", obj.optString("image", "")),
-                                                        downloadUrl = obj.optString("downloadUrl", obj.optString("mediaUrl", obj.optString("audio", ""))),
-                                                        albumName = obj.optString("album", selectedPlaylistName),
-                                                    )
-                                                } else null
-                                            } catch (e: Exception) { null }
-                                        }
-                                        val fromShows = allPodcastDataLocal.flatMap { podData ->
-                                            val plName = podData["name"] as String
-                                            if (plName.trim().lowercase() !in setOf("new episodes", "episodes for later", "continue listening", "books for later")) {
-                                                val prefs = context.getSharedPreferences("online_podcast_$plName", Context.MODE_PRIVATE)
-                                                prefs.all.values.mapNotNull { v ->
-                                                    try {
-                                                        val jsonStr = v.toString()
-                                                        if (jsonStr.startsWith("{")) {
-                                                            val obj = JSONObject(jsonStr)
-                                                            JioSaavnSong(
-                                                                id = obj.optString("id", ""),
-                                                                name = obj.optString("name", obj.optString("title", "Episode")),
-                                                                artist = obj.optString("artist", obj.optString("publisher", "")),
-                                                                imageUrl = obj.optString("imageUrl", obj.optString("image", "")),
-                                                                downloadUrl = obj.optString("downloadUrl", obj.optString("mediaUrl", obj.optString("audio", ""))),
-                                                                albumName = obj.optString("album", plName),
-                                                            )
-                                                        } else null
-                                                    } catch (e: Exception) { null }
-                                                }.take(5)
-                                            } else emptyList()
-                                        }
-                                        (direct + fromShows).distinctBy { it.id }
-                                    }
-                                    "continue listening" -> {
-                                        val abPrefs = context.getSharedPreferences("online_ab_Continue Listening", Context.MODE_PRIVATE)
-                                        val podPrefs = context.getSharedPreferences("online_podcast_Continue Listening", Context.MODE_PRIVATE)
-                                        val direct = (abPrefs.all.values + podPrefs.all.values).mapNotNull { value ->
-                                            try {
-                                                val jsonStr = value.toString()
-                                                if (jsonStr.startsWith("{")) {
-                                                    val obj = JSONObject(jsonStr)
-                                                    JioSaavnSong(
-                                                        id = obj.optString("id", ""),
-                                                        name = obj.optString("name", obj.optString("title", "Episode")),
-                                                        artist = obj.optString("artist", obj.optString("publisher", "")),
-                                                        imageUrl = obj.optString("imageUrl", obj.optString("image", "")),
-                                                        downloadUrl = obj.optString("downloadUrl", obj.optString("mediaUrl", obj.optString("audio", ""))),
-                                                        albumName = obj.optString("album", "Continue Listening"),
-                                                    )
-                                                } else null
-                                            } catch (e: Exception) { null }
-                                        }
-                                        direct.distinctBy { it.id }
-                                    }
-                                    else -> {
-                                        plSongsPrefs.all.values.mapNotNull { value ->
-                                            try {
-                                                val jsonStr = value.toString()
-                                                if (jsonStr.startsWith("{")) {
-                                                    val obj = JSONObject(jsonStr)
-                                                    JioSaavnSong(
-                                                        id = obj.optString("id", ""),
-                                                        name = obj.optString("name", obj.optString("title", "Episode")),
-                                                        artist = obj.optString("artist", obj.optString("publisher", "")),
-                                                        imageUrl = obj.optString("imageUrl", obj.optString("image", "")),
-                                                        downloadUrl = obj.optString("downloadUrl", obj.optString("mediaUrl", obj.optString("audio", ""))),
-                                                        albumName = obj.optString("album", selectedPlaylistName),
-                                                    )
-                                                } else null
-                                            } catch (e: Exception) { null }
-                                        }
-                                    }
-                                }
-                            }
-                            val isShowSaved = plPrefs.getStringSet("names", emptySet())?.contains(selectedPlaylistName) == true
-                            val showAuthor = sourcePrefs.getString(selectedPlaylistName, null)?.takeIf { it != "Podcast" && it != "Audiobook" }
-                                ?: podcastSongs.firstOrNull()?.artist
-                            val heroThumb: Any = customCoverUri ?: autoCoverRes ?: podcastSongs.firstOrNull()?.imageUrl.orEmpty()
-
-                            val targetCategory = if (dbType == "Audiobook") "AUDIOBOOK" else "PODCAST"
-                            val laterName = if (dbType == "Podcast") "Episodes for later" else "Books for later"
-                            val targetPrefix = if (dbType == "Podcast") "online_podcast_" else "online_ab_"
-                            val targetMeta = if (dbType == "Podcast") "online_podcasts_meta" else "online_audiobooks_meta"
-                            val laterPrefs = remember(dbType, laterName, refreshTriggerLocal) { context.getSharedPreferences("$targetPrefix$laterName", Context.MODE_PRIVATE) }
-                            val savedForLaterIds = remember(laterPrefs, refreshTriggerLocal) { laterPrefs.all.keys.toSet() }
-                            val likedPrefName = if (dbType == "Audiobook") "online_liked_audiobooks" else "online_liked_podcasts"
-                            val likedEpisodePrefs = remember(likedPrefName, refreshTriggerLocal) { context.getSharedPreferences(likedPrefName, Context.MODE_PRIVATE) }
-                            val likedEpisodeIds = remember(likedEpisodePrefs, refreshTriggerLocal) {
-                                likedEpisodePrefs.getStringSet("liked_ids", emptySet())?.toSet() ?: emptySet()
-                            }
-                            val savedChannelId = remember(selectedPlaylistName, refreshTriggerLocal) { idPrefs.getString(selectedPlaylistName, null) }
-
-                            MetroPodcastShowDetailScreen(
-                                title = selectedPlaylistName,
-                                author = showAuthor,
-                                thumbnailUrl = heroThumb,
-                                episodes = podcastSongs,
-                                isSaved = isShowSaved,
-                                onToggleSave = {
-                                    val autoTitles = setOf("episodes for later", "new episodes", "continue listening", "books for later")
-                                    if (selectedPlaylistName.trim().lowercase() !in autoTitles) {
-                                        val currentNames = plPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                        if (currentNames.contains(selectedPlaylistName)) {
-                                            currentNames.remove(selectedPlaylistName)
-                                        } else {
-                                            currentNames.add(selectedPlaylistName)
-                                        }
-                                        plPrefs.edit().putStringSet("names", currentNames).commit()
-                                        refreshTriggerLocal++
-                                        runCatching { performSilentSync(context) }
-                                    }
-                                },
-                                onPlayEpisode = { ep, list ->
-                                    val eps = list.map { s ->
-                                        com.musicplayer.lytrix.PodcastEpisode(
-                                            id = s.id,
-                                            title_original = s.name,
-                                            audio = s.downloadUrl.ifBlank { "yt:${s.id}" },
-                                            image = s.imageUrl,
-                                            audio_length_sec = 0,
-                                            podcast = com.musicplayer.lytrix.PodcastInfo(s.artist, savedChannelId),
-                                            channelId = savedChannelId,
-                                        )
-                                    }
-                                    val targetEp = eps.find { it.id == ep.id } ?: eps.first()
-                                    playUnifiedMediaEpisode(context, viewModel, targetEp, eps, mediaCategory = targetCategory)
-                                },
-                                onToggleLikeEpisode = { ep ->
-                                    val set = likedEpisodePrefs.getStringSet("liked_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                    val itemDataKey = if (dbType == "Audiobook") "audiobook_data_${ep.id}" else "podcast_data_${ep.id}"
-                                    if (set.contains(ep.id)) {
-                                        set.remove(ep.id)
-                                        likedEpisodePrefs.edit()
-                                            .remove(itemDataKey)
-                                            .remove("song_data_${ep.id}")
-                                            .putStringSet("liked_ids", set)
-                                            .commit()
-                                        Toast.makeText(context, "Removed from Liked", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        set.add(ep.id)
-                                        val jsonObj = JSONObject().apply {
-                                            put("id", ep.id); put("title", ep.name); put("name", ep.name)
-                                            put("subtitle", ep.artist); put("artist", ep.artist); put("image", ep.imageUrl)
-                                            put("imageUrl", ep.imageUrl); put("url", ep.downloadUrl); put("downloadUrl", ep.downloadUrl)
-                                            savedChannelId?.let { put("channelId", it) }
-                                        }
-                                        likedEpisodePrefs.edit()
-                                            .putString(itemDataKey, jsonObj.toString())
-                                            .putString("song_data_${ep.id}", jsonObj.toString())
-                                            .putStringSet("liked_ids", set)
-                                            .commit()
-                                        Toast.makeText(context, "Saved to Liked", Toast.LENGTH_SHORT).show()
-                                    }
-                                    runCatching { performSilentSync(context) }
-                                    refreshTriggerLocal++
-                                },
-                                likedEpisodeIds = likedEpisodeIds,
-                                onSaveForLater = { ep ->
-                                    if (laterPrefs.contains(ep.id)) {
-                                        laterPrefs.edit().remove(ep.id).commit()
-                                        Toast.makeText(context, "Removed from $laterName", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        val json = JSONObject().apply {
-                                            put("id", ep.id)
-                                            put("name", ep.name)
-                                            put("artist", ep.artist)
-                                            put("imageUrl", ep.imageUrl)
-                                            put("downloadUrl", ep.downloadUrl)
-                                            put("albumName", ep.albumName ?: selectedPlaylistName)
-                                            savedChannelId?.let { put("channelId", it) }
-                                        }
-                                        laterPrefs.edit().putString(ep.id, json.toString()).commit()
-                                        Toast.makeText(context, "Saved to $laterName", Toast.LENGTH_SHORT).show()
-                                    }
-                                    refreshTriggerLocal++
-                                },
-                                savedForLaterIds = savedForLaterIds,
-                                onMoreClick = { s ->
-                                    val isAb = dbType == "Audiobook"
-                                    val isPod = dbType == "Podcast" || dbType == "ShowsPlaylist"
-                                    selectedBottomSong = s.copy(
-                                        albumName = if (isAb) "Audiobook" else if (isPod) "Podcast" else s.albumName
-                                    )
-                                    showBottomSheet = true
-                                },
-                                onChannelClick = { onNavigateToArtist(it) },
-                                channelId = savedChannelId,
-                                onBackClick = { currentLibraryView = "MAIN" }
-                            )
-                        } else {
-
-                        // 🔥 প্লেলিস্ট থেকে গান রিমুভ করার ডায়ালগ
-                        if (songToRemoveFromPlaylist != null) {
-                            AlertDialog(
-                                onDismissRequest = { songToRemoveFromPlaylist = null },
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                title = { Text("Remove from Playlist?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
-                                text = { Text("Are you sure you want to remove '${songToRemoveFromPlaylist!!.name}' from $selectedPlaylistName?", color = Color.LightGray) },
-                                confirmButton = {
-                                    TextButton(onClick = {
-                                        val songPrefs = context.getSharedPreferences("$prefix$selectedPlaylistName", Context.MODE_PRIVATE)
-                                        val songJson = songPrefs.getString(songToRemoveFromPlaylist!!.id, null)
-                                        songPrefs.edit().remove(songToRemoveFromPlaylist!!.id).apply()
-                                        refreshTriggerLocal++ // প্লেলিস্ট রিফ্রেশ করবে
-                                        android.widget.Toast.makeText(context, "Song removed", android.widget.Toast.LENGTH_SHORT).show()
-                                        songToRemoveFromPlaylist = null
-                                    }) { Text("Remove", color = Color.Red, fontWeight = FontWeight.Bold) }
-                                },
-                                dismissButton = { TextButton(onClick = { songToRemoveFromPlaylist = null }) { Text("Cancel", color = Color.White) } }
-                            )
-                        }
-
-                        // 🔥 Playlist Search States
-                        var isPlaylistSearchActive by remember { mutableStateOf(false) }
-                        var playlistSearchQuery by remember { mutableStateOf("") }
-                        BackHandler(enabled = isPlaylistSearchActive) {
-                            isPlaylistSearchActive = false
-                            playlistSearchQuery = ""
-                        }
-                        val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-                            uri?.let {
-                                try {
-                                    val inputStream = context.contentResolver.openInputStream(it)
-                                    val file = File(context.filesDir, "cover_${selectedPlaylistName.replace(" ", "_")}.jpg")
-                                    val outputStream = java.io.FileOutputStream(file)
-                                    inputStream?.copyTo(outputStream)
-                                    inputStream?.close()
-                                    outputStream.close()
-                                    val localPath = file.absolutePath
-                                    customCoverUri = localPath
-                                    coverPrefs.edit().putString(selectedPlaylistName, localPath).apply()
-                                    refreshTriggerLocal++
-                                } catch (e: Exception) { e.printStackTrace() }
-                            }
-                        }
-                        val plSongs = remember(selectedPlaylistName, refreshTriggerLocal) {
-                            plSongsPrefs.all.entries.sortedBy { it.key }.mapNotNull { (_, json) ->
-                                try {
-                                    val obj = JSONObject(json.toString())
-                                    JioSaavnSong(id = obj.optString("id", ""), name = obj.optString("name", "Unknown"), artist = obj.optString("artist", "Unknown Artist"), imageUrl = obj.optString("imageUrl", ""), downloadUrl = obj.optString("downloadUrl", ""))
-                                } catch (e: Exception) { null }
-                            }
-                        }
-                        val detailSource = remember(selectedPlaylistName, dbType, refreshTriggerLocal) {
-                            detectCollectionSource(selectedPlaylistName, plSongsPrefs, isAlbum = dbType.equals("Album", ignoreCase = true))
-                        }
-                        val isEditableCollection = remember(detailSource, dbType) {
-                            detailSource.equals("Custom", ignoreCase = true) &&
-                                !dbType.equals("Album", ignoreCase = true) &&
-                                !dbType.equals("Podcast", ignoreCase = true) &&
-                                !dbType.equals("Audiobook", ignoreCase = true)
-                        }
-
-                        // ========================================================
-
-                        // 🔥 ম্যাজিক লজিক: ArchiveToon Auto-Sync
-
-                        // ========================================================
-                        val ytDetails = viewModel.ytPlaylistDetails.collectAsState().value
-
-                        // ১. যদি ডাটাবেস ফাঁকা থাকে, তাহলে আইডি ধরে ইন্টারনেট থেকে লাইভ ফেচ করবে
-                        LaunchedEffect(selectedPlaylistName) {
-                            val savedId = idPrefs.getString(selectedPlaylistName, null)
-                            val isSpotify = detailSource.equals("Spotify", ignoreCase = true)
-                            val isSaavn = detailSource.equals("JioSaavn", ignoreCase = true) || savedId?.startsWith("saavn_", ignoreCase = true) == true
-                            val isSessionSynced = com.musicplayer.lytrix.spotify.SpotifyRepository.isPlaylistSyncedInSession(selectedPlaylistName)
-
-                            if (plSongs.isEmpty() || (isSpotify && !isSessionSynced)) {
-                                if (isSpotify) {
-                                    if (selectedPlaylistName.equals("Liked Songs", ignoreCase = true) || savedId == "collection") {
-                                        val likedSongs = com.musicplayer.lytrix.spotify.SpotifyRepository.getCachedLikedSongs(context)
-                                        if (likedSongs.isNotEmpty()) {
-                                            val editor = plSongsPrefs.edit()
-                                            likedSongs.forEach { song ->
-                                                val obj = org.json.JSONObject().apply {
-                                                    put("id", song.id)
-                                                    put("name", song.name)
-                                                    put("artist", song.artist)
-                                                    put("imageUrl", song.imageUrl)
-                                                    put("downloadUrl", "")
-                                                }
-                                                editor.putString(song.id, obj.toString())
-                                            }
-                                            editor.apply()
-                                            plPrefs.edit().putInt("count_Liked Songs", likedSongs.size).apply()
-                                            com.musicplayer.lytrix.spotify.SpotifyRepository.markPlaylistSyncedInSession("Liked Songs")
-                                            refreshTriggerLocal++
-                                        }
-                                    } else if (savedId != null) {
-                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                            com.musicplayer.lytrix.spotify.SpotifyRepository.fetchPlaylistTracks(context, savedId, selectedPlaylistName)
-                                        }
-                                        refreshTriggerLocal++
-                                    }
-                                } else if (isSaavn && savedId != null) {
-                                    val isAlb = savedId.startsWith("saavn_album_", ignoreCase = true) || dbType.equals("Album", ignoreCase = true)
-                                    val rawSaavnId = savedId.removePrefix("saavn_album_").removePrefix("saavn_playlist_").removePrefix("saavn_")
-                                    val fetched = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.fetchCollectionDetails(
-                                            id = rawSaavnId,
-                                            type = if (isAlb) com.musicplayer.lytrix.saavn.SaavnItemType.ALBUM else com.musicplayer.lytrix.saavn.SaavnItemType.PLAYLIST,
-                                            titleHint = selectedPlaylistName,
-                                            imageHint = customCoverUri.orEmpty(),
-                                        )
-                                    }
-                                    if (fetched != null && fetched.songs.isNotEmpty()) {
-                                        val editor = plSongsPrefs.edit().clear()
-                                        fetched.songs.forEach { s ->
-                                            val obj = JSONObject()
-                                            obj.put("id", s.id); obj.put("title", s.name); obj.put("name", s.name)
-                                            obj.put("artist", s.artist); obj.put("imageUrl", s.imageUrl); obj.put("downloadUrl", s.downloadUrl)
-                                            editor.putString(s.id, obj.toString())
-                                        }
-                                        editor.apply()
-                                        plPrefs.edit().putInt("count_$selectedPlaylistName", fetched.songs.size).apply()
-                                        refreshTriggerLocal++
-                                    }
-                                } else if (savedId != null) {
-                                    viewModel.loadYtPlaylistDetails(savedId, dbType, selectedPlaylistName)
-                                }
-                            }
-                        }
-
-                        // ২. ফেচ হয়ে গেলেই সাথে সাথে ডাটাবেসে সব গান আর অরিজিনাল কভার ছবি সেভ করে নেবে!
-                        LaunchedEffect(ytDetails) {
-                            if (plSongs.isEmpty() && ytDetails != null && ytDetails.isNotEmpty() && viewModel.ytPlaylistName.value == selectedPlaylistName) {
-                                val editor = plSongsPrefs.edit()
-                                ytDetails.forEach { track ->
-                                    val obj = org.json.JSONObject()
-                                    obj.put("id", track.id)
-                                    obj.put("originalId", track.id)
-                                    obj.put("title", track.title)
-                                    obj.put("name", track.title)
-                                    obj.put("artist", track.artist)
-                                    obj.put("imageUrl", track.thumbnailUrl ?: customCoverUri ?: "")
-                                    obj.put("downloadUrl", "")
-                                    editor.putString(track.id, obj.toString())
-                                }
-                                editor.apply()
-                                plPrefs.edit().putInt("count_$selectedPlaylistName", ytDetails.size).apply()
-                                refreshTriggerLocal++ // UI রিলোড হবে
-                                Toast.makeText(context, "$dbType Synced for Offline!", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-
-                        // ========================================================
-                        var downloadedCount by remember { mutableStateOf(0) }
-                        LaunchedEffect(plSongs) {
-                            downloadedCount = plSongs.count {
-                                com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, it.id, it.name)
-                            }
-                        }
-                        val isFullyDownloaded = plSongs.isNotEmpty() && downloadedCount == plSongs.size
-                        val isSpotifyLibraryPlaylist = detailSource.equals("Spotify", ignoreCase = true)
-                        val savedSourceId = remember(selectedPlaylistName, refreshTriggerLocal) {
-                            idPrefs.getString(selectedPlaylistName, null)
-                        }
-                        val displayCover = customCoverUri ?: plSongs.firstOrNull()?.imageUrl ?: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745"
-
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            MetroLibraryPlaylistScreen(
-                                viewModel = viewModel,
-                                playlistName = selectedPlaylistName,
-                                dbType = dbType,
-                                artworkUrl = displayCover,
-                                songs = plSongs,
-                                isFullyDownloaded = isFullyDownloaded,
-                                isSpotifyPlaylist = isSpotifyLibraryPlaylist,
-                                source = detailSource,
-                                isEditable = isEditableCollection,
-                                onBack = {
-                                    viewModel.ytPlaylistType.value = "Playlist"
-                                    currentLibraryView = "MAIN"
-                                },
-                                onPlayTrack = { clickedSong, orderedSongs, index ->
-                                    if (dbType == "Podcast" || dbType == "Audiobook") {
-                                        val eps = orderedSongs.map { s ->
-                                            com.musicplayer.lytrix.PodcastEpisode(
-                                                id = s.id,
-                                                title_original = s.name,
-                                                audio = s.downloadUrl.ifBlank { "yt:${s.id}" },
-                                                image = s.imageUrl,
-                                                audio_length_sec = 0,
-                                                podcast = com.musicplayer.lytrix.PodcastInfo(s.artist),
-                                            )
-                                        }
-                                        val targetEp = eps.getOrElse(index) { eps.first() }
-                                        playUnifiedMediaEpisode(context, viewModel, targetEp, eps)
-                                    } else if (clickedSong.downloadUrl.isEmpty()) {
-                                        val ytList = orderedSongs.map { PlayerViewModel.YtMusicTrack(it.id, it.name, it.artist, it.imageUrl) }
-                                        viewModel.playLytrixPlaylistWithAd(ytList, index, context)
-                                    } else {
-                                        viewModel.playOnlineSongWithAd(context, clickedSong, orderedSongs)
-                                    }
-                                },
-                                onShufflePlay = { orderedSongs ->
-                                    val shuffled = orderedSongs.shuffled()
-                                    val first = shuffled.first()
-                                    if (dbType == "Podcast" || dbType == "Audiobook") {
-                                        val eps = shuffled.map { s ->
-                                            com.musicplayer.lytrix.PodcastEpisode(
-                                                id = s.id,
-                                                title_original = s.name,
-                                                audio = s.downloadUrl.ifBlank { "yt:${s.id}" },
-                                                image = s.imageUrl,
-                                                audio_length_sec = 0,
-                                                podcast = com.musicplayer.lytrix.PodcastInfo(s.artist),
-                                            )
-                                        }
-                                        playUnifiedMediaEpisode(context, viewModel, eps.first(), eps)
-                                    } else if (first.downloadUrl.isEmpty()) {
-                                        val ytList = shuffled.map { PlayerViewModel.YtMusicTrack(it.id, it.name, it.artist, it.imageUrl) }
-                                        viewModel.playLytrixPlaylistWithAd(ytList, 0, context)
-                                    } else {
-                                        viewModel.playOnlineSongWithAd(context, first, shuffled)
-                                    }
-                                },
-                                onTrackMenuClick = { song ->
-                                    if (dbType == "Podcast" || dbType == "Audiobook") {
-                                        val kind = if (dbType == "Audiobook") com.musicplayer.lytrix.media.MediaHubKind.AUDIOBOOK else com.musicplayer.lytrix.media.MediaHubKind.PODCAST
-                                        val isYt = song.downloadUrl.isBlank() || song.downloadUrl.startsWith("yt:")
-                                        selectedMediaHubSheetCard = com.musicplayer.lytrix.media.MediaHubCard(
-                                            id = song.id,
-                                            title = song.name,
-                                            subtitle = song.artist,
-                                            imageUrl = song.imageUrl,
-                                            kind = kind,
-                                            source = if (isYt) com.musicplayer.lytrix.media.MediaHubSource.YOUTUBE else com.musicplayer.lytrix.media.MediaHubSource.APPLE,
-                                            isCollection = false,
-                                            audioUrl = song.downloadUrl.ifBlank { "yt:${song.id}" },
-                                        )
-                                        selectedMediaHubSheetQueue = plSongs.map { s ->
-                                            val sYt = s.downloadUrl.isBlank() || s.downloadUrl.startsWith("yt:")
-                                            com.musicplayer.lytrix.media.MediaHubCard(
-                                                id = s.id,
-                                                title = s.name,
-                                                subtitle = s.artist,
-                                                imageUrl = s.imageUrl,
-                                                kind = kind,
-                                                source = if (sYt) com.musicplayer.lytrix.media.MediaHubSource.YOUTUBE else com.musicplayer.lytrix.media.MediaHubSource.APPLE,
-                                                isCollection = false,
-                                                audioUrl = s.downloadUrl.ifBlank { "yt:${s.id}" },
-                                            )
-                                        }
-                                    } else {
-                                        selectedBottomSong = song
-                                        showBottomSheet = true
-                                    }
-                                },
-                                onTrackLongClick = { song ->
-                                    if (isEditableCollection) songToRemoveFromPlaylist = song
-                                },
-                                onDownloadAll = {
-                                    if (dbType == "Podcast" || dbType == "Audiobook") {
-                                        val mp3Items = plSongs.filter { it.downloadUrl.isNotBlank() && !it.downloadUrl.startsWith("yt:") }
-                                        if (mp3Items.isEmpty()) {
-                                            Toast.makeText(context, "Stream-only YouTube episodes cannot be bulk downloaded", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            mp3Items.forEach { s ->
-                                                val ep = com.musicplayer.lytrix.PodcastEpisode(
-                                                    id = s.id,
-                                                    title_original = s.name,
-                                                    audio = s.downloadUrl,
-                                                    image = s.imageUrl,
-                                                    audio_length_sec = 0,
-                                                    podcast = com.musicplayer.lytrix.PodcastInfo(s.artist),
-                                                )
-                                                if (dbType == "Audiobook") downloadAudiobookSecurely(context, ep) else downloadPodcastSecurely(context, ep)
-                                            }
-                                        }
-                                    } else if (!isFullyDownloaded) {
-                                        plSongs.forEach { song ->
-                                            if (!com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, song.id, song.name)) {
-                                                downloadSongSecurely(context, song)
-                                            }
-                                        }
-                                        Toast.makeText(context, "Downloading tracks...", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                onRenameClick = {
-                                    if (isEditableCollection) {
-                                        playlistToRename = selectedPlaylistName
-                                        outerRenameInput = selectedPlaylistName
-                                        showOuterRenameDialog = true
-                                    }
-                                },
-                                onChangeCoverClick = {
-                                    if (isEditableCollection) {
-                                        showCoverMenu = true
-                                    }
-                                },
-                                onSyncYouTubeClick = if (detailSource.equals("YouTube", ignoreCase = true) && !savedSourceId.isNullOrBlank()) {
-                                    {
-                                        Toast.makeText(context, "Syncing from YouTube...", Toast.LENGTH_SHORT).show()
-                                        viewModel.saveYtPlaylistSilently(
-                                            id = savedSourceId,
-                                            type = dbType,
-                                            title = selectedPlaylistName,
-                                            thumbnailUrl = displayCover,
-                                            context = context,
-                                        )
-                                        scope.launch {
-                                            kotlinx.coroutines.delay(1800)
-                                            refreshTriggerLocal++
-                                        }
-                                    }
-                                } else null,
-                                onSyncSpotifyClick = if (isSpotifyLibraryPlaylist && !savedSourceId.isNullOrBlank()) {
-                                    {
-                                        Toast.makeText(context, "Syncing from Spotify...", Toast.LENGTH_SHORT).show()
-                                        scope.launch(Dispatchers.IO) {
-                                            val synced = if (selectedPlaylistName.equals("Liked Songs", ignoreCase = true) ||
-                                                savedSourceId.equals("collection", ignoreCase = true)
-                                            ) {
-                                                com.musicplayer.lytrix.spotify.SpotifyRepository.fetchLikedSongs(context)
-                                            } else {
-                                                com.musicplayer.lytrix.spotify.SpotifyRepository.fetchPlaylistTracks(
-                                                    context,
-                                                    savedSourceId,
-                                                    selectedPlaylistName
-                                                )
-                                            }
-                                            val hasToken = if (synced.isEmpty()) {
-                                                !com.musicplayer.lytrix.spotify.SpotifyAuth
-                                                    .ensureValidToken(context)
-                                                    .isNullOrBlank()
-                                            } else true
-                                            withContext(Dispatchers.Main) {
-                                                if (synced.isNotEmpty()) {
-                                                    refreshTriggerLocal++
-                                                    Toast.makeText(
-                                                        context,
-                                                        "Synced ${synced.size} tracks from Spotify",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
-                                                } else {
-                                                    val msg = if (!hasToken) {
-                                                        "Spotify session expired — reconnect Spotify in Settings"
-                                                    } else {
-                                                        "Could not sync from Spotify"
-                                                    }
-                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else null,
-                                onSyncSaavnClick = if (detailSource.equals("JioSaavn", ignoreCase = true) && !savedSourceId.isNullOrBlank()) {
-                                    {
-                                        val isAlb = savedSourceId.startsWith("saavn_album_", ignoreCase = true) || dbType.equals("Album", ignoreCase = true)
-                                        val rawId = savedSourceId.removePrefix("saavn_album_").removePrefix("saavn_playlist_").removePrefix("saavn_")
-                                        Toast.makeText(context, "Syncing from JioSaavn...", Toast.LENGTH_SHORT).show()
-                                        scope.launch(Dispatchers.IO) {
-                                            val fetched = com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.fetchCollectionDetails(
-                                                id = rawId,
-                                                type = if (isAlb) com.musicplayer.lytrix.saavn.SaavnItemType.ALBUM else com.musicplayer.lytrix.saavn.SaavnItemType.PLAYLIST,
-                                                titleHint = selectedPlaylistName,
-                                                imageHint = displayCover,
-                                            )
-                                            withContext(Dispatchers.Main) {
-                                                if (fetched != null && fetched.songs.isNotEmpty()) {
-                                                    val editor = plSongsPrefs.edit().clear()
-                                                    fetched.songs.forEach { s ->
-                                                        val obj = JSONObject()
-                                                        obj.put("id", s.id); obj.put("title", s.name); obj.put("name", s.name)
-                                                        obj.put("artist", s.artist); obj.put("imageUrl", s.imageUrl); obj.put("downloadUrl", s.downloadUrl)
-                                                        editor.putString(s.id, obj.toString())
-                                                    }
-                                                    editor.apply()
-                                                    plPrefs.edit().putInt("count_$selectedPlaylistName", fetched.songs.size).apply()
-                                                    refreshTriggerLocal++
-                                                    Toast.makeText(context, "Synced ${fetched.songs.size} tracks from JioSaavn", Toast.LENGTH_SHORT).show()
-                                                } else {
-                                                    Toast.makeText(context, "Could not sync from JioSaavn", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else null,
-                                onDeleteClick = {
-                                    playlistToDelete = selectedPlaylistName
-                                    showOuterDeleteWarning = true
-                                },
-                                bottomPadding = bottomListPadding,
-                            )
-
-                            if (showCoverMenu && isEditableCollection) {
-                                var coverUrlInput by remember(selectedPlaylistName, showCoverMenu) {
-                                    mutableStateOf(
-                                        customCoverUri?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }.orEmpty()
-                                    )
-                                }
-                                AlertDialog(
-                                    onDismissRequest = { showCoverMenu = false },
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    title = { Text("Change Cover", fontWeight = FontWeight.Bold) },
-                                    text = {
-                                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            androidx.compose.material3.FilledTonalButton(
-                                                onClick = {
-                                                    showCoverMenu = false
-                                                    imagePickerLauncher.launch("image/*")
-                                                },
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(14.dp),
-                                            ) {
-                                                Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(Modifier.width(8.dp))
-                                                Text("Choose from Gallery")
-                                            }
-                                            OutlinedTextField(
-                                                value = coverUrlInput,
-                                                onValueChange = { coverUrlInput = it },
-                                                label = { Text("Or paste Image URL") },
-                                                placeholder = { Text("https://...") },
-                                                singleLine = true,
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
-                                            if (customCoverUri != null) {
-                                                TextButton(
-                                                    onClick = {
-                                                        coverPrefs.edit().remove(selectedPlaylistName).apply()
-                                                        val f = File(context.filesDir, "cover_${selectedPlaylistName.replace(" ", "_")}.jpg")
-                                                        if (f.exists()) f.delete()
-                                                        customCoverUri = null
-                                                        refreshTriggerLocal++
-                                                        showCoverMenu = false
-                                                        Toast.makeText(context, "Cover reset to default", Toast.LENGTH_SHORT).show()
-                                                    },
-                                                    modifier = Modifier.align(Alignment.End),
-                                                ) {
-                                                    Text("Reset to Default", color = MaterialTheme.colorScheme.error)
-                                                }
-                                            }
-                                        }
-                                    },
-                                    confirmButton = {
-                                        TextButton(
-                                            enabled = coverUrlInput.trim().startsWith("http://", true) || coverUrlInput.trim().startsWith("https://", true),
-                                            onClick = {
-                                                val cleanUrl = coverUrlInput.trim()
-                                                coverPrefs.edit().putString(selectedPlaylistName, cleanUrl).apply()
-                                                customCoverUri = cleanUrl
-                                                refreshTriggerLocal++
-                                                showCoverMenu = false
-                                                Toast.makeText(context, "Cover updated", Toast.LENGTH_SHORT).show()
-                                            },
-                                        ) { Text("Apply URL", fontWeight = FontWeight.Bold) }
-                                    },
-                                    dismissButton = {
-                                        TextButton(onClick = { showCoverMenu = false }) { Text("Cancel") }
-                                    },
-                                )
-                            }
-
-                            // 🔥 Dialogs moved outside LazyColumn to prevent hidden scroll bug
-                            if (showOuterDeleteWarning) {
-                                AlertDialog(
-                                    onDismissRequest = { showOuterDeleteWarning = false },
-                                    containerColor = Color(0xFF1C1C1C),
-                                    title = { Text("Delete $dbType?", color = Color.White, fontWeight = FontWeight.Bold) },
-                                    text = { Text("Are you sure you want to delete this $dbType? This action cannot be undone.", color = Color.LightGray) },
-                                    confirmButton = {
-                                        TextButton(onClick = {
-
-                                            // 🔥 অ্যালবাম নাকি প্লেলিস্ট সেটা চেক করে ডিলিট করবে
-                                            val dbNameDel = if (dbType == "Album") "online_albums_meta" else if (dbType == "Podcast") "online_podcasts_meta" else if (dbType == "Audiobook") "online_audiobooks_meta" else if (dbType == "ShowsPlaylist") "online_shows_playlists_meta" else "online_playlists_meta"
-                                            val prefixDel = if (dbType == "Album") "online_album_" else if (dbType == "Podcast") "online_podcast_" else if (dbType == "Audiobook") "online_ab_" else if (dbType == "ShowsPlaylist") "online_show_pl_" else "online_pl_"
-                                            val targetPrefs = context.getSharedPreferences(dbNameDel, Context.MODE_PRIVATE)
-                                            val set = targetPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                            set.remove(playlistToDelete)
-                                            targetPrefs.edit().putStringSet("names", set).remove("count_$playlistToDelete").apply()
-
-                                            // ভেতরের গান এবং কভার ছবি ডিলিট করা
-                                            context.getSharedPreferences("$prefixDel$playlistToDelete", Context.MODE_PRIVATE).edit().clear().apply()
-                                            coverPrefs.edit().remove(playlistToDelete).apply()
-                                            idPrefs.edit().remove(playlistToDelete).apply()
-                                            sourcePrefs.edit().remove(playlistToDelete).apply()
-                                            val file = File(context.filesDir, "cover_${playlistToDelete.replace(" ", "_")}.jpg")
-                                            if(file.exists()) file.delete()
-                                            refreshTriggerLocal++
-                                            showOuterDeleteWarning = false
-                                            currentLibraryView = "MAIN"
-                                        }) { Text("Delete", color = Color.Red, fontWeight = FontWeight.Bold) }
-                                    },
-                                    dismissButton = { TextButton(onClick = { showOuterDeleteWarning = false }) { Text("Cancel", color = Color.White) } }
-                                )
-                            }
-                            if (showOuterRenameDialog) {
-                                AlertDialog(
-                                    onDismissRequest = { showOuterRenameDialog = false }, containerColor = cardBgColor,
-                                    title = { Text("Rename $dbType", color = Color.White) },
-                                    text = { OutlinedTextField(value = outerRenameInput, onValueChange = { outerRenameInput = it }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)) },
-                                    confirmButton = {
-                                        TextButton(onClick = {
-                                            val trimmedNew = outerRenameInput.trim()
-                                            if (trimmedNew.isNotBlank() && trimmedNew != playlistToRename) {
-                                                val set = plPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                                set.remove(playlistToRename)
-                                                set.add(trimmedNew)
-                                                val oldCount = plPrefs.getInt("count_$playlistToRename", -1)
-                                                plPrefs.edit().putStringSet("names", set).remove("count_$playlistToRename").apply {
-                                                    if (oldCount >= 0) putInt("count_$trimmedNew", oldCount)
-                                                }.apply()
-
-                                                val oldSongsPrefs = context.getSharedPreferences("$prefix$playlistToRename", Context.MODE_PRIVATE)
-                                                val newSongsPrefs = context.getSharedPreferences("$prefix$trimmedNew", Context.MODE_PRIVATE)
-                                                val editor = newSongsPrefs.edit()
-                                                oldSongsPrefs.all.forEach { (key, value) -> editor.putString(key, value.toString()) }
-                                                editor.apply()
-                                                oldSongsPrefs.edit().clear().apply()
-
-                                                val oldFile = File(context.filesDir, "cover_${playlistToRename.replace(" ", "_")}.jpg")
-                                                val newFile = File(context.filesDir, "cover_${trimmedNew.replace(" ", "_")}.jpg")
-                                                val coverUri = coverPrefs.getString(playlistToRename, null)
-                                                val migratedCover = if (oldFile.exists() && coverUri == oldFile.absolutePath) {
-                                                    oldFile.renameTo(newFile)
-                                                    newFile.absolutePath
-                                                } else {
-                                                    if (oldFile.exists()) oldFile.renameTo(newFile)
-                                                    coverUri
-                                                }
-                                                if (migratedCover != null) {
-                                                    coverPrefs.edit().remove(playlistToRename).putString(trimmedNew, migratedCover).apply()
-                                                }
-
-                                                val timePrefsLocal = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE)
-                                                val oldTime = timePrefsLocal.getLong(playlistToRename, System.currentTimeMillis())
-                                                timePrefsLocal.edit().remove(playlistToRename).putLong(trimmedNew, oldTime).apply()
-
-                                                val oldSource = sourcePrefs.getString(playlistToRename, "Custom") ?: "Custom"
-                                                sourcePrefs.edit().remove(playlistToRename).putString(trimmedNew, oldSource).apply()
-
-                                                val oldSavedId = idPrefs.getString(playlistToRename, null)
-                                                if (oldSavedId != null) {
-                                                    idPrefs.edit().remove(playlistToRename).putString(trimmedNew, oldSavedId).apply()
-                                                }
-
-                                                val pinnedSet = pinnedPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                                if (pinnedSet.remove(playlistToRename)) {
-                                                    pinnedSet.add(trimmedNew)
-                                                    pinnedPrefs.edit().putStringSet("names", pinnedSet).apply()
-                                                }
-
-                                                selectedPlaylistName = trimmedNew
-                                                customCoverUri = migratedCover
-                                                refreshTriggerLocal++
-                                                showOuterRenameDialog = false
-                                            }
-                                        }) { Text("Save", color = accentColor) }
-                                    },
-                                    dismissButton = { TextButton(onClick = { showOuterRenameDialog = false }) { Text("Cancel", color = Color.White) } }
-                                )
-                            }
-                        }
-                    }
+                        },
+                        onShowCreatePlaylistDialog = { showCreatePlaylistDialog = true },
+                        onShowCreateShowsPlaylistDialog = { showCreateShowsPlaylistDialog = true },
+                        onOpenSongSheet = { song ->
+                            selectedBottomPodcast = null
+                            selectedBottomSong = song
+                            showBottomSheet = true
+                        },
+                        onOpenPodcastSheet = { ep ->
+                            selectedBottomPodcast = ep
+                            selectedBottomSong = null
+                            showBottomSheet = true
+                        },
+                        onOpenMediaHubSheet = { card, queue ->
+                            selectedMediaHubSheetCard = card
+                            selectedMediaHubSheetQueue = queue
+                        },
+                        onNavigateToArtist = onNavigateToArtist,
+                    )
                 }
             }
         }
@@ -4687,7 +1467,20 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         val isPodcast = playlistTrack.itemType.equals("Podcast", ignoreCase = true) || playlistTrack.artist.contains("Podcast", ignoreCase = true) || playlistTrack.id.startsWith("MPSP") || searchFilterContext == "Podcasts"
                         viewModel.ytPlaylistType.value = if (isAlbum) "Album" else if (isPodcast) "Podcast" else "Playlist"
                         showYtPlaylistBottomSheet = true
-                    }
+                    },
+                    onOpenSpotifyCard = { card -> openSpotifyCatalogCard(card) },
+                    onLongClickSpotifyCard = { card ->
+                        if (card.type == com.musicplayer.lytrix.spotify.SpotifyCardType.TRACK && card.song != null) {
+                            selectedBottomSong = card.song
+                            showBottomSheet = true
+                        } else {
+                            selectedSpotifyActionCard = card
+                        }
+                    },
+                    onOpenSpotifySettings = {
+                        isSearchScreenOpen = false
+                        onNavigateToOnlineSettings()
+                    },
                 )
             }
 
@@ -5078,7 +1871,6 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
 
     // 🔥 প্রিমিয়াম ডাউনলোড স্ক্রিন ডিসপ্লে (প্রোফাইল শিটের বাইরে আনা হয়েছে)
     if (showDownloadsScreen) {
-        androidx.activity.compose.BackHandler { showDownloadsScreen = false }
         DownloadsScreen(
             onNavigateBack = { showDownloadsScreen = false },
             onPlaySong = { task ->
@@ -5094,14 +1886,12 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
         )
     }
     if (showHistoryScreen) {
-        androidx.activity.compose.BackHandler { showHistoryScreen = false }
         com.musicplayer.lytrix.ui.screens.HistoryScreen(
             viewModel = viewModel,
             onNavigateBack = { showHistoryScreen = false }
         )
     }
     activeSaavnCollection?.let { card ->
-        androidx.activity.compose.BackHandler { activeSaavnCollection = null }
         val details = activeSaavnCollectionDetails
         val colSongs = details?.songs.orEmpty()
         val colTitle = details?.title?.takeIf { it.isNotBlank() } ?: card.title
@@ -5306,6 +2096,102 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             },
         )
     }
+    selectedSpotifyActionCard?.let { card ->
+        val isAlbumCard = card.type == com.musicplayer.lytrix.spotify.SpotifyCardType.ALBUM
+        val metaPrefName = if (isAlbumCard) "online_albums_meta" else "online_playlists_meta"
+        val metaPrefsCard = context.getSharedPreferences(metaPrefName, Context.MODE_PRIVATE)
+        val safeTitleCard = card.title.replace('/', '_')
+        val idPrefsCard = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE)
+        val savedIdMatch = metaPrefsCard.getStringSet("names", emptySet())?.any { savedName ->
+            savedName == safeTitleCard || idPrefsCard.getString(savedName, "")?.contains(card.id) == true
+        } == true
+        var isCardSaved by remember(card.id, savedIdMatch) { mutableStateOf(savedIdMatch) }
+
+        fun loadSpotifyCardTracks(onLoaded: (List<JioSaavnSong>) -> Unit) {
+            Toast.makeText(context, "Loading Spotify tracks...", Toast.LENGTH_SHORT).show()
+            scope.launch(Dispatchers.IO) {
+                val tracks = when {
+                    card.id == "liked_songs" -> com.musicplayer.lytrix.spotify.SpotifyRepository.fetchLikedSongs(context)
+                    isAlbumCard -> com.musicplayer.lytrix.spotify.SpotifyRepository.fetchRemoteAlbumDetails(context, card.id, card.title, card.imageUrl).tracks
+                    else -> com.musicplayer.lytrix.spotify.SpotifyRepository.fetchRemotePlaylistDetails(context, card.id, card.title, card.imageUrl).tracks
+                }
+                withContext(Dispatchers.Main) {
+                    if (tracks.isEmpty()) {
+                        Toast.makeText(context, "Could not load tracks", Toast.LENGTH_SHORT).show()
+                    } else {
+                        onLoaded(tracks)
+                    }
+                }
+            }
+        }
+
+        com.musicplayer.lytrix.ui.screens.spotify.SpotifyCollectionActionSheet(
+            card = card,
+            isSavedInLibrary = isCardSaved,
+            onDismiss = { selectedSpotifyActionCard = null },
+            onOpen = { openSpotifyCatalogCard(card) },
+            onPlay = { loadSpotifyCardTracks { tracks -> viewModel.playOnlineSongWithAd(context, tracks.first(), tracks) } },
+            onShuffle = {
+                loadSpotifyCardTracks { tracks ->
+                    val shuffled = tracks.shuffled()
+                    viewModel.playOnlineSongWithAd(context, shuffled.first(), shuffled, isShuffle = true)
+                }
+            },
+            onPlayNext = { loadSpotifyCardTracks { tracks -> viewModel.enqueueOnlineSongs(context, tracks, playNext = true) } },
+            onAddToQueue = { loadSpotifyCardTracks { tracks -> viewModel.enqueueOnlineSongs(context, tracks, playNext = false) } },
+            onToggleSaveLibrary = {
+                val willSave = !isCardSaved
+                val existing = metaPrefsCard.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
+                if (!willSave) {
+                    existing.remove(safeTitleCard)
+                    metaPrefsCard.edit().putStringSet("names", existing).apply()
+                    isCardSaved = false
+                    Toast.makeText(context, "Removed from Library", Toast.LENGTH_SHORT).show()
+                } else {
+                    existing.add(safeTitleCard)
+                    metaPrefsCard.edit().putStringSet("names", existing).apply()
+                    context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit().putString(safeTitleCard, "Spotify").apply()
+                    context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE).edit().putLong(safeTitleCard, System.currentTimeMillis()).apply()
+                    val rawSavedId = if (isAlbumCard) "spotify_album_${card.id}" else card.id
+                    idPrefsCard.edit().putString(safeTitleCard, rawSavedId).apply()
+                    if (card.imageUrl.isNotBlank()) {
+                        context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE).edit().putString(safeTitleCard, card.imageUrl).apply()
+                    }
+                    isCardSaved = true
+                    Toast.makeText(context, "Saved to Library", Toast.LENGTH_SHORT).show()
+                }
+                scope.launch {
+                    com.musicplayer.lytrix.spotify.SpotifyRepository.setSpotifyCollectionInAccount(
+                        context = context,
+                        collectionId = card.id,
+                        isAlbum = isAlbumCard,
+                        save = willSave,
+                    )
+                }
+                refreshTriggerLocal++
+            },
+            onDownloadAll = {
+                loadSpotifyCardTracks { tracks ->
+                    downloadSongsBatchSecurely(context, card.title, tracks)
+                }
+            },
+            onShareLink = {
+                val cleanId = card.id.removePrefix("spotify_album_").removePrefix("spotify_playlist_")
+                    .removePrefix("spotify:album:").removePrefix("spotify:playlist:").trim()
+                val sharePath = when (card.type) {
+                    com.musicplayer.lytrix.spotify.SpotifyCardType.ALBUM -> "album/$cleanId"
+                    com.musicplayer.lytrix.spotify.SpotifyCardType.ARTIST -> "artist/$cleanId"
+                    else -> "playlist/$cleanId"
+                }
+                val shareUrl = "https://open.spotify.com/$sharePath"
+                val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, "${card.title}\n$shareUrl")
+                }
+                context.startActivity(android.content.Intent.createChooser(intent, "Share"))
+            },
+        )
+    }
     activeExploreMoodTitle?.let { moodTitle ->
         Box(modifier = Modifier.fillMaxSize().zIndex(34f)) {
             MetroMoodCategoryOverlay(
@@ -5331,34 +2217,337 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             )
         }
     }
+    activeSpotifyCollectionCard?.let { spCard ->
+        val details = activeSpotifyCollectionDetails
+        val isAlbum = spCard.type == com.musicplayer.lytrix.spotify.SpotifyCardType.ALBUM
+        val resolvedTitle = details?.title?.ifBlank { spCard.title } ?: spCard.title
+        val resolvedSubtitle = details?.subtitle?.ifBlank { spCard.subtitle } ?: spCard.subtitle
+        val resolvedCover = details?.imageUrl?.ifBlank { spCard.imageUrl } ?: spCard.imageUrl
+        val plMeta = context.getSharedPreferences(
+            if (isAlbum) "online_albums_meta" else "online_playlists_meta",
+            Context.MODE_PRIVATE,
+        )
+        val safeTitle = resolvedTitle.replace('/', '_')
+        var isSavedInLib by remember(spCard.id, safeTitle) {
+            mutableStateOf(plMeta.getStringSet("names", emptySet())?.contains(safeTitle) == true)
+        }
+        var spDownloadedCount by remember { mutableStateOf(0) }
+        LaunchedEffect(activeSpotifyCollectionTracks) {
+            spDownloadedCount = activeSpotifyCollectionTracks.count {
+                com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, it.id, it.name)
+            }
+        }
+        val resolverVersion by com.musicplayer.lytrix.spotify.SpotifyTrackResolver.matchStateVersion.collectAsState()
+        val missingTrackIds = remember(activeSpotifyCollectionTracks, details?.unplayableTrackIds, resolverVersion) {
+            com.musicplayer.lytrix.spotify.SpotifyRepository.collectMissingOnYouTubeIds(
+                context = context,
+                tracks = activeSpotifyCollectionTracks,
+                unplayableIds = details?.unplayableTrackIds.orEmpty(),
+            )
+        }
+        Box(modifier = Modifier.fillMaxSize().zIndex(36f)) {
+            com.musicplayer.lytrix.ui.screens.spotify.MeldSpotifyCollectionScreen(
+                viewModel = viewModel,
+                collectionId = spCard.id,
+                title = resolvedTitle,
+                subtitle = resolvedSubtitle,
+                artworkUrl = resolvedCover,
+                songs = activeSpotifyCollectionTracks,
+                isAlbum = isAlbum,
+                isLoading = isSpotifyCollectionLoading,
+                isSaved = isSavedInLib,
+                isFullyDownloaded = activeSpotifyCollectionTracks.isNotEmpty() && spDownloadedCount == activeSpotifyCollectionTracks.size,
+                description = details?.description.orEmpty(),
+                missingOnYouTubeCount = missingTrackIds.size,
+                missingTrackIds = missingTrackIds,
+                errorMessage = details?.errorMessage,
+                canEditDetails = details?.canEditDetails == true,
+                canEditItems = details?.canEditItems == true,
+                canDelete = details?.canDelete == true,
+                trackUids = details?.trackUids.orEmpty(),
+                onBack = {
+                    activeSpotifyCollectionCard = null
+                    activeSpotifyCollectionTracks = emptyList()
+                    activeSpotifyCollectionDetails = null
+                    isSpotifyCollectionLoading = false
+                },
+                onRetry = { openSpotifyCatalogCard(spCard) },
+                onToggleSave = { displayImage ->
+                    val existing = plMeta.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
+                    val willSave = !isSavedInLib
+                    if (!willSave) {
+                        existing.remove(safeTitle)
+                        plMeta.edit().putStringSet("names", existing).apply()
+                        isSavedInLib = false
+                        Toast.makeText(context, "Removed from Library", Toast.LENGTH_SHORT).show()
+                    } else {
+                        existing.add(safeTitle)
+                        plMeta.edit().putStringSet("names", existing).putInt("count_$safeTitle", activeSpotifyCollectionTracks.size).apply()
+                        context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit().putString(safeTitle, "Spotify").apply()
+                        context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE).edit().putLong(safeTitle, System.currentTimeMillis()).apply()
+                        val rawSavedId = if (isAlbum) "spotify_album_${spCard.id}" else spCard.id
+                        context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE).edit().putString(safeTitle, rawSavedId).apply()
+                        if (displayImage.isNotBlank()) {
+                            context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE).edit().putString(safeTitle, displayImage).apply()
+                        }
+                        isSavedInLib = true
+                        Toast.makeText(context, "Saved to Library", Toast.LENGTH_SHORT).show()
+                    }
+                    scope.launch {
+                        com.musicplayer.lytrix.spotify.SpotifyRepository.setSpotifyCollectionInAccount(
+                            context = context,
+                            collectionId = spCard.id,
+                            isAlbum = isAlbum,
+                            save = willSave,
+                        )
+                    }
+                    refreshTriggerLocal++
+                },
+                onDownloadAll = {
+                    downloadSongsBatchSecurely(
+                        context = context,
+                        collectionTitle = spCard.title,
+                        songs = activeSpotifyCollectionTracks,
+                    )
+                },
+                onPlayTrack = { song, list, _ -> viewModel.playOnlineSongWithAd(context, song, list) },
+                onShufflePlay = { list ->
+                    val shuffled = list.shuffled()
+                    if (shuffled.isNotEmpty()) viewModel.playOnlineSongWithAd(context, shuffled.first(), shuffled, isShuffle = true)
+                },
+                onTrackMenuClick = { song ->
+                    selectedBottomSong = song
+                    showBottomSheet = true
+                },
+                onPlayNextAll = { tracks -> viewModel.enqueueOnlineSongs(context, tracks, playNext = true) },
+                onAddToQueueAll = { tracks -> viewModel.enqueueOnlineSongs(context, tracks, playNext = false) },
+                onCopyToLocalPlaylist = { tracksToCopy -> spotifyCopyToLocalTracks = tracksToCopy },
+                onEditDetails = { newName, newDesc ->
+                    scope.launch {
+                        val ok = com.musicplayer.lytrix.spotify.SpotifyRepository.editSpotifyPlaylistDetails(
+                            context = context,
+                            playlistId = spCard.id,
+                            name = newName,
+                            description = newDesc,
+                        )
+                        Toast.makeText(
+                            context,
+                            if (ok) "Spotify playlist updated" else "Could not update Spotify playlist",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        if (ok) openSpotifyCatalogCard(spCard.copy(title = newName))
+                    }
+                },
+                onDeletePlaylist = {
+                    scope.launch {
+                        val ok = com.musicplayer.lytrix.spotify.SpotifyRepository.setSpotifyCollectionInAccount(
+                            context = context,
+                            collectionId = spCard.id,
+                            isAlbum = false,
+                            save = false,
+                        )
+                        if (ok) {
+                            val existing = plMeta.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
+                            existing.remove(safeTitle)
+                            plMeta.edit().putStringSet("names", existing).apply()
+                            refreshTriggerLocal++
+                            activeSpotifyCollectionCard = null
+                            activeSpotifyCollectionDetails = null
+                            activeSpotifyCollectionTracks = emptyList()
+                            Toast.makeText(context, "Playlist removed from Spotify", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Could not remove playlist", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onRemoveTrackFromSpotify = { targetSong, uid ->
+                    scope.launch {
+                        val ok = com.musicplayer.lytrix.spotify.SpotifyRepository.removeTrackFromSpotifyPlaylist(
+                            context = context,
+                            playlistId = spCard.id,
+                            trackUid = uid,
+                        )
+                        if (ok) {
+                            activeSpotifyCollectionTracks = activeSpotifyCollectionTracks.filterNot { it.id == targetSong.id }
+                            Toast.makeText(context, "Removed from Spotify playlist", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Could not remove track", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onMoveTrackInSpotify = { fromUid, beforeUid, reordered ->
+                    activeSpotifyCollectionTracks = reordered
+                    scope.launch {
+                        val ok = com.musicplayer.lytrix.spotify.SpotifyRepository.moveTrackInSpotifyPlaylist(
+                            context = context,
+                            playlistId = spCard.id,
+                            fromUid = fromUid,
+                            beforeUid = beforeUid,
+                        )
+                        if (!ok) {
+                            Toast.makeText(context, "Reorder failed — reloading", Toast.LENGTH_SHORT).show()
+                            openSpotifyCatalogCard(spCard)
+                        }
+                    }
+                },
+                bottomPadding = bottomListPadding,
+            )
+        }
+    }
+    spotifyCopyToLocalTracks?.let { tracksToCopy ->
+        val plMetaLocal = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
+        val srcPrefsLocal = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
+        val customTargets = remember(spotifyCopyToLocalTracks, refreshTriggerLocal) {
+            plMetaLocal.getStringSet("names", emptySet()).orEmpty()
+                .filter { !srcPrefsLocal.getString(it, "").equals("Spotify", ignoreCase = true) }
+                .sorted()
+        }
+        var newCopyPlName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { spotifyCopyToLocalTracks = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Copy ${tracksToCopy.size} songs to playlist", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (customTargets.isNotEmpty()) {
+                        LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
+                            items(customTargets) { plName ->
+                                Text(
+                                    text = plName,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            val added = com.musicplayer.lytrix.spotify.SpotifyRepository.copySongsToCustomPlaylist(
+                                                context, plName, tracksToCopy,
+                                            )
+                                            refreshTriggerLocal++
+                                            spotifyCopyToLocalTracks = null
+                                            Toast.makeText(context, "Added $added tracks to $plName", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .padding(10.dp),
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newCopyPlName,
+                        onValueChange = { newCopyPlName = it },
+                        placeholder = { Text("Or create new playlist...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = newCopyPlName.isNotBlank(),
+                    onClick = {
+                        val name = newCopyPlName.trim()
+                        val added = com.musicplayer.lytrix.spotify.SpotifyRepository.copySongsToCustomPlaylist(context, name, tracksToCopy)
+                        refreshTriggerLocal++
+                        spotifyCopyToLocalTracks = null
+                        Toast.makeText(context, "Created & added $added tracks to $name", Toast.LENGTH_SHORT).show()
+                    },
+                ) { Text("Create & Copy") }
+            },
+            dismissButton = {
+                TextButton(onClick = { spotifyCopyToLocalTracks = null }) { Text("Cancel") }
+            },
+        )
+    }
+    chooseVersionSong?.let { targetSong ->
+        val playingSong by viewModel.currentSong.collectAsState()
+        com.musicplayer.lytrix.ui.screens.spotify.SpotifyChooseVersionDialog(
+            song = targetSong,
+            accentColor = accentColor,
+            onDismiss = { chooseVersionSong = null },
+            onVersionSelected = { newYtId ->
+                if (newYtId != null && playingSong?.originalId == targetSong.id) {
+                    viewModel.playOnlineSongWithAd(context, targetSong, listOf(targetSong))
+                }
+            },
+        )
+    }
+    addToSpotifyPlaylistSong?.let { targetSong ->
+        com.musicplayer.lytrix.ui.screens.spotify.SpotifyAddToPlaylistDialog(
+            song = targetSong,
+            onDismiss = { addToSpotifyPlaylistSong = null },
+        )
+    }
     if (showCreatePlaylistDialog) {
+        val ytmPrefMgr = remember { YoutubePreferencesManager(context) }
+        val ytmSyncEnabled by ytmPrefMgr.ytmSync.collectAsState(initial = true)
+        val canCreateOnYtm = remember(ytmSyncEnabled) {
+            com.musicplayer.lytrix.innertube.YouTube.hasLoginCookie() && ytmSyncEnabled
+        }
+        var syncNewPlaylistToYtm by remember(showCreatePlaylistDialog, canCreateOnYtm) {
+            mutableStateOf(canCreateOnYtm)
+        }
         AlertDialog(
             onDismissRequest = { showCreatePlaylistDialog = false },
             containerColor = cardBgColor,
             title = { Text("New Playlist", color = Color.White) },
             text = {
-                OutlinedTextField(
-                    value = newPlaylistName,
-                    onValueChange = { newPlaylistName = it },
-                    placeholder = { Text("Title...", color = Color.Gray) },
-                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = newPlaylistName,
+                        onValueChange = { newPlaylistName = it },
+                        placeholder = { Text("Title...", color = Color.Gray) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                    )
+                    if (canCreateOnYtm) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { syncNewPlaylistToYtm = !syncNewPlaylistToYtm }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Sync with YouTube Music", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = if (syncNewPlaylistToYtm) "Saved to your YouTube account" else "App-only (supports YT + JioSaavn + Spotify)",
+                                    color = Color.LightGray.copy(alpha = 0.75f),
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            Switch(checked = syncNewPlaylistToYtm, onCheckedChange = { syncNewPlaylistToYtm = it })
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (newPlaylistName.isNotBlank()) {
-                        val plPrefs = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
-                        val existing = plPrefs.getStringSet("names", emptySet<String>())?.toMutableSet() ?: mutableSetOf()
-                        existing.add(newPlaylistName)
-                        plPrefs.edit().putStringSet("names", existing).apply()
-
-                        // 🔥 Add Timestamp & Source for perfect sorting
-                        context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE).edit().putLong(newPlaylistName, System.currentTimeMillis()).apply()
-                        context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit().putString(newPlaylistName, "Custom").apply()
-                        Toast.makeText(context, "Playlist created", Toast.LENGTH_SHORT).show()
-                        newPlaylistName = ""
-                        refreshTriggerLocal++ // 🔥 Instant Refresh Trigger!
-                        showCreatePlaylistDialog = false
+                    val trimmed = newPlaylistName.trim()
+                    if (trimmed.isNotBlank()) {
+                        if (canCreateOnYtm && syncNewPlaylistToYtm) {
+                            newPlaylistName = ""
+                            showCreatePlaylistDialog = false
+                            scope.launch {
+                                val res = com.musicplayer.lytrix.sync.YtmSyncMutations.createYouTubePlaylist(context, trimmed)
+                                refreshTriggerLocal++
+                                Toast.makeText(
+                                    context,
+                                    if (res.isSuccess) "YouTube playlist created" else "Could not create playlist on YouTube",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        } else {
+                            val plPrefs = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
+                            val existing = plPrefs.getStringSet("names", emptySet<String>())?.toMutableSet() ?: mutableSetOf()
+                            existing.add(trimmed)
+                            plPrefs.edit().putStringSet("names", existing).apply()
+                            context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE).edit().putLong(trimmed, System.currentTimeMillis()).apply()
+                            context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit().putString(trimmed, "Custom").apply()
+                            Toast.makeText(context, "Playlist created", Toast.LENGTH_SHORT).show()
+                            newPlaylistName = ""
+                            refreshTriggerLocal++
+                            showCreatePlaylistDialog = false
+                        }
                     }
                 }) { Text("Create", color = accentColor) }
             },
@@ -5366,61 +2555,173 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
         )
     }
     if (showPlaylistDialogForSong != null) {
+        val targetSongForPl = showPlaylistDialogForSong!!
+        val isTargetJioSaavn = targetSongForPl.downloadUrl.isNotBlank() ||
+            targetSongForPl.imageUrl.contains("saavn", ignoreCase = true)
+        val ytmPrefMgrAdd = remember { YoutubePreferencesManager(context) }
+        val ytmSyncAdd by ytmPrefMgrAdd.ytmSync.collectAsState(initial = true)
+        val canSyncToYtPl = remember(ytmSyncAdd, isTargetJioSaavn) {
+            !isTargetJioSaavn && com.musicplayer.lytrix.innertube.YouTube.hasLoginCookie() && ytmSyncAdd
+        }
+        val plPrefs = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
+        val srcPrefsAdd = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
+        val idPrefsAdd = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE)
+        val eligiblePlaylists = remember(plPrefs.getStringSet("names", emptySet()), refreshTriggerLocal, canSyncToYtPl) {
+            (plPrefs.getStringSet("names", emptySet<String>()) ?: emptySet())
+                .filterNot { it.equals("Liked Songs", ignoreCase = true) }
+                .mapNotNull { plName ->
+                    val src = srcPrefsAdd.getString(plName, "").orEmpty()
+                    val remoteId = idPrefsAdd.getString(plName, "").orEmpty()
+                    val isExplicitCustom = src.equals("Custom", ignoreCase = true) ||
+                        (src.isBlank() && remoteId.isBlank())
+                    val isEditableYt = (src.startsWith("Playlist • YouTube Sync", ignoreCase = true) ||
+                        src.equals("YouTube", ignoreCase = true)) &&
+                        remoteId.isNotBlank() &&
+                        plPrefs.getBoolean("editable_$plName", false)
+                    when {
+                        isExplicitCustom -> plName to ""
+                        canSyncToYtPl && isEditableYt -> plName to remoteId
+                        else -> null
+                    }
+                }
+                .sortedBy { it.first.lowercase() }
+        }
+        var syncInlineYt by remember(targetSongForPl.id, canSyncToYtPl) { mutableStateOf(canSyncToYtPl) }
         AlertDialog(
             onDismissRequest = { showPlaylistDialogForSong = null },
             containerColor = cardBgColor,
             title = { Text("Add to Playlist", color = Color.White) },
             text = {
                 Column {
-                    val plPrefs = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
-                    val playlists = plPrefs.getStringSet("names", emptySet<String>())?.toList() ?: emptyList()
-                    if (playlists.isNotEmpty()) {
+                    if (eligiblePlaylists.isNotEmpty()) {
                         Text("Existing Playlists:", color = Color.White, fontSize = 14.sp)
-                        LazyColumn(modifier = Modifier.heightIn(max = 150.dp).padding(vertical = 8.dp)) {
-                            items(playlists) { plName ->
-                                Text(
-                                    text = plName, color = Color.White, modifier = Modifier.fillMaxWidth().clickable {
-                                        val songPrefs = context.getSharedPreferences("online_pl_$plName", Context.MODE_PRIVATE)
-                                        val obj = JSONObject()
-                                        obj.put("id", showPlaylistDialogForSong!!.id)
-                                        obj.put("title", showPlaylistDialogForSong!!.name)
-                                        obj.put("name", showPlaylistDialogForSong!!.name)
-                                        obj.put("artist", showPlaylistDialogForSong!!.artist)
-                                        obj.put("imageUrl", showPlaylistDialogForSong!!.imageUrl)
-                                        obj.put("downloadUrl", showPlaylistDialogForSong!!.downloadUrl)
-                                        songPrefs.edit().putString(showPlaylistDialogForSong!!.id, obj.toString()).apply()
-                                        Toast.makeText(context, "Added to $plName", Toast.LENGTH_SHORT).show()
-                                        showPlaylistDialogForSong = null
-                                    }.padding(8.dp)
-                                )
+                        LazyColumn(modifier = Modifier.heightIn(max = 160.dp).padding(vertical = 8.dp)) {
+                            items(eligiblePlaylists) { (plName, remoteYtId) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (remoteYtId.isNotBlank()) {
+                                                showPlaylistDialogForSong = null
+                                                scope.launch {
+                                                    val res = com.musicplayer.lytrix.sync.YtmSyncMutations.addSongToYouTubePlaylist(
+                                                        context = context,
+                                                        playlistName = plName,
+                                                        playlistId = remoteYtId,
+                                                        song = targetSongForPl,
+                                                    )
+                                                    refreshTriggerLocal++
+                                                    val msg = when (res) {
+                                                        is com.musicplayer.lytrix.sync.YtmSyncMutations.AddToYtPlaylistResult.Added ->
+                                                            if (res.syncedRemotely) "Added to $plName (YouTube)" else "Queued for $plName"
+                                                        com.musicplayer.lytrix.sync.YtmSyncMutations.AddToYtPlaylistResult.MissingOnYouTube ->
+                                                            "Track unavailable on YouTube Music — add to a Custom playlist"
+                                                        is com.musicplayer.lytrix.sync.YtmSyncMutations.AddToYtPlaylistResult.Failed ->
+                                                            "Could not add to $plName"
+                                                    }
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            } else {
+                                                val songPrefs = context.getSharedPreferences("online_pl_$plName", Context.MODE_PRIVATE)
+                                                val obj = JSONObject()
+                                                obj.put("id", targetSongForPl.id)
+                                                obj.put("title", targetSongForPl.name)
+                                                obj.put("name", targetSongForPl.name)
+                                                obj.put("artist", targetSongForPl.artist)
+                                                obj.put("imageUrl", targetSongForPl.imageUrl)
+                                                obj.put("downloadUrl", targetSongForPl.downloadUrl)
+                                                obj.put("order_index", songPrefs.all.size)
+                                                songPrefs.edit().putString(targetSongForPl.id, obj.toString()).apply()
+                                                plPrefs.edit().putInt("count_$plName", songPrefs.all.size).apply()
+                                                refreshTriggerLocal++
+                                                Toast.makeText(context, "Added to $plName", Toast.LENGTH_SHORT).show()
+                                                showPlaylistDialogForSong = null
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(text = plName, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (remoteYtId.isNotBlank()) {
+                                        Text(text = "YouTube", color = accentColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
                             }
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(value = newPlaylistName, onValueChange = { newPlaylistName = it }, placeholder = { Text("Or create new playlist...", color = Color.Gray) }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White))
+                    OutlinedTextField(
+                        value = newPlaylistName,
+                        onValueChange = { newPlaylistName = it },
+                        placeholder = { Text("Or create new playlist...", color = Color.Gray) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                    )
+                    if (canSyncToYtPl) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { syncInlineYt = !syncInlineYt }
+                                .padding(top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Sync new playlist to YouTube Music", color = Color.LightGray, fontSize = 12.5.sp)
+                            Switch(checked = syncInlineYt, onCheckedChange = { syncInlineYt = it })
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (newPlaylistName.isNotBlank()) {
-                        val plPrefs = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
-                        val existing = plPrefs.getStringSet("names", emptySet<String>())?.toMutableSet() ?: mutableSetOf()
-                        existing.add(newPlaylistName)
-                        context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE).edit().putLong(newPlaylistName, System.currentTimeMillis()).apply()
-                        context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit().putString(newPlaylistName, "Custom").apply()
-                        plPrefs.edit().putStringSet("names", existing).apply()
-                        val songPrefs = context.getSharedPreferences("online_pl_$newPlaylistName", Context.MODE_PRIVATE)
-                        val obj = JSONObject()
-                        obj.put("id", showPlaylistDialogForSong!!.id)
-                        obj.put("title", showPlaylistDialogForSong!!.name)
-                        obj.put("name", showPlaylistDialogForSong!!.name)
-                        obj.put("artist", showPlaylistDialogForSong!!.artist)
-                        obj.put("imageUrl", showPlaylistDialogForSong!!.imageUrl)
-                        obj.put("downloadUrl", showPlaylistDialogForSong!!.downloadUrl)
-                        songPrefs.edit().putString(showPlaylistDialogForSong!!.id, obj.toString()).apply()
-                        Toast.makeText(context, "Created & Added", Toast.LENGTH_SHORT).show()
-                        newPlaylistName = ""
-                        showPlaylistDialogForSong = null
+                    val trimmed = newPlaylistName.trim()
+                    if (trimmed.isNotBlank()) {
+                        if (canSyncToYtPl && syncInlineYt) {
+                            newPlaylistName = ""
+                            showPlaylistDialogForSong = null
+                            scope.launch {
+                                val createRes = com.musicplayer.lytrix.sync.YtmSyncMutations.createYouTubePlaylist(context, trimmed)
+                                val remoteId = createRes.getOrNull()
+                                if (!remoteId.isNullOrBlank()) {
+                                    val addRes = com.musicplayer.lytrix.sync.YtmSyncMutations.addSongToYouTubePlaylist(
+                                        context = context,
+                                        playlistName = trimmed,
+                                        playlistId = remoteId,
+                                        song = targetSongForPl,
+                                    )
+                                    refreshTriggerLocal++
+                                    val msg = when (addRes) {
+                                        is com.musicplayer.lytrix.sync.YtmSyncMutations.AddToYtPlaylistResult.Added -> "Created & Added on YouTube"
+                                        com.musicplayer.lytrix.sync.YtmSyncMutations.AddToYtPlaylistResult.MissingOnYouTube -> "Created on YouTube, but track unavailable on YTM"
+                                        is com.musicplayer.lytrix.sync.YtmSyncMutations.AddToYtPlaylistResult.Failed -> "Created on YouTube, add queued"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Could not create playlist on YouTube", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        } else {
+                            val existing = plPrefs.getStringSet("names", emptySet<String>())?.toMutableSet() ?: mutableSetOf()
+                            existing.add(trimmed)
+                            context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE).edit().putLong(trimmed, System.currentTimeMillis()).apply()
+                            context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit().putString(trimmed, "Custom").apply()
+                            plPrefs.edit().putStringSet("names", existing).putInt("count_$trimmed", 1).apply()
+                            val songPrefs = context.getSharedPreferences("online_pl_$trimmed", Context.MODE_PRIVATE)
+                            val obj = JSONObject()
+                            obj.put("id", targetSongForPl.id)
+                            obj.put("title", targetSongForPl.name)
+                            obj.put("name", targetSongForPl.name)
+                            obj.put("artist", targetSongForPl.artist)
+                            obj.put("imageUrl", targetSongForPl.imageUrl)
+                            obj.put("downloadUrl", targetSongForPl.downloadUrl)
+                            obj.put("order_index", 0)
+                            songPrefs.edit().putString(targetSongForPl.id, obj.toString()).apply()
+                            refreshTriggerLocal++
+                            Toast.makeText(context, "Created & Added", Toast.LENGTH_SHORT).show()
+                            newPlaylistName = ""
+                            showPlaylistDialogForSong = null
+                        }
                     }
                 }) { Text("Create & Add", color = accentColor) }
             },
@@ -5582,6 +2883,10 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             selectedBottomSong!!.downloadUrl.isNotBlank() ||
                 selectedBottomSong!!.imageUrl.contains("saavn", ignoreCase = true)
             )
+        val isSpotifyTrack = isSong && (
+            selectedBottomSong!!.id.startsWith("spotify_") ||
+                selectedBottomSong!!.imageUrl.contains("scdn.co", ignoreCase = true)
+            )
         val isYtItem = isSong && !isJioSaavn
 
         // 🔥 Dynamic Download/Remove Logic
@@ -5603,7 +2908,10 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(start = 16.dp, end = 16.dp, bottom = 32.dp)
             ) {
 
@@ -5680,7 +2988,8 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         YtSongMenuBody(
                             isDownloadedLocally = isDownloadedLocally,
                             isPinnedToSpeedDial = pinnedIds.contains(selectedBottomSong?.id ?: ""),
-                            showPinToSpeedDial = !isJioSaavn,
+                            showPinToSpeedDial = !isJioSaavn && !isSpotifyTrack,
+                            showNotInterested = !isSpotifyTrack,
                             onPlaylist = {
                                 showPlaylistDialogForSong = selectedBottomSong
                                 showBottomSheet = false
@@ -5688,8 +2997,12 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                             onShare = {
                                 val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    val shareMsg = if (isJioSaavn) "Listen to ${selectedBottomSong?.name} by ${selectedBottomSong?.artist} on Lytrix Player!" else "https://music.youtube.com/watch?v=$id"
-                                        putExtra(android.content.Intent.EXTRA_TEXT, shareMsg)
+                                    val shareMsg = when {
+                                        isSpotifyTrack -> "https://open.spotify.com/track/${id.removePrefix("spotify_")}"
+                                        isJioSaavn -> "Listen to ${selectedBottomSong?.name} by ${selectedBottomSong?.artist} on Lytrix Player!"
+                                        else -> "https://music.youtube.com/watch?v=$id"
+                                    }
+                                    putExtra(android.content.Intent.EXTRA_TEXT, shareMsg)
                                 }
                                 context.startActivity(android.content.Intent.createChooser(intent, "Share"))
                                 showBottomSheet = false
@@ -5763,6 +3076,20 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                     if (target != null) {
                                         viewModel.openAlbumForOnlineSong(context, target)
                                     }
+                                }
+                            } else null,
+                            onChooseVersion = if (isSpotifyTrack) {
+                                {
+                                    val target = selectedBottomSong
+                                    showBottomSheet = false
+                                    chooseVersionSong = target
+                                }
+                            } else null,
+                            onAddToSpotifyPlaylist = if (isSpotifyTrack && isSpotifyLoggedIn) {
+                                {
+                                    val target = selectedBottomSong
+                                    showBottomSheet = false
+                                    addToSpotifyPlaylistSong = target
                                 }
                             } else null,
                             onPinToSpeedDial = {
@@ -6029,17 +3356,34 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         val idPrefs = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE)
                         val set = targetPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
                         if (isSaved) {
-
+                            val safeName = playlist.title.replace('/', '_')
                             // রিমুভ লজিক
                             set.remove(playlist.title)
-                            targetPrefs.edit().putStringSet("names", set).apply()
-                            context.getSharedPreferences("$prefix${playlist.title}", Context.MODE_PRIVATE).edit().clear().apply()
-                            coverPrefs.edit().remove(playlist.title).apply()
-                            timePrefs.edit().remove(playlist.title).apply()
-                            idPrefs.edit().remove(playlist.title).apply()
+                            set.remove(safeName)
+                            targetPrefs.edit().putStringSet("names", set).remove("count_${playlist.title}").remove("count_$safeName").remove("editable_${playlist.title}").remove("editable_$safeName").commit()
+                            context.getSharedPreferences("$prefix${playlist.title}", Context.MODE_PRIVATE).edit().clear().commit()
+                            context.getSharedPreferences("$prefix$safeName", Context.MODE_PRIVATE).edit().clear().commit()
+                            coverPrefs.edit().remove(playlist.title).remove(safeName).commit()
+                            timePrefs.edit().remove(playlist.title).remove(safeName).commit()
+                            idPrefs.edit().remove(playlist.title).remove(safeName).commit()
+                            context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE).edit().remove(playlist.title).remove(safeName).commit()
                             Toast.makeText(context, "Removed from $dbType", Toast.LENGTH_SHORT).show()
                             isSaved = false
                             refreshTriggerLocal++
+                            val isPodType = dbType.equals("Podcast", ignoreCase = true)
+                            val canSyncPodcast = !isPodType || com.musicplayer.lytrix.sync.YtmSyncMutations.isSyncableYouTubePodcastId(playlist.id)
+                            if (canSyncPodcast && playlist.id.isNotBlank()) {
+                                scope.launch(Dispatchers.IO) {
+                                    com.musicplayer.lytrix.sync.YtmSyncMutations.syncCollectionSave(
+                                        context = context,
+                                        collectionId = playlist.id,
+                                        isAlbum = dbType.equals("Album", ignoreCase = true),
+                                        isPodcast = isPodType,
+                                        saved = false,
+                                        collectionTitle = safeName,
+                                    )
+                                }
+                            }
                         } else {
 
                             // 🔥 ম্যাজিক: Optimistic UI (সাথে সাথে সেভ দেখাবে)
@@ -6124,7 +3468,23 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             }
         }
     }
-}
+    val overlayBackAction = DiscoverBackNavigator.resolveOverlayAction(discoverBackState)
+    BackHandler(enabled = overlayBackAction != null) {
+        when (overlayBackAction) {
+            DiscoverBackAction.CLOSE_METRO_SECTION -> activeMetroSection = null
+            DiscoverBackAction.CLOSE_MEDIA_HUB_COLLECTION -> {
+                activeMediaHubCollectionCard = null
+                activeMediaHubCollectionDetails = null
+            }
+            DiscoverBackAction.CLOSE_EXPLORE_MOOD -> activeExploreMoodTitle = null
+            DiscoverBackAction.CLOSE_SAAVN_SECTION -> activeSaavnSection = null
+            DiscoverBackAction.CLOSE_MEDIA_HUB_SECTION -> activeMediaHubSection = null
+            DiscoverBackAction.CLOSE_SAAVN_COLLECTION -> activeSaavnCollection = null
+            DiscoverBackAction.CLOSE_DOWNLOADS -> showDownloadsScreen = false
+            DiscoverBackAction.CLOSE_HISTORY -> showHistoryScreen = false
+            else -> Unit
+        }
+    }
 }
 }
 
@@ -6194,9 +3554,10 @@ fun LytrixNavigationRail(
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-
 fun LytrixTopAppBar(
     logoResId: Int,
+    titleOverride: String? = null,
+    useRailPadding: Boolean = true,
     onEventClick: () -> Unit = {},
     onHistoryClick: () -> Unit,
     onProfileClick: () -> Unit
@@ -6214,15 +3575,25 @@ fun LytrixTopAppBar(
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(start = if (isLandscape) 88.dp else 16.dp, end = 16.dp, top = 0.dp, bottom = 8.dp),
+            .padding(start = if (isLandscape && useRailPadding) 88.dp else 16.dp, end = 16.dp, top = 0.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        androidx.compose.foundation.Image(
-            painter = androidx.compose.ui.res.painterResource(id = logoResId),
-            contentDescription = "Lytrix Logo",
-            modifier = Modifier.height(if (isLandscape) 36.dp else 56.dp),
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit
-        )
+        if (!titleOverride.isNullOrBlank()) {
+            Text(
+                text = titleOverride,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        } else {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(id = logoResId),
+                contentDescription = "Lytrix Logo",
+                modifier = Modifier.height(if (isLandscape) 36.dp else 56.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit
+            )
+        }
         Spacer(modifier = Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically) {
             com.musicplayer.lytrix.ui.screens.settings.AnimatedSeasonalEventButton(
@@ -6518,7 +3889,7 @@ private fun PremiumMenuSquareButton(icon: androidx.compose.ui.graphics.vector.Im
 
 @Composable
 
-private fun YTMusicChip(text: String, isSelected: Boolean, onClick: () -> Unit) {
+internal fun YTMusicChip(text: String, isSelected: Boolean, onClick: () -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val isDark = LocalIsDarkTheme.current
     val unselectedBg = if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -6570,9 +3941,9 @@ private fun YTMusicChip(text: String, isSelected: Boolean, onClick: () -> Unit) 
         )
     }
 }
-private class BannerCounter(val scope: String = "main")
+internal class BannerCounter(val scope: String = "main")
 
-private fun LazyListScope.rowWithBanner(counter: BannerCounter, content: @Composable () -> Unit) {
+internal fun LazyListScope.rowWithBanner(counter: BannerCounter, content: @Composable () -> Unit) {
     item { content() }
 }
 
@@ -6620,7 +3991,7 @@ private fun HorizontalSongSection(title: String, songs: List<JioSaavnSong>, view
 
 @Composable
 
-private fun HorizontalYtMusicSection(
+internal fun HorizontalYtMusicSection(
     title: String,
     tracks: List<PlayerViewModel.YtMusicTrack>,
     viewModel: PlayerViewModel,
@@ -6854,7 +4225,7 @@ private fun HorizontalAudiobookSection(title: String, episodes: List<com.musicpl
 
 @Composable
 
-private fun LottieErrorStateScreen(state: PlayerViewModel.OnlineUiState.Error, onRetry: () -> Unit) {
+internal fun LottieErrorStateScreen(state: PlayerViewModel.OnlineUiState.Error, onRetry: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(text = state.message, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Spacer(modifier = Modifier.height(24.dp))
@@ -6864,7 +4235,7 @@ private fun LottieErrorStateScreen(state: PlayerViewModel.OnlineUiState.Error, o
 
 @Composable
 
-private fun LytrixMediaDetailHero(
+internal fun LytrixMediaDetailHero(
     title: String,
     songCount: Int,
     thumbnailUrl: String,
@@ -7069,30 +4440,51 @@ private fun PodcastEpisodeItem(episode: com.musicplayer.lytrix.PodcastEpisode, i
     }
 }
 
-private fun downloadSongSecurely(context: Context, song: JioSaavnSong) {
-    requestDownloadWithAd(context, song.name, isPlaylist = false) {
-        val isYtSong = !song.imageUrl.contains("saavn", ignoreCase = true)
+private fun startSingleDownloadDirect(context: Context, song: JioSaavnSong) {
+    val isYtSong = !song.imageUrl.contains("saavn", ignoreCase = true)
+    // আগের মতোই: আইডি নষ্ট থাকলে ছবির লিংক থেকে আসল ইউটিউব আইডি বের করবে
+    val realId = if (isYtSong && song.imageUrl.contains("ytimg.com/vi/")) {
+        song.imageUrl.substringAfter("vi/").substringBefore("/")
+    } else {
+        song.id
+    }
+    val useDirectUrl = !isYtSong && song.downloadUrl.isNotBlank()
+    com.musicplayer.lytrix.playback.OkHttpDownloader.startDownload(
+        context = context,
+        songId = realId,
+        title = song.name,
+        artist = song.artist,
+        imageUrl = song.imageUrl,
+        providedUrl = if (useDirectUrl) song.downloadUrl else ""
+    )
+}
 
-        // আগের মতোই: আইডি নষ্ট থাকলে ছবির লিংক থেকে আসল ইউটিউব আইডি বের করবে
-        val realId = if (isYtSong && song.imageUrl.contains("ytimg.com/vi/")) {
-            song.imageUrl.substringAfter("vi/").substringBefore("/")
-        } else {
-            song.id
-        }
-        val useDirectUrl = !isYtSong && song.downloadUrl.isNotBlank()
-        com.musicplayer.lytrix.playback.OkHttpDownloader.startDownload(
-            context = context,
-            songId = realId,
-            title = song.name,
-            artist = song.artist,
-            imageUrl = song.imageUrl,
-            providedUrl = if (useDirectUrl) song.downloadUrl else ""
-        )
+internal fun downloadSongSecurely(context: Context, song: JioSaavnSong) {
+    requestDownloadWithAd(context, song.name, isPlaylist = false) {
+        startSingleDownloadDirect(context, song)
         Toast.makeText(context, "Download Started 🚀", Toast.LENGTH_SHORT).show()
     }
 }
 
-private fun downloadPodcastSecurely(context: Context, episode: com.musicplayer.lytrix.PodcastEpisode) {
+internal fun downloadSongsBatchSecurely(
+    context: Context,
+    collectionTitle: String,
+    songs: List<JioSaavnSong>,
+) {
+    val toDownload = songs.filter {
+        !com.musicplayer.lytrix.playback.DownloadFileHelper.isSongDownloaded(context, it.id, it.name)
+    }
+    if (toDownload.isEmpty()) {
+        Toast.makeText(context, "All tracks are already downloaded!", Toast.LENGTH_SHORT).show()
+        return
+    }
+    requestDownloadWithAd(context, collectionTitle, isPlaylist = true) {
+        toDownload.forEach { song -> startSingleDownloadDirect(context, song) }
+        Toast.makeText(context, "Downloading ${toDownload.size} tracks...", Toast.LENGTH_SHORT).show()
+    }
+}
+
+internal fun downloadPodcastSecurely(context: Context, episode: com.musicplayer.lytrix.PodcastEpisode) {
     val title = episode.title_original ?: "Podcast_Episode"
     val id = episode.id ?: System.currentTimeMillis().toString()
     if (episode.audio.isNullOrBlank()) {
@@ -7207,7 +4599,7 @@ private fun toggleAudiobookFavorite(context: Context, episode: com.musicplayer.l
     }
 }
 
-private fun downloadAudiobookSecurely(context: Context, episode: com.musicplayer.lytrix.PodcastEpisode) {
+internal fun downloadAudiobookSecurely(context: Context, episode: com.musicplayer.lytrix.PodcastEpisode) {
     if (episode.audio.isNullOrBlank()) return
     val title = episode.title_original ?: "Audiobook"
     val id = episode.id ?: System.currentTimeMillis().toString()
@@ -7440,7 +4832,7 @@ fun getEffectiveMoodInfo(
 }
 
 @Composable
-private fun AtmosphericMoodCard(
+internal fun AtmosphericMoodCard(
     activeMood: AtmosphereMood,
     isLoading: Boolean = false,
     onMoodSelected: (AtmosphereMood) -> Unit = {}
@@ -8161,7 +5553,15 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
     val dbName = if (ytPlaylistType == "Album") "online_albums_meta" else if (ytPlaylistType == "Podcast") "online_podcasts_meta" else "online_playlists_meta"
     val prefix = if (ytPlaylistType == "Album") "online_album_" else if (ytPlaylistType == "Podcast") "online_podcast_" else "online_pl_"
     val plPrefs = context.getSharedPreferences(dbName, Context.MODE_PRIVATE)
-    var isSaved by remember(ytPlaylistName) { mutableStateOf(plPrefs.getStringSet("names", emptySet())?.contains(ytPlaylistName) == true) }
+    val overlayScope = rememberCoroutineScope()
+    val safeYtPlaylistName = ytPlaylistName.replace('/', '_')
+    val ytPrefMgrOverlay = remember { YoutubePreferencesManager(context) }
+    val ytmSyncEnabledOverlay by ytPrefMgrOverlay.ytmSync.collectAsState(initial = true)
+    val ytmSyncVersionOverlay by com.musicplayer.lytrix.sync.YoutubeSyncManager.syncVersion.collectAsState()
+    var isSaved by remember(ytPlaylistName, ytmSyncVersionOverlay) {
+        val names = plPrefs.getStringSet("names", emptySet()) ?: emptySet()
+        mutableStateOf(names.contains(safeYtPlaylistName) || names.contains(ytPlaylistName))
+    }
     var downloadedCount by remember { mutableStateOf(0) }
     LaunchedEffect(detailsList) {
         downloadedCount = detailsList.count { track ->
@@ -8272,39 +5672,59 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                 isFullyDownloaded = isFullyDownloaded,
                 onBack = { viewModel.closeYtPlaylist() },
                 onToggleSave = { displayImage ->
+                    val willSave = !isSaved
+                    val safeAlbumName = ytPlaylistName.replace('/', '_')
                     val set = plPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                    val songPrefs = context.getSharedPreferences("$prefix$ytPlaylistName", Context.MODE_PRIVATE)
+                    val songPrefs = context.getSharedPreferences("$prefix$safeAlbumName", Context.MODE_PRIVATE)
                     val coverPrefs = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE)
                     val timePrefs = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE)
                     val sourcePrefsSave = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
                     val idPrefsSave = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE)
-                    if (isSaved) {
+                    if (!willSave) {
+                        set.remove(safeAlbumName)
                         set.remove(ytPlaylistName)
-                        songPrefs.edit().clear().apply()
-                        coverPrefs.edit().remove(ytPlaylistName).apply()
-                        timePrefs.edit().remove(ytPlaylistName).apply()
-                        sourcePrefsSave.edit().remove(ytPlaylistName).apply()
-                        idPrefsSave.edit().remove(ytPlaylistName).apply()
-                        plPrefs.edit().remove("count_$ytPlaylistName").apply()
+                        songPrefs.edit().clear().commit()
+                        coverPrefs.edit().remove(safeAlbumName).remove(ytPlaylistName).commit()
+                        timePrefs.edit().remove(safeAlbumName).remove(ytPlaylistName).commit()
+                        sourcePrefsSave.edit().remove(safeAlbumName).remove(ytPlaylistName).commit()
+                        idPrefsSave.edit().remove(safeAlbumName).remove(ytPlaylistName).commit()
+                        plPrefs.edit().remove("count_$safeAlbumName").remove("count_$ytPlaylistName").commit()
                         Toast.makeText(context, "Removed from Album", Toast.LENGTH_SHORT).show()
                     } else {
-                        set.add(ytPlaylistName)
+                        set.add(safeAlbumName)
                         val editor = songPrefs.edit()
-                        detailsList.forEach { track ->
+                        detailsList.forEachIndexed { idx, track ->
                             val obj = org.json.JSONObject()
-                            obj.put("id", track.id); obj.put("title", track.title); obj.put("name", track.title); obj.put("artist", track.artist); obj.put("imageUrl", track.thumbnailUrl); obj.put("downloadUrl", "")
+                            obj.put("id", track.id); obj.put("title", track.title); obj.put("name", track.title); obj.put("artist", track.artist); obj.put("imageUrl", track.thumbnailUrl); obj.put("downloadUrl", ""); obj.put("order_index", idx)
                             editor.putString(track.id, obj.toString())
                         }
                         editor.apply()
-                        coverPrefs.edit().putString(ytPlaylistName, displayImage).apply()
-                        timePrefs.edit().putLong(ytPlaylistName, System.currentTimeMillis()).apply()
-                        sourcePrefsSave.edit().putString(ytPlaylistName, "YouTube").apply()
-                        if (ytPlaylistId.isNotBlank()) idPrefsSave.edit().putString(ytPlaylistName, ytPlaylistId).apply()
-                        plPrefs.edit().putInt("count_$ytPlaylistName", detailsList.size).apply()
+                        coverPrefs.edit().putString(safeAlbumName, displayImage).commit()
+                        timePrefs.edit().putLong(safeAlbumName, System.currentTimeMillis()).commit()
+                        val albumSourceLabel = if (com.musicplayer.lytrix.innertube.YouTube.hasLoginCookie() && ytmSyncEnabledOverlay && ytPlaylistId.isNotBlank()) {
+                            "Album • YouTube Sync"
+                        } else {
+                            "YouTube"
+                        }
+                        sourcePrefsSave.edit().putString(safeAlbumName, albumSourceLabel).commit()
+                        if (ytPlaylistId.isNotBlank()) idPrefsSave.edit().putString(safeAlbumName, ytPlaylistId).commit()
+                        plPrefs.edit().putInt("count_$safeAlbumName", detailsList.size).commit()
                         Toast.makeText(context, "Saved to Album", Toast.LENGTH_SHORT).show()
                     }
-                    plPrefs.edit().putStringSet("names", set).apply()
-                    isSaved = !isSaved
+                    plPrefs.edit().putStringSet("names", set).commit()
+                    isSaved = willSave
+                    if (ytPlaylistId.isNotBlank()) {
+                        overlayScope.launch(Dispatchers.IO) {
+                            com.musicplayer.lytrix.sync.YtmSyncMutations.syncCollectionSave(
+                                context = context,
+                                collectionId = ytPlaylistId,
+                                playlistIdHint = ytAlbumPageDetails?.album?.playlistId,
+                                isAlbum = true,
+                                saved = willSave,
+                                collectionTitle = safeAlbumName,
+                            )
+                        }
+                    }
                 },
                 onDownloadAll = {
                     if (!isFullyDownloaded) {
@@ -8353,39 +5773,73 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                 isPodcast = isPodcastCollection,
                 onBack = { viewModel.closeYtPlaylist() },
                 onToggleSave = { displayImage ->
+                    val willSave = !isSaved
+                    val safePlName = ytPlaylistName.replace('/', '_')
                     val set = plPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
-                    val songPrefs = context.getSharedPreferences("$prefix$ytPlaylistName", Context.MODE_PRIVATE)
+                    val songPrefs = context.getSharedPreferences("$prefix$safePlName", Context.MODE_PRIVATE)
                     val coverPrefs = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE)
                     val timePrefs = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE)
                     val sourcePrefsSave = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
                     val idPrefsSave = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE)
-                    if (isSaved) {
+                    if (!willSave) {
+                        set.remove(safePlName)
                         set.remove(ytPlaylistName)
-                        songPrefs.edit().clear().apply()
-                        coverPrefs.edit().remove(ytPlaylistName).apply()
-                        timePrefs.edit().remove(ytPlaylistName).apply()
-                        sourcePrefsSave.edit().remove(ytPlaylistName).apply()
-                        idPrefsSave.edit().remove(ytPlaylistName).apply()
-                        plPrefs.edit().remove("count_$ytPlaylistName").apply()
+                        songPrefs.edit().clear().commit()
+                        coverPrefs.edit().remove(safePlName).remove(ytPlaylistName).commit()
+                        timePrefs.edit().remove(safePlName).remove(ytPlaylistName).commit()
+                        sourcePrefsSave.edit().remove(safePlName).remove(ytPlaylistName).commit()
+                        idPrefsSave.edit().remove(safePlName).remove(ytPlaylistName).commit()
+                        plPrefs.edit().remove("count_$safePlName").remove("count_$ytPlaylistName").remove("editable_$safePlName").remove("editable_$ytPlaylistName").commit()
                         Toast.makeText(context, if (isPodcastCollection) "Removed from Podcast" else "Removed from Playlist", Toast.LENGTH_SHORT).show()
                     } else {
-                        set.add(ytPlaylistName)
+                        set.add(safePlName)
                         val editor = songPrefs.edit()
-                        detailsList.forEach { track ->
+                        detailsList.forEachIndexed { idx, track ->
                             val obj = org.json.JSONObject()
-                            obj.put("id", track.id); obj.put("title", track.title); obj.put("name", track.title); obj.put("artist", track.artist); obj.put("imageUrl", track.thumbnailUrl); obj.put("downloadUrl", "")
-                            editor.putString(track.id, obj.toString())
+                            obj.put("id", track.id); obj.put("title", track.title); obj.put("name", track.title); obj.put("artist", track.artist); obj.put("imageUrl", track.thumbnailUrl); obj.put("downloadUrl", ""); obj.put("order_index", idx)
+                            if (!track.setVideoId.isNullOrBlank()) obj.put("setVideoId", track.setVideoId)
+                            val entryKey = if (!track.setVideoId.isNullOrBlank()) "song_${track.id}_${track.setVideoId}" else track.id
+                            editor.putString(entryKey, obj.toString())
                         }
                         editor.apply()
-                        coverPrefs.edit().putString(ytPlaylistName, displayImage).apply()
-                        timePrefs.edit().putLong(ytPlaylistName, System.currentTimeMillis()).apply()
-                        sourcePrefsSave.edit().putString(ytPlaylistName, "YouTube").apply()
-                        if (ytPlaylistId.isNotBlank()) idPrefsSave.edit().putString(ytPlaylistName, ytPlaylistId).apply()
-                        plPrefs.edit().putInt("count_$ytPlaylistName", detailsList.size).apply()
+                        coverPrefs.edit().putString(safePlName, displayImage).commit()
+                        timePrefs.edit().putLong(safePlName, System.currentTimeMillis()).commit()
+                        val isSyncablePod = isPodcastCollection &&
+                            com.musicplayer.lytrix.sync.YtmSyncMutations.isSyncableYouTubePodcastId(ytPlaylistId)
+                        val plSourceLabel = if (
+                            com.musicplayer.lytrix.innertube.YouTube.hasLoginCookie() &&
+                            ytmSyncEnabledOverlay &&
+                            ytPlaylistId.isNotBlank() &&
+                            (!isPodcastCollection || isSyncablePod)
+                        ) {
+                            if (isPodcastCollection) "Podcast • YouTube Sync" else "Playlist • YouTube Sync"
+                        } else {
+                            "YouTube"
+                        }
+                        sourcePrefsSave.edit().putString(safePlName, plSourceLabel).commit()
+                        if (ytPlaylistId.isNotBlank()) idPrefsSave.edit().putString(safePlName, ytPlaylistId).commit()
+                        plPrefs.edit()
+                            .putInt("count_$safePlName", detailsList.size)
+                            .putBoolean("editable_$safePlName", ytPlaylistPageDetails?.playlist?.isEditable == true)
+                            .commit()
                         Toast.makeText(context, if (isPodcastCollection) "Saved to Podcast" else "Saved to Playlist", Toast.LENGTH_SHORT).show()
                     }
-                    plPrefs.edit().putStringSet("names", set).apply()
-                    isSaved = !isSaved
+                    plPrefs.edit().putStringSet("names", set).commit()
+                    isSaved = willSave
+                    val canSyncRemote = ytPlaylistId.isNotBlank() &&
+                        (!isPodcastCollection || com.musicplayer.lytrix.sync.YtmSyncMutations.isSyncableYouTubePodcastId(ytPlaylistId))
+                    if (canSyncRemote) {
+                        overlayScope.launch(Dispatchers.IO) {
+                            com.musicplayer.lytrix.sync.YtmSyncMutations.syncCollectionSave(
+                                context = context,
+                                collectionId = ytPlaylistId,
+                                isAlbum = false,
+                                isPodcast = isPodcastCollection,
+                                saved = willSave,
+                                collectionTitle = safePlName,
+                            )
+                        }
+                    }
                 },
                 onDownloadAll = {
                     if (!isFullyDownloaded) {
@@ -8450,7 +5904,13 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .navigationBarsPadding()
+                            .padding(16.dp)
+                    ) {
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             AsyncImage(model = selectedBottomSong!!.imageUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)))
                             Spacer(modifier = Modifier.width(16.dp))
@@ -8461,53 +5921,51 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
 
                             // 🔥 ম্যাজিক ২: ডানপাশে লাইক বাটন এবং বাগ-ফ্রি সেভ লজিক
                             IconButton(onClick = {
-                                val currentLikedIds = onlineLikedPrefs.getStringSet("liked_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
-                                val songIdStr = selectedBottomSong!!.id
-                                if (isOnlineLiked) {
-                                    currentLikedIds.remove(songIdStr)
-                                    onlineLikedPrefs.edit()
-                                        .remove("song_data_$songIdStr")
-                                        .remove("podcast_data_$songIdStr")
-                                        .remove("audiobook_data_$songIdStr")
-                                        .putStringSet("liked_ids", currentLikedIds)
-                                        .apply()
-                                    isOnlineLiked = false
-                                    Toast.makeText(context, if (isShowOverlay) "Removed from Liked Shows" else "Removed from Cloud Likes", Toast.LENGTH_SHORT).show()
+                                val targetSong = selectedBottomSong!!
+                                if (!isShowOverlay) {
+                                    viewModel.toggleOnlineFavorite(context, targetSong)
+                                    isOnlineLiked = !isOnlineLiked
                                 } else {
-                                    currentLikedIds.add(songIdStr)
-                                    val jsonObj = org.json.JSONObject()
-
-                                    // 🔥 বাগ-কিলার: একদম পারফেক্ট JSON ডেটা তৈরি হচ্ছে
-                                    jsonObj.put("id", songIdStr)
-                                    jsonObj.put("originalId", songIdStr)
-                                    jsonObj.put("title", selectedBottomSong!!.name)
-                                    jsonObj.put("title_original", selectedBottomSong!!.name)
-                                    jsonObj.put("name", selectedBottomSong!!.name)
-                                    jsonObj.put("subtitle", selectedBottomSong!!.artist)
-                                    jsonObj.put("artist", selectedBottomSong!!.artist)
-                                    jsonObj.put("publisher", selectedBottomSong!!.artist)
-                                    jsonObj.put("image", selectedBottomSong!!.imageUrl)
-                                    jsonObj.put("imageUrl", selectedBottomSong!!.imageUrl)
-                                    jsonObj.put("url", selectedBottomSong!!.downloadUrl ?: "")
-                                    jsonObj.put("downloadUrl", selectedBottomSong!!.downloadUrl ?: "")
-                                    val editor = onlineLikedPrefs.edit()
-                                        .putString("song_data_$songIdStr", jsonObj.toString())
-                                        .putStringSet("liked_ids", currentLikedIds)
-                                    if (isAudiobookOverlay) {
-                                        editor.putString("audiobook_data_$songIdStr", jsonObj.toString())
+                                    val currentLikedIds = onlineLikedPrefs.getStringSet("liked_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
+                                    val songIdStr = targetSong.id
+                                    if (isOnlineLiked) {
+                                        currentLikedIds.remove(songIdStr)
+                                        onlineLikedPrefs.edit()
+                                            .remove("song_data_$songIdStr")
+                                            .remove("podcast_data_$songIdStr")
+                                            .remove("audiobook_data_$songIdStr")
+                                            .putStringSet("liked_ids", currentLikedIds)
+                                            .apply()
+                                        isOnlineLiked = false
+                                        Toast.makeText(context, "Removed from Liked Shows", Toast.LENGTH_SHORT).show()
                                     } else {
-                                        editor.putString("podcast_data_$songIdStr", jsonObj.toString())
+                                        currentLikedIds.add(songIdStr)
+                                        val jsonObj = org.json.JSONObject()
+                                        jsonObj.put("id", songIdStr)
+                                        jsonObj.put("originalId", songIdStr)
+                                        jsonObj.put("title", targetSong.name)
+                                        jsonObj.put("title_original", targetSong.name)
+                                        jsonObj.put("name", targetSong.name)
+                                        jsonObj.put("subtitle", targetSong.artist)
+                                        jsonObj.put("artist", targetSong.artist)
+                                        jsonObj.put("publisher", targetSong.artist)
+                                        jsonObj.put("image", targetSong.imageUrl)
+                                        jsonObj.put("imageUrl", targetSong.imageUrl)
+                                        jsonObj.put("url", targetSong.downloadUrl ?: "")
+                                        jsonObj.put("downloadUrl", targetSong.downloadUrl ?: "")
+                                        val editor = onlineLikedPrefs.edit()
+                                            .putString("song_data_$songIdStr", jsonObj.toString())
+                                            .putStringSet("liked_ids", currentLikedIds)
+                                        if (isAudiobookOverlay) {
+                                            editor.putString("audiobook_data_$songIdStr", jsonObj.toString())
+                                        } else {
+                                            editor.putString("podcast_data_$songIdStr", jsonObj.toString())
+                                        }
+                                        editor.apply()
+                                        isOnlineLiked = true
+                                        Toast.makeText(context, "Saved to Liked Shows", Toast.LENGTH_SHORT).show()
                                     }
-                                    editor.apply()
-                                    isOnlineLiked = true
-                                    Toast.makeText(context, if (isShowOverlay) "Saved to Liked Shows" else "Saved to Cloud Likes", Toast.LENGTH_SHORT).show()
-                                }
-
-                                // 🔥 ফায়ারবেস অটো-সিঙ্ক
-                                try {
-                                    performSilentSync(context)
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
+                                    try { performSilentSync(context) } catch (e: Exception) { e.printStackTrace() }
                                 }
                             }) {
                                 Icon(
@@ -8644,10 +6102,13 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                         val isRoomGuest = isMetroGuest || (myFbStatus == "approved" || myFbStatus == "co_host")
                         val isJioSaavnItem = selectedBottomSong!!.downloadUrl.isNotBlank() ||
                             selectedBottomSong!!.imageUrl.contains("saavn", ignoreCase = true)
+                        val isSpotifyOverlaySong = selectedBottomSong!!.id.startsWith("spotify_") ||
+                            selectedBottomSong!!.imageUrl.contains("scdn.co", ignoreCase = true)
                         YtSongMenuBody(
                             isDownloadedLocally = isDownloadedLocally,
                             isPinnedToSpeedDial = pinnedIds.contains(selectedBottomSong?.id ?: ""),
-                            showPinToSpeedDial = !isJioSaavnItem,
+                            showPinToSpeedDial = !isJioSaavnItem && !isSpotifyOverlaySong,
+                            showNotInterested = !isSpotifyOverlaySong,
                             isMetroGuest = isRoomGuest,
                             onSuggestToHost = {
                                 selectedBottomSong?.let { jio ->
@@ -8696,9 +6157,15 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                                 showBottomSheet = false
                             },
                             onShare = {
+                                val songItem = selectedBottomSong!!
+                                val shareUrl = if (isSpotifyOverlaySong) {
+                                    "https://open.spotify.com/track/${songItem.id.removePrefix("spotify_")}"
+                                } else {
+                                    "https://music.youtube.com/watch?v=${songItem.id}"
+                                }
                                 val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(android.content.Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${selectedBottomSong!!.id}")
+                                    putExtra(android.content.Intent.EXTRA_TEXT, shareUrl)
                                 }
                                 context.startActivity(android.content.Intent.createChooser(intent, "Share"))
                                 showBottomSheet = false
@@ -8951,7 +6418,10 @@ fun SearchScreen(
     onNavigateBack: () -> Unit,
     onNavigateToArtist: (String) -> Unit,
     onSongMoreClick: (JioSaavnSong) -> Unit,
-    onPlaylistMoreClick: (PlayerViewModel.YtMusicTrack) -> Unit
+    onPlaylistMoreClick: (PlayerViewModel.YtMusicTrack) -> Unit,
+    onOpenSpotifyCard: (com.musicplayer.lytrix.spotify.SpotifyCatalogCard) -> Unit = {},
+    onLongClickSpotifyCard: (com.musicplayer.lytrix.spotify.SpotifyCatalogCard) -> Unit = {},
+    onOpenSpotifySettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val bgColor = MaterialTheme.colorScheme.background
@@ -8986,130 +6456,433 @@ fun SearchScreen(
             focusRequester.requestFocus()
         }
     }
-    Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .statusBarsPadding(),
+    ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Box(
+            // Meld-style pill SearchBar with comfortable vertical breathing room above filter chips
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp, start = 16.dp, end = 16.dp, bottom = 8.dp)
-                    .height(52.dp)
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(cardBgColor)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(26.dp)),
-                contentAlignment = Alignment.CenterStart
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .height(54.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 2.dp,
             ) {
-                com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
-                    cornerRadius = 26.dp,
-                    isLightSurface = !LocalIsDarkTheme.current,
-                    compact = true,
-                    enabled = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive(),
-                )
                 Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                IconButton(onClick = {
-                    viewModel.setSearchQuery("") // 🔥 ব্যাক করলে মেমোরি মুছে ফ্রেশ হয়ে যাবে
-                    onNavigateBack()
-                }) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = onBgColor)
-                }
-                androidx.compose.foundation.text.BasicTextField(
-                    value = searchQuery,
-                    onValueChange = {
-                        searchQuery = it
-                        viewModel.setSearchQuery(it) // 🔥 যা টাইপ করবেন, সেটা মেমোরিতেও যাবে
-                        if (it.trim().length > 1 && globalSearchSource == "YouTube Music") {
-                            viewModel.fetchSearchSuggestions(it.trim())
-                            currentSearchTab = "YT_SUGGESTIONS"
-                        } else if (it.trim().isEmpty()) {
-                            currentSearchTab = "YT_SUGGESTIONS"
-                        } else if (it.trim().length > 2) {
-                            currentSearchTab = "SEARCH_RESULTS"
-                        }
-                    },
-                    modifier = Modifier.weight(1f).focusRequester(focusRequester),
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(color = onBgColor, fontSize = 16.sp),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(accentColor),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                        onSearch = {
-                            if (searchQuery.trim().isNotEmpty()) {
-                                if (globalSearchSource == "YouTube Music" && searchQuery.trim().length > 2) {
-                                    viewModel.prepareInnerTubeSearch()
-                                }
-                                viewModel.saveSearchQuery(context, searchQuery.trim())
-                                keyboardController?.hide()
-                                currentSearchTab = "SEARCH_RESULTS"
-                            }
-                        }
-                    ),
-                    decorationBox = { innerTextField ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (searchQuery.isEmpty()) {
-                                Text("Search $globalSearchSource...", color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            innerTextField()
-                        }
-                    }
-                )
-                if (searchQuery.isNotEmpty()) {
                     IconButton(onClick = {
-                        searchQuery = ""
-                        viewModel.setSearchQuery("") // 🔥 X বাটনে ক্লিক করলেও মেমোরি মুছে যাবে
-                        currentSearchTab = "YT_SUGGESTIONS"
+                        viewModel.setSearchQuery("")
+                        onNavigateBack()
                     }) {
-                        Icon(Icons.Default.Clear, contentDescription = "Clear", tint = Color.Gray)
+                        Icon(
+                            imageVector = com.musicplayer.lytrix.ui.icons.LytrixIcons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = onBgColor,
+                        )
                     }
-                }
-                Box {
-                    IconButton(onClick = { showGlobalSearchFilter = true }) {
-                        Icon(Icons.Default.FilterList, contentDescription = "Filter", tint = MaterialTheme.colorScheme.onBackground)
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = searchQuery,
+                        onValueChange = {
+                            searchQuery = it
+                            viewModel.setSearchQuery(it)
+                            if (it.trim().length > 1 && globalSearchSource == "YouTube Music") {
+                                viewModel.fetchSearchSuggestions(it.trim())
+                            }
+                            if (currentSearchTab != "YT_SUGGESTIONS") {
+                                currentSearchTab = "YT_SUGGESTIONS"
+                            }
+                        },
+                        modifier = Modifier.weight(1f).focusRequester(focusRequester),
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(color = onBgColor, fontSize = 15.5.sp),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(accentColor),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onSearch = {
+                                if (searchQuery.trim().isNotEmpty()) {
+                                    if (globalSearchSource == "YouTube Music" && searchQuery.trim().length > 2) {
+                                        viewModel.prepareInnerTubeSearch()
+                                    }
+                                    viewModel.saveSearchQuery(context, searchQuery.trim())
+                                    keyboardController?.hide()
+                                    currentSearchTab = "SEARCH_RESULTS"
+                                }
+                            }
+                        ),
+                        decorationBox = { innerTextField ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search $globalSearchSource...",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        fontSize = 15.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        }
+                    )
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = {
+                            searchQuery = ""
+                            viewModel.setSearchQuery("")
+                            currentSearchTab = "YT_SUGGESTIONS"
+                        }) {
+                            Icon(
+                                imageVector = TablerIcons.X,
+                                contentDescription = "Clear",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
-                    DropdownMenu(expanded = showGlobalSearchFilter, onDismissRequest = { showGlobalSearchFilter = false }, modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                        DropdownMenuItem(text = { Text("YouTube Music", color = if (globalSearchSource == "YouTube Music") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "YouTube Music"; showGlobalSearchFilter = false })
-                        DropdownMenuItem(text = { Text("JioSaavn", color = if (globalSearchSource == "JioSaavn") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "JioSaavn"; showGlobalSearchFilter = false })
-                        DropdownMenuItem(text = { Text("Podcasts", color = if (globalSearchSource == "Podcasts") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "Podcasts"; showGlobalSearchFilter = false })
-                        DropdownMenuItem(text = { Text("Audiobooks", color = if (globalSearchSource == "Audiobooks") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "Audiobooks"; showGlobalSearchFilter = false })
+                    Box {
+                        IconButton(onClick = { showGlobalSearchFilter = true }) {
+                            Icon(
+                                imageVector = Icons.Default.FilterList,
+                                contentDescription = "Filter",
+                                tint = if (globalSearchSource == "Spotify") Color(0xFF1DB954) else accentColor,
+                            )
+                        }
+                        DropdownMenu(expanded = showGlobalSearchFilter, onDismissRequest = { showGlobalSearchFilter = false }, modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                            DropdownMenuItem(text = { Text("YouTube Music", color = if (globalSearchSource == "YouTube Music") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "YouTube Music"; showGlobalSearchFilter = false })
+                            DropdownMenuItem(text = { Text("Spotify", color = if (globalSearchSource == "Spotify") Color(0xFF1DB954) else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "Spotify"; showGlobalSearchFilter = false })
+                            DropdownMenuItem(text = { Text("JioSaavn", color = if (globalSearchSource == "JioSaavn") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "JioSaavn"; showGlobalSearchFilter = false })
+                            DropdownMenuItem(text = { Text("Podcasts", color = if (globalSearchSource == "Podcasts") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "Podcasts"; showGlobalSearchFilter = false })
+                            DropdownMenuItem(text = { Text("Audiobooks", color = if (globalSearchSource == "Audiobooks") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "Audiobooks"; showGlobalSearchFilter = false })
+                        }
                     }
                 }
             }
-            }
+            Spacer(modifier = Modifier.height(4.dp))
             when (currentSearchTab) {
                 "YT_SUGGESTIONS" -> {
                     val suggestions by viewModel.searchSuggestions.collectAsState()
                     val history by viewModel.searchHistory.collectAsState()
-                    val filteredHistory = if (searchQuery.isNotBlank()) { history.filter { it.contains(searchQuery, ignoreCase = true) } } else { history }
-                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-                        if (filteredHistory.isNotEmpty()) {
-                            item { Text("Search history", color = Color.Gray, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp, top = 8.dp)) }
-                            items(filteredHistory) { text ->
-                                Row(modifier = Modifier.fillMaxWidth().clickable {
-                                    if (globalSearchSource == "YouTube Music" && text.trim().length > 2) {
-                                        viewModel.prepareInnerTubeSearch()
+                    val searchHistoryClearedAt by viewModel.searchHistoryClearedAt.collectAsState()
+                    val onlineHistoryDao = remember { com.musicplayer.lytrix.db.AppDatabase.getDatabase(context).onlineHistoryDao() }
+                    val allOnlineHistory by onlineHistoryDao.getAllOnlineHistory().collectAsState(initial = emptyList())
+                    val recentPlayedCards = remember(allOnlineHistory, searchHistoryClearedAt) {
+                        allOnlineHistory
+                            .filter { it.timestamp > searchHistoryClearedAt }
+                            .distinctBy { it.songId }
+                            .take(12)
+                            .map { h ->
+                                JioSaavnSong(
+                                    id = h.songId,
+                                    name = h.title,
+                                    artist = h.artist,
+                                    imageUrl = h.imageUrl,
+                                    downloadUrl = h.uriString,
+                                )
+                            }
+                    }
+                    val filteredHistory = if (searchQuery.isNotBlank()) {
+                        history.filter { it.contains(searchQuery, ignoreCase = true) }
+                    } else {
+                        history
+                    }
+                    var confirmClearSearchHistory by remember { mutableStateOf(false) }
+                    if (confirmClearSearchHistory) {
+                        AlertDialog(
+                            onDismissRequest = { confirmClearSearchHistory = false },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            title = { Text("Clear recent searches?") },
+                            text = { Text("Remove all recent search queries from history?") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    viewModel.clearSearchHistory(context)
+                                    confirmClearSearchHistory = false
+                                }) {
+                                    Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmClearSearchHistory = false }) { Text("Cancel") }
+                            },
+                        )
+                    }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 120.dp),
+                    ) {
+                        if (searchQuery.isBlank() && recentPlayedCards.isNotEmpty()) {
+                            item(key = "recent_played_header") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Recent from searches",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                            item(key = "recent_played_carousel") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    items(recentPlayedCards, key = { "rec_${it.id}" }) { song ->
+                                        Column(
+                                            modifier = Modifier
+                                                .width(128.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        keyboardController?.hide()
+                                                        viewModel.playOnlineSongWithAd(context, song, recentPlayedCards)
+                                                    },
+                                                    onLongClick = { onSongMoreClick(song) },
+                                                )
+                                                .padding(4.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(120.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                AsyncImage(
+                                                    model = song.imageUrl,
+                                                    contentDescription = song.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                text = song.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Text(
+                                                text = song.artist,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
-                                    searchQuery = text; viewModel.saveSearchQuery(context, text); keyboardController?.hide(); currentSearchTab = "SEARCH_RESULTS"
-                                }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.History, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.height(14.dp))
+                            }
+                        }
+                        if (searchQuery.isNotBlank() && globalSearchSource != "YouTube Music") {
+                            item(key = "direct_source_search") {
+                                val trimmed = searchQuery.trim()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .padding(horizontal = 8.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            viewModel.saveSearchQuery(context, trimmed)
+                                            keyboardController?.hide()
+                                            currentSearchTab = "SEARCH_RESULTS"
+                                        }
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = TablerIcons.Search,
+                                        contentDescription = null,
+                                        tint = if (globalSearchSource == "Spotify") Color(0xFF1DB954) else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
                                     Spacer(modifier = Modifier.width(16.dp))
-                                    Text(text, color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                                    IconButton(onClick = { viewModel.removeSearchQuery(context, text) }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color.Gray) }
+                                    Text(
+                                        text = "Search \"$trimmed\" on $globalSearchSource",
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        if (filteredHistory.isNotEmpty()) {
+                            item(key = "recent_searches_header") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Recent searches",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(onClick = { confirmClearSearchHistory = true }) {
+                                        Icon(
+                                            imageVector = TablerIcons.X,
+                                            contentDescription = "Clear search history",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            items(filteredHistory, key = { "hist_$it" }) { text ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .padding(horizontal = 8.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            if (globalSearchSource == "YouTube Music" && text.trim().length > 2) {
+                                                viewModel.prepareInnerTubeSearch()
+                                            }
+                                            searchQuery = text
+                                            viewModel.saveSearchQuery(context, text)
+                                            keyboardController?.hide()
+                                            currentSearchTab = "SEARCH_RESULTS"
+                                        }
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = TablerIcons.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(16.dp))
+                                    Text(
+                                        text = text,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        fontSize = 15.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(
+                                        onClick = { viewModel.removeSearchQuery(context, text) },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = TablerIcons.X,
+                                            contentDescription = "Remove",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            searchQuery = text
+                                            viewModel.setSearchQuery(text)
+                                        },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = androidx.compose.material.icons.Icons.Rounded.NorthWest,
+                                            contentDescription = "Insert query",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
                         if (suggestions.isNotEmpty() && searchQuery.isNotBlank() && globalSearchSource == "YouTube Music") {
-                            item { Text("Suggestions", color = Color.Gray, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp, top = 8.dp)) }
-                            items(suggestions) { text ->
-                                Row(modifier = Modifier.fillMaxWidth().clickable {
-                                    if (globalSearchSource == "YouTube Music" && text.trim().length > 2) {
-                                        viewModel.prepareInnerTubeSearch()
-                                    }
-                                    searchQuery = text; viewModel.saveSearchQuery(context, text); keyboardController?.hide(); currentSearchTab = "SEARCH_RESULTS"
-                                }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Search, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(20.dp))
+                            item(key = "suggestions_header") {
+                                Text(
+                                    text = "Suggestions",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 4.dp),
+                                )
+                            }
+                            items(suggestions, key = { "sug_$it" }) { text ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .padding(horizontal = 8.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            if (text.trim().length > 2) {
+                                                viewModel.prepareInnerTubeSearch()
+                                            }
+                                            searchQuery = text
+                                            viewModel.saveSearchQuery(context, text)
+                                            keyboardController?.hide()
+                                            currentSearchTab = "SEARCH_RESULTS"
+                                        }
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = TablerIcons.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
                                     Spacer(modifier = Modifier.width(16.dp))
-                                    Text(text, color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp)
+                                    Text(
+                                        text = text,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        fontSize = 15.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            searchQuery = text
+                                            viewModel.setSearchQuery(text)
+                                        },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = androidx.compose.material.icons.Icons.Rounded.NorthWest,
+                                            contentDescription = "Insert suggestion",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (searchQuery.isBlank() && recentPlayedCards.isEmpty() && filteredHistory.isEmpty()) {
+                            item(key = "start_typing") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "Start typing to search",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 15.sp,
+                                    )
                                 }
                             }
                         }
@@ -9118,6 +6891,11 @@ fun SearchScreen(
                 "SEARCH_RESULTS" -> {
                     var localJioResults by remember { mutableStateOf<List<JioSaavnSong>>(emptyList()) }
                     var localPodcastResults by remember { mutableStateOf<List<com.musicplayer.lytrix.PodcastEpisode>>(emptyList()) }
+                    var spotifyCatalog by remember { mutableStateOf(com.musicplayer.lytrix.spotify.SpotifySearchCatalog()) }
+                    val spotifyPrefs = remember { com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.getInstance(context) }
+                    val isSpotifyConnected by spotifyPrefs.isLoggedIn.collectAsState(initial = false)
+                    val activePlaybackSong by viewModel.currentSong.collectAsState()
+                    val isPlaybackPlaying by viewModel.isPlaying.collectAsState()
                     var isLocalSearching by remember { mutableStateOf(false) }
                     var lastCompletedLocalKey by remember { mutableStateOf("") }
                     val innerTubeResults by viewModel.innerTubeSearchResults.collectAsState()
@@ -9145,6 +6923,7 @@ fun SearchScreen(
                                 try {
                                     kotlinx.coroutines.delay(500)
                                     if (globalSearchSource == "JioSaavn") localJioResults = fetchSongs(trimmed, 30)
+                                    else if (globalSearchSource == "Spotify") spotifyCatalog = com.musicplayer.lytrix.spotify.SpotifyRepository.searchCatalog(context, trimmed)
                                     else if (globalSearchSource == "Podcasts") localPodcastResults = fetchPodcastsSafely(trimmed)
                                     else if (globalSearchSource == "Audiobooks") localPodcastResults = fetchPodcastsSafely("$trimmed audiobook")
                                 } finally {
@@ -9156,7 +6935,7 @@ fun SearchScreen(
                     }
                     if (globalSearchSource == "YouTube Music") {
                         val searchChips = listOf("All", "Songs", "Videos", "Albums", "Artists", "Featured Playlists", "Community playlists", "Podcasts", "Episodes", "Profiles")
-                        LazyRow(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(searchChips) { chip ->
                                 val isSelected = searchFilterContext == chip
                                 val isDark = LocalIsDarkTheme.current
@@ -9235,6 +7014,7 @@ fun SearchScreen(
                                                             thumbnailUrl = track.thumbnailUrl ?: "",
                                                             isCircleShape = isArtist,
                                                             trackId = track.id,
+                                                            explicit = track.explicit,
                                                             showMoreButton = !isContainer && !isArtist,
                                                             viewModel = viewModel,
                                                             onClick = {
@@ -9285,6 +7065,7 @@ fun SearchScreen(
                                             thumbnailUrl = track.thumbnailUrl ?: "",
                                             isCircleShape = isArtist,
                                             trackId = track.id,
+                                            explicit = track.explicit,
                                             showMoreButton = !isContainer && !isArtist,
                                             viewModel = viewModel,
                                             onClick = {
@@ -9317,6 +7098,21 @@ fun SearchScreen(
                                 }
                             }
                         }
+                    } else if (globalSearchSource == "Spotify") {
+                        com.musicplayer.lytrix.ui.screens.spotify.SpotifySearchResultsContent(
+                            searchQuery = searchQuery,
+                            isLoggedIn = isSpotifyConnected,
+                            isLoading = isLocalPendingRender,
+                            catalog = spotifyCatalog,
+                            activeSongId = activePlaybackSong?.originalId,
+                            isPlaying = isPlaybackPlaying,
+                            bottomListPadding = bottomListPadding,
+                            onLoginClick = onOpenSpotifySettings,
+                            onTrackClick = { song, list -> viewModel.playOnlineSongWithAd(context, song, list) },
+                            onTrackMoreClick = onSongMoreClick,
+                            onCardClick = onOpenSpotifyCard,
+                            onCardLongClick = onLongClickSpotifyCard,
+                        )
                     } else {
                         if (isLocalPendingRender) {
                             LytrixSongListShimmer()
@@ -9425,6 +7221,7 @@ private fun VerticalYtSongListSection(
                             playCount = track.playCount,
                             thumbnailUrl = track.thumbnailUrl ?: "",
                             trackId = track.id,
+                            explicit = track.explicit,
                             viewModel = viewModel,
                             onClick = {
                                 viewModel.playLytrixPlaylistWithAd(tracks, tracks.indexOf(track).takeIf { it >= 0 } ?: 0, context)
@@ -9447,6 +7244,7 @@ private fun SearchSongListItem(
     thumbnailUrl: String,
     isCircleShape: Boolean = false,
     trackId: String = "",
+    explicit: Boolean = false,
     showMoreButton: Boolean = true,
     viewModel: PlayerViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
     onClick: () -> Unit,
@@ -9510,7 +7308,12 @@ private fun SearchSongListItem(
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(modifier = Modifier.height(2.dp))
-            Text(text = subtitleText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (explicit) {
+                    LytrixExplicitBadge(tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(text = subtitleText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         if (showMoreButton) {
             Spacer(modifier = Modifier.width(8.dp))
@@ -9674,7 +7477,7 @@ private fun SearchHorizontalSection(
 
 @Composable
 
-private fun MixesSection(items: List<PlayerViewModel.YtMusicTrack>, viewModel: PlayerViewModel, onBgColor: Color) {
+internal fun MixesSection(items: List<PlayerViewModel.YtMusicTrack>, viewModel: PlayerViewModel, onBgColor: Color) {
     val context = LocalContext.current
     val prefsManager = remember { YoutubePreferencesManager(context) }
     val accountName by prefsManager.accountName.collectAsState(initial = "")
@@ -9738,7 +7541,7 @@ private fun MixesSection(items: List<PlayerViewModel.YtMusicTrack>, viewModel: P
 @Composable
 @kotlin.OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
-private fun SpeedDialSection(items: List<PlayerViewModel.YtMusicTrack>, viewModel: PlayerViewModel, onClick: (PlayerViewModel.YtMusicTrack) -> Unit, onLongClick: (PlayerViewModel.YtMusicTrack) -> Unit) {
+internal fun SpeedDialSection(items: List<PlayerViewModel.YtMusicTrack>, viewModel: PlayerViewModel, onClick: (PlayerViewModel.YtMusicTrack) -> Unit, onLongClick: (PlayerViewModel.YtMusicTrack) -> Unit) {
     val pinnedIds by viewModel.pinnedIds.collectAsState()
     if (items.isEmpty()) return
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
@@ -9883,6 +7686,7 @@ private fun YtSongMenuBody(
     isDownloadedLocally: Boolean,
     isPinnedToSpeedDial: Boolean = false,
     showPinToSpeedDial: Boolean = true,
+    showNotInterested: Boolean = true,
     onPlaylist: () -> Unit,
     onShare: () -> Unit,
     onDetails: () -> Unit,
@@ -9891,6 +7695,8 @@ private fun YtSongMenuBody(
     onStartRadio: () -> Unit,
     onGoToArtist: () -> Unit,
     onViewAlbum: (() -> Unit)? = null,
+    onChooseVersion: (() -> Unit)? = null,
+    onAddToSpotifyPlaylist: (() -> Unit)? = null,
     onPinToSpeedDial: () -> Unit,
     onNotInterested: () -> Unit = {},
     isMetroGuest: Boolean = false,
@@ -9933,20 +7739,38 @@ private fun YtSongMenuBody(
                     onClick = onViewAlbum
                 )
             }
-        }
-        Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-            if (showPinToSpeedDial) {
+            if (onChooseVersion != null) {
                 LytrixBottomSheetListItem(
-                    icon = if (isPinnedToSpeedDial) Icons.Default.Close else Icons.Default.PushPin,
-                    text = if (isPinnedToSpeedDial) "Unpin from Speed Dial" else "Pin to Speed Dial",
-                    onClick = onPinToSpeedDial
+                    icon = Icons.Rounded.SwapHoriz,
+                    text = "Choose YouTube version",
+                    onClick = onChooseVersion
                 )
             }
-            LytrixBottomSheetListItem(
-                icon = Icons.Default.Block, 
-                text = "Not interested", 
-                onClick = onNotInterested
-            )
+            if (onAddToSpotifyPlaylist != null) {
+                LytrixBottomSheetListItem(
+                    icon = compose.icons.TablerIcons.Playlist,
+                    text = "Add to Spotify playlists",
+                    onClick = onAddToSpotifyPlaylist
+                )
+            }
+        }
+        if (showPinToSpeedDial || showNotInterested) {
+            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                if (showPinToSpeedDial) {
+                    LytrixBottomSheetListItem(
+                        icon = if (isPinnedToSpeedDial) Icons.Default.Close else Icons.Default.PushPin,
+                        text = if (isPinnedToSpeedDial) "Unpin from Speed Dial" else "Pin to Speed Dial",
+                        onClick = onPinToSpeedDial
+                    )
+                }
+                if (showNotInterested) {
+                    LytrixBottomSheetListItem(
+                        icon = Icons.Default.Block,
+                        text = "Not interested",
+                        onClick = onNotInterested
+                    )
+                }
+            }
         }
     }
 }
@@ -9955,15 +7779,29 @@ private fun YtSongMenuBody(
 @Composable
 
 private fun YtSongDetailsSheet(song: JioSaavnSong, onDismiss: () -> Unit) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    val detailsSong = remember(song.id) {
+    val resolvedYtId = remember(song.id) {
+        if (song.id.startsWith("spotify_")) {
+            com.musicplayer.lytrix.spotify.SpotifyTrackResolver.getCurrentMatchId(context, song.id) ?: ""
+        } else {
+            song.id
+        }
+    }
+    val detailsSong = remember(song.id, resolvedYtId) {
+        val resolvedAlbum = song.albumName?.takeIf { it.isNotBlank() }
+            ?: if (song.id.startsWith("spotify_")) {
+                com.musicplayer.lytrix.spotify.SpotifyRepository.getCachedTrackAlbum(song.id, context)?.second ?: "Spotify"
+            } else {
+                "YouTube Music"
+            }
         com.musicplayer.lytrix.model.Song(
             id = song.id.hashCode().toLong(),
             title = song.name,
             artist = song.artist,
-            album = "YouTube Music",
+            album = resolvedAlbum,
             duration = 0L,
-            uriString = "https://www.youtube.com/watch?v=" + song.id,
+            uriString = if (resolvedYtId.isNotBlank()) "https://www.youtube.com/watch?v=$resolvedYtId" else "",
             filePath = "ONLINE_LYTRIX",
             albumArtUriString = song.imageUrl,
             isVideo = false,
@@ -9983,8 +7821,7 @@ private fun YtSongDetailsSheet(song: JioSaavnSong, onDismiss: () -> Unit) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 @Composable
-
-private fun CommunityPlaylistSection(
+internal fun CommunityPlaylistSection(
     cards: List<PlayerViewModel.FeaturedPlaylistCard>,
     viewModel: PlayerViewModel,
     context: android.content.Context,
@@ -9992,17 +7829,45 @@ private fun CommunityPlaylistSection(
     onCardClick: (PlayerViewModel.FeaturedPlaylistCard) -> Unit,
     onCardLongClick: (PlayerViewModel.FeaturedPlaylistCard) -> Unit,
     onSongClick: (PlayerViewModel.YtMusicTrack, PlayerViewModel.FeaturedPlaylistCard) -> Unit,
-    onSongLongClick: (PlayerViewModel.YtMusicTrack) -> Unit
+    onSongLongClick: (PlayerViewModel.YtMusicTrack) -> Unit,
+    onSeeAllClick: (() -> Unit)? = null,
 ) {
     if (cards.isEmpty()) return
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-        Text(
-            text = "Trending community playlists",
-            color = Color(0xFFFF8A80),
-            fontSize = 22.sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (onSeeAllClick != null) Modifier.clickable { onSeeAllClick() } else Modifier
+                )
+                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Trending community playlists",
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = TablerIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
         androidx.compose.foundation.lazy.LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -10022,10 +7887,9 @@ private fun CommunityPlaylistSection(
         }
     }
 }
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-
 @Composable
-
 private fun CommunityPlaylistCard(
     card: PlayerViewModel.FeaturedPlaylistCard,
     viewModel: PlayerViewModel,
@@ -10037,161 +7901,217 @@ private fun CommunityPlaylistCard(
     onSongLongClick: (PlayerViewModel.YtMusicTrack) -> Unit
 ) {
     val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-    val cardWidth = (screenWidth - 40.dp).coerceAtLeast(264.dp).coerceAtMost(520.dp)
+    // Balanced YouTube Music card width: wide enough for readable titles while still peeking next card
+    val cardWidth = (screenWidth * 0.87f).coerceIn(300.dp, 380.dp)
+    val notInterestedSongIds by viewModel.notInterestedSongIds.collectAsState()
+    val curPlayingSong by viewModel.currentSong.collectAsState()
+    val isCurPlaying by viewModel.isPlaying.collectAsState()
+    val visibleSongs = card.previewSongs.filterNot { notInterestedSongIds.contains(it.id) }.take(3)
+
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier.width(cardWidth)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-
-            // Header: Thumbnail and Title
+            // Concept B header: larger cover + metadata + inline Play pill & Shuffle button
             Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 96.dp)
                     .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             ) {
                 coil.compose.AsyncImage(
-                    model = card.thumbnailUrl.replace("w226-h226", "w320-h320"), // Increase resolution slightly
+                    model = card.thumbnailUrl.replace("w226-h226", "w320-h320"),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(96.dp).clip(RoundedCornerShape(16.dp))
+                    modifier = Modifier.size(92.dp).clip(RoundedCornerShape(14.dp))
                 )
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = card.title,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = card.title,
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onLongClick,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     if (card.subtitle.isNotBlank()) {
                         Text(
                             text = card.subtitle,
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-            }
-
-            // Preview Songs (Always displays first 3 non-hidden songs from pool of 7)
-            val notInterestedSongIds by viewModel.notInterestedSongIds.collectAsState()
-            val visibleSongs = card.previewSongs.filterNot { notInterestedSongIds.contains(it.id) }.take(3)
-            visibleSongs.forEach { song ->
-                val curPlayingSong = viewModel.currentSong.collectAsState().value
-                val isCurPlaying = viewModel.isPlaying.collectAsState().value
-                val isThisSongActive = curPlayingSong != null && (
-                    (song.id.isNotBlank() && (
-                        curPlayingSong.originalId == song.id ||
-                        curPlayingSong.id.toString() == song.id ||
-                        curPlayingSong.uriString.contains(song.id)
-                    )) ||
-                    (curPlayingSong.title.equals(song.title, ignoreCase = true) && curPlayingSong.artist.equals(song.artist, ignoreCase = true))
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .combinedClickable(
-                            onClick = { onSongClick(song) },
-                            onLongClick = { onSongLongClick(song) }
-                        )
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(modifier = Modifier.size(50.dp).clip(RoundedCornerShape(10.dp))) {
-                        coil.compose.AsyncImage(
-                            model = song.thumbnailUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (isThisSongActive) {
-                            Box(
-                                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
-                                contentAlignment = Alignment.Center
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = {
+                                if (card.previewSongs.isNotEmpty()) {
+                                    viewModel.playLytrixPlaylistWithAd(card.previewSongs, 0, context)
+                                    Toast.makeText(context, "Playing playlist...", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    onClick()
+                                }
+                            },
+                            shape = RoundedCornerShape(100.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp)
                             ) {
-                                LytrixEqualizerWaves(isPlaying = isCurPlaying, barColor = MaterialTheme.colorScheme.primary, maxHeight = 16.dp, barWidth = 3.dp, spacing = 2.dp)
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Play",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Play",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = song.title,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val subtitleText = if (song.playCount.isNotBlank()) "${song.artist} • ${song.playCount}" else song.artist
-                        Text(
-                            text = subtitleText,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        FilledTonalIconButton(
+                            onClick = {
+                                if (card.previewSongs.isNotEmpty()) {
+                                    viewModel.playLytrixPlaylistWithAd(card.previewSongs.shuffled(), 0, context)
+                                    Toast.makeText(context, "Shuffling playlist...", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.size(36.dp),
+                            colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Shuffle",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            // Action Buttons
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-            ) {
+            if (visibleSongs.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+            }
 
-                // Play Button
-                androidx.compose.material3.FilledIconButton(
-                    onClick = { 
-                        if (card.previewSongs.isNotEmpty()) {
-                            viewModel.playLytrixPlaylistWithAd(card.previewSongs, 0, context)
-                            Toast.makeText(context, "Playing playlist...", Toast.LENGTH_SHORT).show()
-                        } else {
-                            onClick()
+            // Preview Songs (first 3 non-hidden songs)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                visibleSongs.forEach { song ->
+                    val isThisSongActive = curPlayingSong != null && (
+                        (song.id.isNotBlank() && (
+                            curPlayingSong?.originalId == song.id ||
+                                curPlayingSong?.id.toString() == song.id ||
+                                curPlayingSong?.uriString?.contains(song.id) == true
+                            )) ||
+                            (curPlayingSong?.title.equals(song.title, ignoreCase = true) && curPlayingSong?.artist.equals(song.artist, ignoreCase = true))
+                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .combinedClickable(
+                                onClick = { onSongClick(song) },
+                                onLongClick = { onSongLongClick(song) }
+                            )
+                            .padding(vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp))) {
+                            coil.compose.AsyncImage(
+                                model = song.thumbnailUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            if (isThisSongActive) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    LytrixEqualizerWaves(
+                                        isPlaying = isCurPlaying,
+                                        barColor = MaterialTheme.colorScheme.primary,
+                                        maxHeight = 16.dp,
+                                        barWidth = 3.dp,
+                                        spacing = 2.dp
+                                    )
+                                }
+                            }
                         }
-                    },
-                    modifier = Modifier.size(56.dp),
-                    colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary)
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = MaterialTheme.colorScheme.onPrimary)
-                }
-                // Shuffle Button
-                androidx.compose.material3.FilledTonalIconButton(
-                    onClick = {
-                        if (card.previewSongs.isNotEmpty()) {
-                            viewModel.playLytrixPlaylistWithAd(card.previewSongs.shuffled(), 0, context)
-                            Toast.makeText(context, "Shuffling playlist...", Toast.LENGTH_SHORT).show()
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = song.title,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subtitleText = if (song.playCount.isNotBlank()) "${song.artist} • ${song.playCount}" else song.artist
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (song.explicit) {
+                                    LytrixExplicitBadge(tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(
+                                    text = subtitleText,
+                                    fontSize = 12.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                    },
-                    modifier = Modifier.size(56.dp),
-                    colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
-                ) {
-                    Icon(Icons.Default.Shuffle, contentDescription = "Shuffle", tint = MaterialTheme.colorScheme.onSurface)
-                }
-                // More Button
-                androidx.compose.material3.FilledTonalIconButton(
-                    onClick = onLongClick,
-                    modifier = Modifier.size(56.dp),
-                    colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color(0xFF2A2A2A))
-                ) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "More", tint = Color.White)
+                        IconButton(
+                            onClick = { onSongLongClick(song) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

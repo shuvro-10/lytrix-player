@@ -74,6 +74,9 @@ fun PrivacySettingsScreen(
     val crashReportingEnabled by privacyManager.crashReportingEnabled.collectAsState(
         initial = PrivacyPreferencesManager.isCrashReportingEnabled(context),
     )
+    val queueYtmHistoryOffline by privacyManager.queueYouTubeHistoryWhenOffline.collectAsState(
+        initial = PrivacyPreferencesManager.isQueueYtmHistoryOffline(context),
+    )
     var showLocalVideoHistory by remember {
         mutableStateOf(appPrefs.getBoolean("show_video_history", true))
     }
@@ -227,6 +230,15 @@ fun PrivacySettingsScreen(
                     checked = pauseOnlineListenHistory,
                     onCheckedChange = { checked ->
                         scope.launch { privacyManager.setPauseListenHistory(checked) }
+                    },
+                ),
+                privacySwitchItem(
+                    title = "Queue YouTube history when offline",
+                    description = "Save YouTube Music plays while offline and sync them when reconnected",
+                    icon = TablerIcons.History,
+                    checked = queueYtmHistoryOffline,
+                    onCheckedChange = { checked ->
+                        scope.launch { privacyManager.setQueueYouTubeHistoryWhenOffline(checked) }
                     },
                 ),
                 privacyActionItem(

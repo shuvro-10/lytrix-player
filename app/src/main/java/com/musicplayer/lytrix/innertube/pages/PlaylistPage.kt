@@ -64,6 +64,12 @@ internal fun MusicResponsiveListItemRenderer.toSongItem(albumColumnIndex: Int? =
         explicit = isExplicit,
         endpoint = endpoint,
         setVideoId = playlistItemData?.playlistSetVideoId ?: endpoint?.playlistSetVideoId,
+        historyFeedbackToken =
+            menu
+                ?.menuRenderer
+                ?.items
+                ?.firstNotNullOfOrNull { it.menuServiceItemRenderer?.serviceEndpoint?.feedbackEndpoint?.feedbackToken }
+                ?.takeIf(String::isNotBlank),
     )
 }
 

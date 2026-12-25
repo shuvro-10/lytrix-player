@@ -30,9 +30,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -70,6 +72,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.musicplayer.lytrix.R
+import com.musicplayer.lytrix.car.AndroidAutoSettings
+import com.musicplayer.lytrix.car.AutomotivePinnedPlaylist
+import com.musicplayer.lytrix.car.AutomotivePlaylistSource
 import com.musicplayer.lytrix.innertube.utils.parseCookieString
 import com.musicplayer.lytrix.service.SponsorBlockManager
 import com.musicplayer.lytrix.spotify.SpotifyPreferencesManager
@@ -80,14 +85,20 @@ import com.musicplayer.lytrix.ui.screens.settings.SettingsSubScreenItem
 import com.musicplayer.lytrix.ui.screens.settings.segmentedGroupShape
 import compose.icons.TablerIcons
 import compose.icons.tablericons.ArrowLeft
+import compose.icons.tablericons.ArrowUp
+import compose.icons.tablericons.ArrowDown
 import compose.icons.tablericons.Ban
 import compose.icons.tablericons.Bell
 import compose.icons.tablericons.Bolt
 import compose.icons.tablericons.BrandSpotify
 import compose.icons.tablericons.BrandYoutube
+import compose.icons.tablericons.Car
 import compose.icons.tablericons.ChevronRight
+import compose.icons.tablericons.CloudUpload
+import compose.icons.tablericons.Copy
 import compose.icons.tablericons.Cut
 import compose.icons.tablericons.Download
+import compose.icons.tablericons.Home
 import compose.icons.tablericons.Key
 import compose.icons.tablericons.Language
 import compose.icons.tablericons.List
@@ -101,6 +112,7 @@ import compose.icons.tablericons.Search
 import compose.icons.tablericons.Settings
 import compose.icons.tablericons.Shield
 import compose.icons.tablericons.User
+import compose.icons.tablericons.Users
 import compose.icons.tablericons.Video
 import kotlinx.coroutines.launch
 
@@ -120,6 +132,7 @@ fun OnlineSettingsScreen(
     onNavigateToSpotifyLogin: () -> Unit = {},
     onNavigateToArtworkSettings: () -> Unit = {},
     onNavigateToMainSettings: (() -> Unit)? = null,
+    onSwitchChannel: () -> Unit = {},
     initialSubPage: OnlineSettingsSubPage? = null,
 ) {
     var activeSubPage by rememberSaveable(initialSubPage) { mutableStateOf(initialSubPage) }
@@ -185,6 +198,13 @@ fun OnlineSettingsScreen(
     val spotifyAvatarUrl by spotifyPrefManager.accountAvatarUrl.collectAsState(initial = "")
     val spotifyLyricsEnabled by spotifyPrefManager.lyricsEnabled.collectAsState(initial = false)
     val spotifyPlaylistsEnabled by spotifyPrefManager.playlistsEnabled.collectAsState(initial = true)
+    val spotifyHomeEnabled by spotifyPrefManager.homeEnabled.collectAsState(initial = true)
+    val spotifyLikesPushEnabled by spotifyPrefManager.likesPushEnabled.collectAsState(initial = false)
+    val spotifyLikesPullEnabled by spotifyPrefManager.likesPullEnabled.collectAsState(initial = false)
+    val spotifyLikesToYtEnabled by spotifyPrefManager.likesToYtEnabled.collectAsState(initial = true)
+    val spotifyLastLikesSyncAt by spotifyPrefManager.lastLikesSyncAt.collectAsState(initial = 0L)
+    val spotifyRowOrder by spotifyPrefManager.exploreRowOrder.collectAsState(initial = emptyList())
+    val spotifyHiddenRows by spotifyPrefManager.exploreHiddenRows.collectAsState(initial = emptySet())
 
     val cookieState by prefManager.cookie.collectAsState(initial = "")
     val visitorDataState by prefManager.visitorData.collectAsState(initial = "")
@@ -244,6 +264,7 @@ fun OnlineSettingsScreen(
                 ytmSync = ytmSyncState,
                 onBack = handleSubPageBack,
                 onLogin = onNavigateToLogin,
+                onSwitchChannel = onSwitchChannel,
                 onEditToken = { showTokenDialog = true },
                 onLogout = { showLogoutDialog = true },
                 onUseLoginForBrowseChange = { scope.launch { prefManager.setUseLoginForBrowse(it) } },
@@ -258,11 +279,35 @@ fun OnlineSettingsScreen(
                 avatarUrl = spotifyAvatarUrl,
                 lyricsEnabled = spotifyLyricsEnabled,
                 playlistsEnabled = spotifyPlaylistsEnabled,
+                homeEnabled = spotifyHomeEnabled,
+                likesPushEnabled = spotifyLikesPushEnabled,
+                likesPullEnabled = spotifyLikesPullEnabled,
+                likesToYtEnabled = spotifyLikesToYtEnabled,
+                lastLikesSyncAt = spotifyLastLikesSyncAt,
+                rowOrder = spotifyRowOrder,
+                hiddenRows = spotifyHiddenRows,
                 onBack = handleSubPageBack,
                 onLogin = onNavigateToSpotifyLogin,
                 onDisconnect = { showSpotifyLogoutDialog = true },
                 onLyricsChange = { scope.launch { spotifyPrefManager.setLyricsEnabled(it) } },
                 onPlaylistsChange = { scope.launch { spotifyPrefManager.setPlaylistsEnabled(it) } },
+                onHomeChange = { scope.launch { spotifyPrefManager.setHomeEnabled(it) } },
+                onLikesPushChange = { scope.launch { spotifyPrefManager.setLikesPushEnabled(it) } },
+                onLikesPullChange = { enabled ->
+                    scope.launch {
+                        spotifyPrefManager.setLikesPullEnabled(enabled)
+                        if (enabled) com.musicplayer.lytrix.spotify.SpotifyRepository.syncLikesTwoWay(context)
+                    }
+                },
+                onLikesToYtChange = { enabled ->
+                    scope.launch {
+                        spotifyPrefManager.setLikesToYtEnabled(enabled)
+                        if (enabled) com.musicplayer.lytrix.spotify.SpotifyRepository.syncLikesTwoWay(context)
+                    }
+                },
+                onRowPrefsChange = { order, hidden ->
+                    scope.launch { spotifyPrefManager.setExploreRowPrefs(order, hidden) }
+                },
             )
         }
 
@@ -637,6 +682,11 @@ fun OnlineSettingsScreen(
                 Button(
                     onClick = {
                         scope.launch {
+                            val oldAccountKey = prefManager.currentAccountKey()
+                            com.musicplayer.lytrix.sync.YoutubeSyncManager.clearYtmSyncData(
+                                context = context,
+                                clearQueuesForAccount = oldAccountKey,
+                            )
                             prefManager.clearAuthData()
                             com.musicplayer.lytrix.innertube.YouTube.authState =
                                 com.musicplayer.lytrix.innertube.PlaybackAuthState.EMPTY
@@ -871,12 +921,107 @@ private fun YouTubeAccountSubPage(
     ytmSync: Boolean,
     onBack: () -> Unit,
     onLogin: () -> Unit,
+    onSwitchChannel: () -> Unit,
     onEditToken: () -> Unit,
     onLogout: () -> Unit,
     onUseLoginForBrowseChange: (Boolean) -> Unit,
     onYtmSyncChange: (Boolean) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isSyncing by com.musicplayer.lytrix.sync.YoutubeSyncManager.isSyncing.collectAsState()
+    val syncVersion by com.musicplayer.lytrix.sync.YoutubeSyncManager.syncVersion.collectAsState()
+    val lastSyncedAtMs by com.musicplayer.lytrix.sync.YtmSyncState.lastSyncedAtMs.collectAsState()
+    val preLoginSummary = remember(syncVersion, isLoggedIn) {
+        if (isLoggedIn) com.musicplayer.lytrix.sync.YtmPreLoginMigration.summarize(context)
+        else com.musicplayer.lytrix.sync.PreLoginUnsyncedSummary()
+    }
+    var showPreLoginDialog by remember { mutableStateOf(false) }
+    var isMigratingPreLogin by remember { mutableStateOf(false) }
+    var migrationProgress by remember { mutableStateOf(0 to 0) }
+
+    val syncStatusLabel = remember(isSyncing, lastSyncedAtMs) {
+        when {
+            isSyncing -> "Syncing your YouTube Music library..."
+            lastSyncedAtMs > 0L -> {
+                val minsAgo = ((System.currentTimeMillis() - lastSyncedAtMs) / 60_000L).coerceAtLeast(0L)
+                when {
+                    minsAgo < 1L -> "Last synced just now"
+                    minsAgo < 60L -> "Last synced ${minsAgo}m ago"
+                    else -> "Last synced ${minsAgo / 60L}h ago"
+                }
+            }
+            else -> "Tap to refresh liked songs, playlists & artists"
+        }
+    }
+
+    if (showPreLoginDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isMigratingPreLogin) showPreLoginDialog = false },
+            title = { Text("Sync pre-login saves", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Upload items saved before signing in (${preLoginSummary.describe()}) to your connected YouTube Music account?\n\n" +
+                            "Important: Once uploaded, these items belong to your YouTube Music account and will no longer be saved in Lytrix Cloud/JSON Backup. If you log out of YouTube later, they stay on YouTube and won't stay cached on this device.\n\n" +
+                            (if (!ytmSync) "Uploading will also turn Auto-sync back on.\n\n" else "") +
+                            "Custom mixed playlists and JioSaavn items stay untouched on this device and in Cloud Backup.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (isMigratingPreLogin) {
+                        val (done, total) = migrationProgress
+                        if (total > 0) {
+                            LinearProgressIndicator(
+                                progress = { (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                "Uploaded $done of $total...",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.onSurfaceVariant,
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isMigratingPreLogin && preLoginSummary.totalCount > 0,
+                    onClick = {
+                        isMigratingPreLogin = true
+                        migrationProgress = 0 to preLoginSummary.totalCount
+                        scope.launch {
+                            val result = com.musicplayer.lytrix.sync.YtmPreLoginMigration.pushPreLoginItemsToYouTube(
+                                context = context,
+                                onProgress = { done, total -> migrationProgress = done to total },
+                            )
+                            isMigratingPreLogin = false
+                            showPreLoginDialog = false
+                            val msg = when {
+                                result.abortedBySessionExpiry -> "Session expired after syncing ${result.syncedTotal} items"
+                                result.abortedByTransportError -> "Network interrupted after syncing ${result.syncedTotal} items"
+                                result.failedCount > 0 -> "Synced ${result.syncedTotal} items (${result.failedCount} skipped)"
+                                else -> "Synced ${result.syncedTotal} pre-login items to YouTube Music"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                ) {
+                    Text(if (isMigratingPreLogin) "Syncing..." else "Upload Now")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !isMigratingPreLogin, onClick = { showPreLoginDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+            shape = RoundedCornerShape(20.dp),
+        )
+    }
+
     SettingsSubScreen(title = "YouTube Account", onNavigateBack = onBack) {
         if (isLoggedIn) {
             Surface(
@@ -927,9 +1072,17 @@ private fun YouTubeAccountSubPage(
                     }
                 }
             }
-            SettingsSubScreenGroup(
-                title = "Session & sync",
-                items = listOf(
+            val sessionItems = buildList {
+                add(
+                    SettingsSubScreenItem(
+                        title = "Switch YouTube channel",
+                        description = "Switch between linked YouTube & brand channels",
+                        icon = TablerIcons.Users,
+                        trailingContent = { Icon(TablerIcons.ChevronRight, null, modifier = Modifier.size(18.dp)) },
+                        onClick = onSwitchChannel,
+                    ),
+                )
+                add(
                     SettingsSubScreenItem(
                         title = "View / Edit Token",
                         description = "Inspect or manually update InnerTube session cookies",
@@ -937,6 +1090,8 @@ private fun YouTubeAccountSubPage(
                         trailingContent = { Icon(TablerIcons.ChevronRight, null, modifier = Modifier.size(18.dp)) },
                         onClick = onEditToken,
                     ),
+                )
+                add(
                     SettingsSubScreenItem(
                         title = "More content",
                         description = "Use your signed-in account when browsing feeds",
@@ -947,9 +1102,11 @@ private fun YouTubeAccountSubPage(
                         },
                         onClick = { onUseLoginForBrowseChange(!useLoginForBrowse) },
                     ),
+                )
+                add(
                     SettingsSubScreenItem(
                         title = "Auto-sync with account",
-                        description = "Keep liked songs and playlists synced with YouTube Music",
+                        description = "Pause to stop syncing without removing items already in your library",
                         icon = TablerIcons.Refresh,
                         checked = ytmSync,
                         trailingContent = {
@@ -957,7 +1114,50 @@ private fun YouTubeAccountSubPage(
                         },
                         onClick = { onYtmSyncChange(!ytmSync) },
                     ),
-                ),
+                )
+                add(
+                    SettingsSubScreenItem(
+                        title = "Sync now",
+                        description = if (!ytmSync) "Auto-sync is paused — turn it on above to sync" else syncStatusLabel,
+                        icon = TablerIcons.CloudUpload,
+                        trailingContent = {
+                            if (isSyncing) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(TablerIcons.ChevronRight, null, modifier = Modifier.size(18.dp))
+                            }
+                        },
+                        onClick = {
+                            if (!ytmSync) {
+                                Toast.makeText(context, "Turn on Auto-sync first to sync with YouTube Music", Toast.LENGTH_SHORT).show()
+                            } else if (!isSyncing) {
+                                scope.launch {
+                                    val ok = com.musicplayer.lytrix.sync.YoutubeSyncManager.syncAll(context, force = true)
+                                    Toast.makeText(
+                                        context,
+                                        if (ok) "YouTube Music synced" else "Sync could not complete",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        },
+                    ),
+                )
+                if (preLoginSummary.totalCount > 0) {
+                    add(
+                        SettingsSubScreenItem(
+                            title = "Upload pre-login saves to YouTube",
+                            description = "${preLoginSummary.describe()} waiting to sync",
+                            icon = TablerIcons.ArrowUp,
+                            trailingContent = { Icon(TablerIcons.ChevronRight, null, modifier = Modifier.size(18.dp)) },
+                            onClick = { showPreLoginDialog = true },
+                        ),
+                    )
+                }
+            }
+            SettingsSubScreenGroup(
+                title = "Session & sync",
+                items = sessionItems,
             )
         } else {
             SettingsSubScreenGroup(
@@ -990,14 +1190,40 @@ private fun SpotifySubPage(
     avatarUrl: String,
     lyricsEnabled: Boolean,
     playlistsEnabled: Boolean,
+    homeEnabled: Boolean,
+    likesPushEnabled: Boolean,
+    likesPullEnabled: Boolean,
+    likesToYtEnabled: Boolean,
+    lastLikesSyncAt: Long,
+    rowOrder: List<String>,
+    hiddenRows: Set<String>,
     onBack: () -> Unit,
     onLogin: () -> Unit,
     onDisconnect: () -> Unit,
     onLyricsChange: (Boolean) -> Unit,
     onPlaylistsChange: (Boolean) -> Unit,
+    onHomeChange: (Boolean) -> Unit,
+    onLikesPushChange: (Boolean) -> Unit,
+    onLikesPullChange: (Boolean) -> Unit,
+    onLikesToYtChange: (Boolean) -> Unit,
+    onRowPrefsChange: (List<String>, Set<String>) -> Unit,
 ) {
+    val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val spotifyGreen = Color(0xFF1DB954)
+    val syncScope = rememberCoroutineScope()
+    var isSyncingNow by remember { mutableStateOf(false) }
+    var showAutoOrderDialog by remember { mutableStateOf(false) }
+    var showRowsOrderDialog by remember { mutableStateOf(false) }
+    val lastSyncFormatted = remember(lastLikesSyncAt) {
+        if (lastLikesSyncAt > 0L) {
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(lastLikesSyncAt))
+        } else {
+            "Never synced"
+        }
+    }
+
     SettingsSubScreen(title = "Spotify Integration", onNavigateBack = onBack) {
         if (isLoggedIn) {
             Surface(
@@ -1063,13 +1289,114 @@ private fun SpotifySubPage(
                     ),
                     SettingsSubScreenItem(
                         title = "Show Spotify in Library",
-                        description = "Display Spotify playlists & liked songs in Discover tab",
+                        description = "Display Spotify playlists, albums, artists & liked songs in Discover",
                         icon = TablerIcons.Playlist,
                         checked = playlistsEnabled,
                         trailingContent = {
                             ExpressiveSwitch(checked = playlistsEnabled, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
                         },
                         onClick = { onPlaylistsChange(!playlistsEnabled) },
+                    ),
+                    SettingsSubScreenItem(
+                        title = "Show Spotify on Explore",
+                        description = "Display personalized Spotify shelves inside the Explore Spotify tab",
+                        icon = TablerIcons.Home,
+                        checked = homeEnabled,
+                        trailingContent = {
+                            ExpressiveSwitch(checked = homeEnabled, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
+                        },
+                        onClick = { onHomeChange(!homeEnabled) },
+                    ),
+                    SettingsSubScreenItem(
+                        title = "Order of the Spotify rows",
+                        description = "Reorder Explore Spotify rows and hide rows you do not want",
+                        icon = TablerIcons.List,
+                        trailingContent = { Icon(TablerIcons.ChevronRight, null, modifier = Modifier.size(18.dp)) },
+                        onClick = { showRowsOrderDialog = true },
+                    ),
+                    SettingsSubScreenItem(
+                        title = "Order of Spotify in Android Auto",
+                        description = "Pin & reorder Spotify playlists inside the car media browser",
+                        icon = TablerIcons.Car,
+                        trailingContent = { Icon(TablerIcons.ChevronRight, null, modifier = Modifier.size(18.dp)) },
+                        onClick = { showAutoOrderDialog = true },
+                    ),
+                ),
+            )
+            SettingsSubScreenGroup(
+                title = "Liked songs",
+                items = listOf(
+                    SettingsSubScreenItem(
+                        title = "Like on Spotify too",
+                        description = "A song you like or un-like in Lytrix is saved to or removed from Spotify Liked Songs",
+                        icon = com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.FavoriteBorder,
+                        checked = likesPushEnabled,
+                        trailingContent = {
+                            ExpressiveSwitch(checked = likesPushEnabled, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
+                        },
+                        onClick = { onLikesPushChange(!likesPushEnabled) },
+                    ),
+                    SettingsSubScreenItem(
+                        title = "Bring in Spotify likes",
+                        description = "Import songs from your Spotify Liked Songs into Lytrix favorites",
+                        icon = TablerIcons.Download,
+                        checked = likesPullEnabled,
+                        trailingContent = {
+                            ExpressiveSwitch(checked = likesPullEnabled, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
+                        },
+                        onClick = { onLikesPullChange(!likesPullEnabled) },
+                    ),
+                    SettingsSubScreenItem(
+                        title = "Send likes to YouTube Music",
+                        description = "Mirror Spotify likes to your signed-in YouTube Music account (requires YT sign-in)",
+                        icon = TablerIcons.BrandYoutube,
+                        checked = likesToYtEnabled,
+                        trailingContent = {
+                            ExpressiveSwitch(checked = likesToYtEnabled, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
+                        },
+                        onClick = { onLikesToYtChange(!likesToYtEnabled) },
+                    ),
+                    SettingsSubScreenItem(
+                        title = if (isSyncingNow) "Syncing Spotify..." else "Sync now",
+                        description = "Last sync $lastSyncFormatted",
+                        icon = TablerIcons.Refresh,
+                        trailingContent = { Icon(TablerIcons.ChevronRight, null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            if (!isSyncingNow) {
+                                isSyncingNow = true
+                                syncScope.launch {
+                                    com.musicplayer.lytrix.spotify.SpotifyRepository.syncAll(context)
+                                    val imported = com.musicplayer.lytrix.spotify.SpotifyRepository.syncLikesTwoWay(context)
+                                    val likedCount = com.musicplayer.lytrix.spotify.SpotifyRepository.getCachedLikedSongs(context).size
+                                    isSyncingNow = false
+                                    val ytNotice = if (likesToYtEnabled && com.musicplayer.lytrix.innertube.YouTube.cookie == null) {
+                                        " • Sign in to YT Music to mirror likes"
+                                    } else {
+                                        ""
+                                    }
+                                    Toast.makeText(
+                                        context,
+                                        if (imported > 0) "Synced $likedCount liked (+$imported imported)$ytNotice" else "Synced Spotify ($likedCount liked tracks)$ytNotice",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        },
+                    ),
+                    SettingsSubScreenItem(
+                        title = "Copy a report of the liked songs order",
+                        description = "For diagnostics on liked songs order & sync status (no song titles)",
+                        icon = TablerIcons.Copy,
+                        trailingContent = { Icon(TablerIcons.ChevronRight, null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            val report = com.musicplayer.lytrix.spotify.SpotifyRepository.buildLikedOrderDiagnosticReport(
+                                context,
+                                com.musicplayer.lytrix.BuildConfig.VERSION_NAME,
+                            )
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Spotify Order Report", report))
+                            Toast.makeText(context, "Order report copied", Toast.LENGTH_SHORT).show()
+                        },
                     ),
                 ),
             )
@@ -1088,6 +1415,212 @@ private fun SpotifySubPage(
                 ),
             )
         }
+    }
+
+    if (showRowsOrderDialog) {
+        val knownRows = remember { com.musicplayer.lytrix.spotify.SpotifyRepository.getKnownExploreRowNames(context) }
+        var draftOrder by remember(knownRows, rowOrder) {
+            val baseIds = knownRows.map { it.first }
+            val merged = rowOrder.filter { it in baseIds } + baseIds.filterNot { it in rowOrder }
+            mutableStateOf(merged)
+        }
+        var draftHidden by remember(hiddenRows) { mutableStateOf(hiddenRows) }
+        val titleById = remember(knownRows) { knownRows.associate { it.first to it.second } }
+
+        AlertDialog(
+            onDismissRequest = { showRowsOrderDialog = false },
+            title = { Text("Order of the Spotify rows", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Move Spotify rows into the order you want, and turn off the ones you do not want to see.",
+                        fontSize = 12.5.sp,
+                        color = cs.onSurfaceVariant,
+                    )
+                    if (knownRows.isEmpty()) {
+                        Text(
+                            text = "Open Discover → Explore → Spotify once to load your Spotify rows.",
+                            fontSize = 13.sp,
+                            color = cs.onSurfaceVariant,
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().height(280.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            items(draftOrder.size, key = { idx -> draftOrder[idx] }) { idx ->
+                                val rowId = draftOrder[idx]
+                                val rowTitle = titleById[rowId] ?: rowId
+                                val isVisible = rowId !in draftHidden && rowTitle !in draftHidden
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = rowTitle,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontSize = 14.sp,
+                                    )
+                                    Switch(
+                                        checked = isVisible,
+                                        onCheckedChange = { checked ->
+                                            draftHidden = if (checked) {
+                                                draftHidden - rowId - rowTitle
+                                            } else {
+                                                draftHidden + rowId
+                                            }
+                                        },
+                                    )
+                                    IconButton(
+                                        enabled = idx > 0,
+                                        onClick = {
+                                            val list = draftOrder.toMutableList()
+                                            val item = list.removeAt(idx)
+                                            list.add(idx - 1, item)
+                                            draftOrder = list
+                                        },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(TablerIcons.ArrowUp, contentDescription = "Move up", modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        enabled = idx < draftOrder.lastIndex,
+                                        onClick = {
+                                            val list = draftOrder.toMutableList()
+                                            val item = list.removeAt(idx)
+                                            list.add(idx + 1, item)
+                                            draftOrder = list
+                                        },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(TablerIcons.ArrowDown, contentDescription = "Move down", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        onRowPrefsChange(emptyList(), emptySet())
+                        showRowsOrderDialog = false
+                    },
+                ) { Text("Reset") }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRowPrefsChange(draftOrder, draftHidden)
+                        showRowsOrderDialog = false
+                    },
+                ) { Text("Done") }
+            },
+        )
+    }
+
+    if (showAutoOrderDialog) {
+        val autoConfig by AndroidAutoSettings.configFlow.collectAsState()
+        val plMeta = remember { context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE) }
+        val srcPrefs = remember { context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE) }
+        val spotifyPlaylists = remember {
+            plMeta.getStringSet("names", emptySet()).orEmpty()
+                .filter { srcPrefs.getString(it, "")?.equals("Spotify", ignoreCase = true) == true }
+                .sortedBy { it.lowercase() }
+        }
+        val pinnedSpotify = remember(autoConfig) {
+            autoConfig.pinnedPlaylists.filter { it.source == AutomotivePlaylistSource.ONLINE_SAVED }
+        }
+        AlertDialog(
+            onDismissRequest = { showAutoOrderDialog = false },
+            title = { Text("Spotify Order in Android Auto", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Pin and reorder Spotify playlists shown in your car's Pinned Playlists folder.",
+                        fontSize = 12.5.sp,
+                        color = cs.onSurfaceVariant,
+                    )
+                    if (spotifyPlaylists.isEmpty()) {
+                        Text("Sync Spotify playlists in Discover Library first.", fontSize = 13.sp, color = cs.onSurfaceVariant)
+                    } else {
+                        val orderedNames = remember(spotifyPlaylists, pinnedSpotify) {
+                            val pinnedIds = pinnedSpotify.map { it.id }
+                            pinnedIds.filter { it in spotifyPlaylists } + spotifyPlaylists.filterNot { it in pinnedIds }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            orderedNames.take(12).forEach { plName ->
+                                val isPinned = pinnedSpotify.any { it.id == plName }
+                                val pinIdx = pinnedSpotify.indexOfFirst { it.id == plName }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = isPinned,
+                                        onCheckedChange = {
+                                            AndroidAutoSettings.togglePinnedPlaylist(
+                                                context,
+                                                AutomotivePinnedPlaylist(AutomotivePlaylistSource.ONLINE_SAVED, plName),
+                                            )
+                                        },
+                                    )
+                                    Text(
+                                        text = plName,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontSize = 13.5.sp,
+                                    )
+                                    if (isPinned) {
+                                        IconButton(
+                                            enabled = pinIdx > 0,
+                                            onClick = {
+                                                val allPins = autoConfig.pinnedPlaylists.toMutableList()
+                                                val globalIdx = allPins.indexOfFirst {
+                                                    it.source == AutomotivePlaylistSource.ONLINE_SAVED && it.id == plName
+                                                }
+                                                if (globalIdx > 0) {
+                                                    val item = allPins.removeAt(globalIdx)
+                                                    allPins.add(globalIdx - 1, item)
+                                                    AndroidAutoSettings.setPinnedPlaylists(context, allPins)
+                                                }
+                                            },
+                                            modifier = Modifier.size(30.dp),
+                                        ) {
+                                            Icon(TablerIcons.ArrowUp, contentDescription = "Move up", modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(
+                                            enabled = pinIdx >= 0 && pinIdx < pinnedSpotify.lastIndex,
+                                            onClick = {
+                                                val allPins = autoConfig.pinnedPlaylists.toMutableList()
+                                                val globalIdx = allPins.indexOfFirst {
+                                                    it.source == AutomotivePlaylistSource.ONLINE_SAVED && it.id == plName
+                                                }
+                                                if (globalIdx >= 0 && globalIdx < allPins.lastIndex) {
+                                                    val item = allPins.removeAt(globalIdx)
+                                                    allPins.add(globalIdx + 1, item)
+                                                    AndroidAutoSettings.setPinnedPlaylists(context, allPins)
+                                                }
+                                            },
+                                            modifier = Modifier.size(30.dp),
+                                        ) {
+                                            Icon(TablerIcons.ArrowDown, contentDescription = "Move down", modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAutoOrderDialog = false }) { Text("Done") }
+            },
+        )
     }
 }
 

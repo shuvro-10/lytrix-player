@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -43,6 +44,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Explicit
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -52,9 +54,11 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,6 +70,7 @@ import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
 import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,12 +79,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -335,6 +342,12 @@ fun MetroHomeShelfRenderer(
     val headerLabel = section.subtitle ?: if (section.title.startsWith("Similar to ", ignoreCase = true)) "Similar to" else null
     val isArtistHeader = !section.artistId.isNullOrBlank() || isSimilar
 
+    val isDailyDiscover = section.title.contains("daily discover", ignoreCase = true)
+    val isMixPreviewSection = !isDailyDiscover &&
+        (section.title.contains("mixed for you", ignoreCase = true) ||
+            section.title.contains("featured playlists", ignoreCase = true)) &&
+        section.tracks.any { it.itemType.equals("Playlist", true) || it.artist.startsWith("Playlist", ignoreCase = true) }
+
     val openDetail: () -> Unit = {
         onOpenSectionDetail(
             MetroSectionNavPayload(
@@ -364,6 +377,18 @@ fun MetroHomeShelfRenderer(
         Spacer(Modifier.height(10.dp))
 
         when {
+            isDailyDiscover -> MetroDailyDiscoverCarousel(
+                tracks = section.tracks,
+                onTrackClick = { track, idx -> onTrackClick(track, section.tracks, idx) },
+                onTrackLongClick = onTrackLongClick,
+            )
+            isMixPreviewSection -> MetroLazyPlaylistPreviewCarousel(
+                tracks = section.tracks,
+                viewModel = viewModel,
+                context = context,
+                onPlaylistClick = { track, idx -> onTrackClick(track, section.tracks, idx) },
+                onPlaylistLongClick = onTrackLongClick,
+            )
             isVideo -> MetroVideoMultiBrowseCarousel(
                 tracks = section.tracks,
                 onTrackClick = { track, idx -> onTrackClick(track, section.tracks, idx) },
@@ -379,6 +404,454 @@ fun MetroHomeShelfRenderer(
                 onTrackClick = { track, idx -> onTrackClick(track, section.tracks, idx) },
                 onTrackLongClick = onTrackLongClick,
             )
+        }
+    }
+}
+
+private fun upgradeDailyDiscoverThumb(url: String): String {
+    return url
+        .replace("w226-h226", "w544-h544")
+        .replace("w320-h320", "w544-h544")
+        .replace("=s226", "=s544")
+        .replace("=w120-h120", "=w544-h544")
+}
+
+@Composable
+private fun MetroDailyDiscoverCarousel(
+    tracks: List<PlayerViewModel.YtMusicTrack>,
+    onTrackClick: (PlayerViewModel.YtMusicTrack, Int) -> Unit,
+    onTrackLongClick: (PlayerViewModel.YtMusicTrack) -> Unit,
+) {
+    val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    val cardSize = (screenWidth * 0.84f).coerceIn(280.dp, 344.dp)
+
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        itemsIndexed(tracks, key = { idx, t -> "dd_${t.id}_$idx" }) { idx, item ->
+            val isPlaylistLike = item.itemType.equals("Playlist", true) ||
+                item.itemType.equals("Album", true) ||
+                item.artist.startsWith("Playlist", ignoreCase = true) ||
+                item.artist.startsWith("Mix", ignoreCase = true)
+            val cleanSubtitle = item.artist
+                .removePrefix("Playlist • ")
+                .removePrefix("Playlist · ")
+                .removePrefix("Album • ")
+                .removePrefix("Album · ")
+                .trim()
+            val bottomReason = item.playCount.trim().takeIf { reason ->
+                reason.isNotBlank() && (
+                    reason.contains("because", ignoreCase = true) ||
+                        reason.contains("liked", ignoreCase = true) ||
+                        reason.contains("played", ignoreCase = true) ||
+                        reason.contains("listened", ignoreCase = true)
+                    )
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(cardSize)
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .combinedClickable(
+                        onClick = { onTrackClick(item, idx) },
+                        onLongClick = { onTrackLongClick(item) },
+                    ),
+            ) {
+                AsyncImage(
+                    model = upgradeDailyDiscoverThumb(item.thumbnailUrl),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // Top scrim for crisp readable title + artists/subtitle overlay
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxSize(0.46f)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.72f),
+                                    Color.Black.copy(alpha = 0.34f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                        ),
+                )
+                if (bottomReason != null && !isPlaylistLike) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxSize(0.30f)
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.72f),
+                                    ),
+                                ),
+                            ),
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = item.title,
+                            color = Color.White,
+                            fontSize = if (isPlaylistLike) 19.sp else 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (isPlaylistLike) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                    if (cleanSubtitle.isNotBlank()) {
+                        Text(
+                            text = cleanSubtitle,
+                            color = Color.White.copy(alpha = 0.86f),
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (bottomReason != null && !isPlaylistLike) {
+                    Text(
+                        text = bottomReason,
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 13.sp,
+                        fontStyle = FontStyle.Italic,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetroLazyPlaylistPreviewCarousel(
+    tracks: List<PlayerViewModel.YtMusicTrack>,
+    viewModel: PlayerViewModel,
+    context: Context,
+    onPlaylistClick: (PlayerViewModel.YtMusicTrack, Int) -> Unit,
+    onPlaylistLongClick: (PlayerViewModel.YtMusicTrack) -> Unit,
+) {
+    val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    val cardWidth = (screenWidth * 0.87f).coerceIn(300.dp, 380.dp)
+    val notInterestedSongIds by viewModel.notInterestedSongIds.collectAsState()
+    val curPlayingSong by viewModel.currentSong.collectAsState()
+    val isCurPlaying by viewModel.isPlaying.collectAsState()
+
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        itemsIndexed(tracks, key = { idx, t -> "mixprev_${t.id}_$idx" }) { idx, playlist ->
+            var previewSongs by remember(playlist.id) { mutableStateOf<List<PlayerViewModel.YtMusicTrack>>(emptyList()) }
+            var loaded by remember(playlist.id) { mutableStateOf(false) }
+
+            LaunchedEffect(playlist.id) {
+                if (!loaded) {
+                    previewSongs = viewModel.getOrFetchPlaylistPreviewTracks(playlist.id)
+                    loaded = true
+                }
+            }
+
+            val visibleSongs = remember(previewSongs, notInterestedSongIds) {
+                previewSongs.filterNot { notInterestedSongIds.contains(it.id) }.take(3)
+            }
+
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.width(cardWidth),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(
+                                onClick = { onPlaylistClick(playlist, idx) },
+                                onLongClick = { onPlaylistLongClick(playlist) },
+                            ),
+                    ) {
+                        AsyncImage(
+                            model = playlist.thumbnailUrl.replace("w226-h226", "w320-h320"),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(92.dp)
+                                .clip(RoundedCornerShape(14.dp)),
+                        )
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = playlist.title,
+                                    fontSize = 16.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onPlaylistLongClick(playlist) },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "More",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            if (playlist.artist.isNotBlank()) {
+                                Text(
+                                    text = playlist.artist,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        if (previewSongs.isNotEmpty()) {
+                                            viewModel.playLytrixPlaylistWithAd(previewSongs, 0, context)
+                                        } else {
+                                            onPlaylistClick(playlist, idx)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(100.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.height(36.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Play",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = "Play",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        if (previewSongs.isNotEmpty()) {
+                                            viewModel.playLytrixPlaylistWithAd(previewSongs.shuffled(), 0, context)
+                                        } else {
+                                            onPlaylistClick(playlist, idx)
+                                        }
+                                    },
+                                    modifier = Modifier.size(36.dp),
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Shuffle,
+                                        contentDescription = "Shuffle",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (!loaded) {
+                            repeat(3) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.68f)
+                                                .height(12.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.45f)
+                                                .height(10.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)),
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (visibleSongs.isEmpty()) {
+                            Text(
+                                text = "Tap to open playlist",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onPlaylistClick(playlist, idx) }
+                                    .padding(vertical = 12.dp),
+                            )
+                        } else {
+                            visibleSongs.forEachIndexed { sIdx, song ->
+                                val isThisSongActive = curPlayingSong != null && (
+                                    (song.id.isNotBlank() && (
+                                        curPlayingSong?.originalId == song.id ||
+                                            curPlayingSong?.id.toString() == song.id ||
+                                            curPlayingSong?.uriString?.contains(song.id) == true
+                                        )) ||
+                                        (curPlayingSong?.title.equals(song.title, ignoreCase = true) && curPlayingSong?.artist.equals(song.artist, ignoreCase = true))
+                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .combinedClickable(
+                                            onClick = { viewModel.playLytrixPlaylistWithAd(previewSongs, sIdx, context) },
+                                            onLongClick = { onPlaylistLongClick(song) },
+                                        )
+                                        .padding(vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(RoundedCornerShape(10.dp)),
+                                    ) {
+                                        AsyncImage(
+                                            model = song.thumbnailUrl,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                        if (isThisSongActive) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color.Black.copy(alpha = 0.55f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                LytrixEqualizerWaves(
+                                                    isPlaying = isCurPlaying,
+                                                    barColor = MaterialTheme.colorScheme.primary,
+                                                    maxHeight = 16.dp,
+                                                    barWidth = 3.dp,
+                                                    spacing = 2.dp,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = song.title,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val subtitleText = if (song.playCount.isNotBlank()) "${song.artist} • ${song.playCount}" else song.artist
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (song.explicit) {
+                                                LytrixExplicitBadge(tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Text(
+                                                text = subtitleText,
+                                                fontSize = 12.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onPlaylistLongClick(song) },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "More",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -459,16 +932,26 @@ fun MetroYtMultiBrowseCarousel(
                     textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (item.artist.isNotBlank() && !isArtist) {
-                    Text(
-                        text = item.artist,
-                        style = subtitleStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
+                if ((item.artist.isNotBlank() && !isArtist) || item.explicit) {
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (item.explicit) {
+                            LytrixExplicitBadge(tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (item.artist.isNotBlank() && !isArtist) {
+                            Text(
+                                text = item.artist,
+                                style = subtitleStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
             }
@@ -565,17 +1048,36 @@ fun MetroVideoMultiBrowseCarousel(
 }
 
 @Composable
+fun LytrixExplicitBadge(
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    Icon(
+        imageVector = Icons.Rounded.Explicit,
+        contentDescription = "Explicit",
+        tint = tint,
+        modifier = modifier
+            .padding(end = 3.dp)
+            .size(14.dp),
+    )
+}
+
+@Composable
 fun MetroSuffixedSubtitle(
     primaryText: String,
     suffixText: String,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    explicit: Boolean = false,
 ) {
     val style = MaterialTheme.typography.bodySmall
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (explicit) {
+            LytrixExplicitBadge(tint = color)
+        }
         if (primaryText.isNotBlank()) {
             Text(
                 text = primaryText,
@@ -679,6 +1181,7 @@ private fun MetroSongGridPager(
                                 MetroSuffixedSubtitle(
                                     primaryText = track.artist,
                                     suffixText = track.playCount,
+                                    explicit = track.explicit,
                                 )
                             }
                             IconButton(
@@ -1028,6 +1531,7 @@ fun MetroSectionDetailOverlay(
                                 MetroSuffixedSubtitle(
                                     primaryText = track.artist,
                                     suffixText = track.playCount,
+                                    explicit = track.explicit,
                                 )
                             }
                             IconButton(onClick = { onTrackLongClick(track) }) {
@@ -1094,14 +1598,25 @@ fun MetroSectionDetailOverlay(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (item.artist.isNotBlank()) {
-                                Text(
-                                    text = item.artist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            if (item.artist.isNotBlank() || item.explicit) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (item.explicit) {
+                                        LytrixExplicitBadge(tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (item.artist.isNotBlank()) {
+                                        Text(
+                                            text = item.artist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

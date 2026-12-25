@@ -886,14 +886,11 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                             if (!isRadio) {
                                 isPlaylistSheetOpen = false
                                 isNowPlayingExpanded = false
-                                val isAb = currentSong?.mediaType == "AUDIOBOOK" || currentSong?.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
-                                val isPod = currentSong?.mediaType == "PODCAST" || currentSong?.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
-                                val target = when {
-                                    isAb -> "AUDIOBOOK_${currentSong?.artist ?: artistName}"
-                                    isPod && (currentSong?.channelId.isNullOrBlank() || !currentSong?.channelId!!.startsWith("UC")) -> "PODCAST_${currentSong?.album.takeIf { !it.isNullOrBlank() } ?: artistName}"
-                                    !currentSong?.channelId.isNullOrBlank() -> currentSong!!.channelId!!
-                                    else -> artistName
-                                }
+                                val target = com.musicplayer.lytrix.ui.player.resolveArtistNavigationTarget(
+                                    context = context,
+                                    song = currentSong,
+                                    clickedArtist = artistName,
+                                )
                                 onNavigateToArtist(target)
                             }
                         },
@@ -1631,15 +1628,11 @@ fun NowPlayingFullScreen(
                                             if (isAppOnlineSong && song.filePath != "ONLINE_RADIO" && song.mediaType != "RADIO") {
                                                 annotatedArtistString.getStringAnnotations(tag = "ARTIST", start = offset, end = offset).firstOrNull()?.let { annotation ->
                                                     onClose()
-                                                    val clicked = annotation.item
-                                                    val isAb = song.mediaType == "AUDIOBOOK" || song.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
-                                                    val isPod = song.mediaType == "PODCAST" || song.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
-                                                    val target = when {
-                                                        isAb -> "AUDIOBOOK_$clicked"
-                                                        isPod && (song.channelId.isNullOrBlank() || !song.channelId!!.startsWith("UC")) -> "PODCAST_${song.album.takeIf { !it.isNullOrBlank() } ?: clicked}"
-                                                        !song.channelId.isNullOrBlank() -> song.channelId!!
-                                                        else -> clicked
-                                                    }
+                                                    val target = com.musicplayer.lytrix.ui.player.resolveArtistNavigationTarget(
+                                                        context = context,
+                                                        song = song,
+                                                        clickedArtist = annotation.item,
+                                                    )
                                                     onNavigateToArtist(target)
                                                 }
                                             }
@@ -1869,15 +1862,11 @@ fun NowPlayingFullScreen(
                                         if (isAppOnlineSong && song.filePath != "ONLINE_RADIO" && song.mediaType != "RADIO") {
                                             annotatedArtistStringPortrait.getStringAnnotations(tag = "ARTIST", start = offset, end = offset).firstOrNull()?.let { annotation ->
                                                 onClose()
-                                                val clicked = annotation.item
-                                                val isAb = song.mediaType == "AUDIOBOOK" || song.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
-                                                val isPod = song.mediaType == "PODCAST" || song.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
-                                                val target = when {
-                                                    isAb -> "AUDIOBOOK_$clicked"
-                                                    isPod && (song.channelId.isNullOrBlank() || !song.channelId!!.startsWith("UC")) -> "PODCAST_${song.album.takeIf { !it.isNullOrBlank() } ?: clicked}"
-                                                    !song.channelId.isNullOrBlank() -> song.channelId!!
-                                                    else -> clicked
-                                                }
+                                                val target = com.musicplayer.lytrix.ui.player.resolveArtistNavigationTarget(
+                                                    context = context,
+                                                    song = song,
+                                                    clickedArtist = annotation.item,
+                                                )
                                                 onNavigateToArtist(target)
                                             }
                                         }
@@ -2618,13 +2607,15 @@ fun UpNextQueueSheet(viewModel: com.musicplayer.lytrix.ui.PlayerViewModel, accen
         }
     }
     val isLiveRadio = playingSong?.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH
-    var selectedTab by androidx.compose.runtime.remember(isLiveRadio) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val isLocalDeviceSong = playingSong?.let { isLocalDeviceAudio(it) } == true
+    val hideRelatedTab = isLiveRadio || isLocalDeviceSong
+    var selectedTab by androidx.compose.runtime.remember(hideRelatedTab) { androidx.compose.runtime.mutableIntStateOf(0) }
     val relatedData by viewModel.nowPlayingRelatedData.collectAsState()
     val isRelatedLoading by viewModel.isNowPlayingRelatedLoading.collectAsState()
 
-    androidx.compose.runtime.LaunchedEffect(selectedTab, playingSong?.id, isLiveRadio) {
+    androidx.compose.runtime.LaunchedEffect(selectedTab, playingSong?.id, hideRelatedTab) {
         val activeSong = playingSong ?: return@LaunchedEffect
-        if (selectedTab == 1 && !isLiveRadio) {
+        if (selectedTab == 1 && !hideRelatedTab) {
             if (relatedData?.songKey != activeSong.id.toString() && !isRelatedLoading) {
                 viewModel.loadNowPlayingRecommendations(activeSong)
             }
@@ -2838,7 +2829,7 @@ fun UpNextQueueSheet(viewModel: com.musicplayer.lytrix.ui.PlayerViewModel, accen
 
             androidx.compose.foundation.layout.Spacer(modifier = androidx.compose.ui.Modifier.height(8.dp))
 
-            if (!isLiveRadio) {
+            if (!hideRelatedTab) {
                 androidx.compose.foundation.layout.Row(
                     modifier = androidx.compose.ui.Modifier
                         .fillMaxWidth()
@@ -2885,13 +2876,14 @@ fun UpNextQueueSheet(viewModel: com.musicplayer.lytrix.ui.PlayerViewModel, accen
                 androidx.compose.foundation.layout.Spacer(modifier = androidx.compose.ui.Modifier.height(8.dp))
             }
 
-            if (selectedTab == 0 || isLiveRadio) {
-                val queueItemKeys = remember(localQueue) {
+            if (selectedTab == 0 || hideRelatedTab) {
+                val isQueueLoadingMore by viewModel.isPlaylistQueueLoading.collectAsState()
+                val keyedQueue = remember(localQueue) {
                     val seen = HashMap<Long, Int>(localQueue.size)
                     localQueue.map { item ->
                         val occ = seen[item.id] ?: 0
                         seen[item.id] = occ + 1
-                        "${item.id}#$occ"
+                        item to "${item.id}#$occ"
                     }
                 }
                 androidx.compose.foundation.lazy.LazyColumn(
@@ -2899,8 +2891,7 @@ fun UpNextQueueSheet(viewModel: com.musicplayer.lytrix.ui.PlayerViewModel, accen
                     modifier = androidx.compose.ui.Modifier.nestedScroll(nestedScrollConnection),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)
                 ) {
-                    itemsIndexed(items = localQueue, key = { index, _ -> queueItemKeys[index] }) { index, song ->
-                        val rowKey = queueItemKeys[index]
+                    itemsIndexed(items = keyedQueue, key = { _, entry -> entry.second }) { index, (song, rowKey) ->
                         val isDragged = song.id == draggedSongId
                         val isCurrent = song.id == playingSong?.id
                         val canRemove = !isCurrent && localQueue.size > 1 && draggedSongId == null
@@ -3053,7 +3044,7 @@ fun UpNextQueueSheet(viewModel: com.musicplayer.lytrix.ui.PlayerViewModel, accen
                                     isPlaying = isPlaying,
                                     isDragged = isDragged,
                                     accentColor = accentColor,
-                                    onClick = { viewModel.playSong(song, localQueue) },
+                                    onClick = { viewModel.playQueueItem(index, song) },
                                     onDragStart = {
                                         draggedSongId = song.id
                                         initialDragIndex = index
@@ -3076,6 +3067,22 @@ fun UpNextQueueSheet(viewModel: com.musicplayer.lytrix.ui.PlayerViewModel, accen
                             }
                         }
                     }
+                    if (isQueueLoadingMore) {
+                        item(key = "queue_loading_footer") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(
+                                    color = accentColor,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             } else {
                 val combinedRelated = androidx.compose.runtime.remember(relatedData) {
@@ -3090,7 +3097,7 @@ fun UpNextQueueSheet(viewModel: com.musicplayer.lytrix.ui.PlayerViewModel, accen
                             .weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = accentColor, strokeWidth = 2.5.dp)
+                        LytrixExpressiveSpinner(color = accentColor, strokeWidth = 3.dp, size = 28.dp)
                     }
                 } else if (combinedRelated.isEmpty()) {
                     Box(

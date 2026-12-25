@@ -568,7 +568,7 @@ class MainActivity : ComponentActivity() {
 
                     }
 
-                } else if (!ytmSyncFlow || cookieFlow.isBlank()) {
+                } else {
 
                     com.musicplayer.lytrix.sync.YoutubeSyncManager.clearYtmSyncData(context)
 
@@ -792,6 +792,15 @@ class MainActivity : ComponentActivity() {
                                     this@MainActivity.isInPictureInPictureMode
                                 if (!inPip) {
                                     playerViewModel.onAppForegrounded()
+                                    if (cookieFlow.isNotBlank() && ytmSyncFlow) {
+                                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                            com.musicplayer.lytrix.sync.YoutubeSyncManager.syncAll(
+                                                context = this@MainActivity,
+                                                force = false,
+                                                ttlMillis = com.musicplayer.lytrix.sync.YoutubeSyncManager.FOREGROUND_REFRESH_TTL_MILLIS,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
@@ -866,6 +875,36 @@ class MainActivity : ComponentActivity() {
 
                     }
 
+                }
+
+                val ytmExpiredSessionNotice by com.musicplayer.lytrix.sync.YtmSyncState.showExpiredSessionNotice.collectAsState()
+                val ytmSyncFailures by com.musicplayer.lytrix.sync.YtmSyncState.failures.collectAsState()
+
+                LaunchedEffect(ytmExpiredSessionNotice) {
+                    if (ytmExpiredSessionNotice) {
+                        globalSnackbarHostState.currentSnackbarData?.dismiss()
+                        val result = globalSnackbarHostState.showSnackbar(
+                            message = "YouTube Music session expired",
+                            actionLabel = "Sign in",
+                            duration = SnackbarDuration.Long,
+                        )
+                        com.musicplayer.lytrix.sync.YtmSyncState.dismissExpiredSessionNotice()
+                        if (result == SnackbarResult.ActionPerformed) {
+                            navController.navigate("login")
+                        }
+                    }
+                }
+
+                LaunchedEffect(ytmSyncFailures) {
+                    val failure = ytmSyncFailures.values.firstOrNull() ?: return@LaunchedEffect
+                    val result = globalSnackbarHostState.showSnackbar(
+                        message = "YouTube Music sync failed",
+                        actionLabel = "Try again",
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        failure.retry()
+                    }
                 }
 
                 var returnToNowPlaying by remember { mutableStateOf(false) }
@@ -1422,9 +1461,17 @@ class MainActivity : ComponentActivity() {
                                 composable("online_settings") {
                                     SettingsNavGraph(
                                         playerViewModel = playerViewModel,
-                                        onNavigateBack = { navController.popBackStack() },
+                                        onNavigateBack = {
+                                            if (navController.currentBackStackEntry?.destination?.route == "online_settings" &&
+                                                navController.previousBackStackEntry != null &&
+                                                navController.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        },
                                         onNavigateToOnlineSettings = { },
                                         onNavigateToLogin = { navController.navigate("login") },
+                                        onNavigateToSwitchChannel = { navController.navigate("login_switch") },
                                         onNavigateToAiSettings = { navController.navigate("ai_settings") },
                                         onNavigateToPrivacySettings = { navController.navigate("privacy_settings") },
                                         onNavigateToSpotifyLogin = { navController.navigate("spotify_login") },
@@ -1438,15 +1485,34 @@ class MainActivity : ComponentActivity() {
 
                                 composable("artwork_settings") {
                                     com.musicplayer.lytrix.ui.ArtworkSettingsScreen(
-                                        onNavigateBack = { navController.popBackStack() },
+                                        onNavigateBack = {
+                                            if (navController.currentBackStackEntry?.destination?.route == "artwork_settings" &&
+                                                navController.previousBackStackEntry != null &&
+                                                navController.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        },
                                         onNavigateToSpotifyLogin = { navController.navigate("spotify_login") }
                                     )
                                 }
 
                                 composable("spotify_login") {
                                     com.musicplayer.lytrix.ui.SpotifyLoginScreen(
-                                        onNavigateBack = { navController.popBackStack() },
-                                        onLoginSuccess = { navController.popBackStack() }
+                                        onNavigateBack = {
+                                            if (navController.currentBackStackEntry?.destination?.route == "spotify_login" &&
+                                                navController.previousBackStackEntry != null
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        },
+                                        onLoginSuccess = {
+                                            if (navController.currentBackStackEntry?.destination?.route == "spotify_login" &&
+                                                navController.previousBackStackEntry != null
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
                                     )
                                 }
 
@@ -1456,7 +1522,14 @@ class MainActivity : ComponentActivity() {
 
                                         viewModel = playerViewModel,
 
-                                        onNavigateBack = { navController.popBackStack() },
+                                        onNavigateBack = {
+                                            if (navController.currentBackStackEntry?.destination?.route == "privacy_settings" &&
+                                                navController.previousBackStackEntry != null &&
+                                                navController.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        },
 
                                         onNavigateToNotInterested = { navController.navigate("not_interested_settings") }
 
@@ -1480,7 +1553,14 @@ class MainActivity : ComponentActivity() {
 
                                     com.musicplayer.lytrix.ui.AiSettingsScreen(
 
-                                        onNavigateBack = { navController.popBackStack() }
+                                        onNavigateBack = {
+                                            if (navController.currentBackStackEntry?.destination?.route == "ai_settings" &&
+                                                navController.previousBackStackEntry != null &&
+                                                navController.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
 
                                     )
 
@@ -1491,6 +1571,18 @@ class MainActivity : ComponentActivity() {
                                     com.musicplayer.lytrix.ui.screens.LoginScreen(
 
                                         onNavigateBack = { navController.popBackStack() }
+
+                                    )
+
+                                }
+
+                                composable("login_switch") {
+
+                                    com.musicplayer.lytrix.ui.screens.LoginScreen(
+
+                                        onNavigateBack = { navController.popBackStack() },
+
+                                        isSwitchingChannel = true,
 
                                     )
 
@@ -1512,7 +1604,14 @@ class MainActivity : ComponentActivity() {
                                     )
                                     com.musicplayer.lytrix.ui.BackupRestoreScreen(
                                         viewModel = settingsVm,
-                                        onNavigateBack = { navController.popBackStack() }
+                                        onNavigateBack = {
+                                            if (navController.currentBackStackEntry?.destination?.route == "backup_restore" &&
+                                                navController.previousBackStackEntry != null &&
+                                                navController.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
                                     )
                                 }
 
@@ -1522,11 +1621,20 @@ class MainActivity : ComponentActivity() {
 
                                         playerViewModel = playerViewModel,
 
-                                        onNavigateBack = { navController.popBackStack() },
+                                        onNavigateBack = {
+                                            if (navController.currentBackStackEntry?.destination?.route == "settings" &&
+                                                navController.previousBackStackEntry != null &&
+                                                navController.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        },
 
                                         onNavigateToOnlineSettings = { navController.navigate("online_settings") },
 
                                         onNavigateToLogin = { navController.navigate("login") },
+
+                                        onNavigateToSwitchChannel = { navController.navigate("login_switch") },
 
                                         onNavigateToAiSettings = { navController.navigate("ai_settings") },
 

@@ -154,6 +154,8 @@ object NotificationLikeHelper {
             val prefs = appCtx.getSharedPreferences(prefName, Context.MODE_PRIVATE)
             val oldSet = prefs.getStringSet("liked_ids", emptySet()) ?: emptySet()
             val newSet = HashSet(oldSet)
+            var trackArt = extras?.getString(EXTRA_ARTWORK)
+                ?: item.mediaMetadata.artworkUri?.toString().orEmpty()
             val isLikedNow = if (likeKey in newSet) {
                 newSet.remove(likeKey)
                 prefs.edit()
@@ -161,14 +163,12 @@ object NotificationLikeHelper {
                     .remove("podcast_data_$likeKey")
                     .remove("audiobook_data_$likeKey")
                     .putStringSet("liked_ids", newSet)
-                    .apply()
+                    .commit()
                 false
             } else {
                 newSet.add(likeKey)
                 val title = item.mediaMetadata.title?.toString().orEmpty()
                 val artist = item.mediaMetadata.artist?.toString().orEmpty()
-                val art = extras?.getString(EXTRA_ARTWORK)
-                    ?: item.mediaMetadata.artworkUri?.toString().orEmpty()
                 val jsonObj = JSONObject().apply {
                     put("id", likeKey)
                     put("title", title)
@@ -177,9 +177,9 @@ object NotificationLikeHelper {
                     put("subtitle", artist)
                     put("artist", artist)
                     put("publisher", artist)
-                    put("image", art)
-                    put("imageUrl", art)
-                    put("image_url", art)
+                    put("image", trackArt)
+                    put("imageUrl", trackArt)
+                    put("image_url", trackArt)
                     put("url", uriString)
                     put("downloadUrl", uriString)
                     put("stream_url", uriString)
@@ -191,8 +191,17 @@ object NotificationLikeHelper {
                     .putString("podcast_data_$likeKey", jsonObj.toString())
                     .putString("audiobook_data_$likeKey", jsonObj.toString())
                     .putStringSet("liked_ids", newSet)
-                    .apply()
+                    .commit()
                 true
+            }
+            if (prefName == "online_liked_songs" && !likeKey.startsWith("spotify_")) {
+                com.musicplayer.lytrix.sync.YtmSyncMutations.syncSongLike(
+                    context = appCtx,
+                    songId = likeKey,
+                    liked = isLikedNow,
+                    imageUrl = trackArt,
+                    mediaUrl = uriString,
+                )
             }
             isLikedNow
         } else {

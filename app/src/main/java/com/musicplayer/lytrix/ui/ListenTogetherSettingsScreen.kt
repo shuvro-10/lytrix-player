@@ -1,528 +1,1010 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+
 package com.musicplayer.lytrix.ui
 
+import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import compose.icons.TablerIcons
-import compose.icons.tablericons.*
-import com.musicplayer.lytrix.listentogether.metro.MetroClient
+import androidx.compose.ui.window.Dialog
 import com.musicplayer.lytrix.listentogether.metro.MetroLogEntry
 import com.musicplayer.lytrix.listentogether.metro.MetroRoomRole
+import com.musicplayer.lytrix.listentogether.metro.MetroServerEntry
+import com.musicplayer.lytrix.listentogether.metro.isAllowedMetroServerUrl
+import com.musicplayer.lytrix.ui.screens.settings.segmentedGroupShape
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-data class MetroServerPreset(
-    val name: String,
-    val location: String,
-    val url: String
-)
+private val MeldButtonRadius = RoundedCornerShape(100.dp)
+private val MeldGroupShape = RoundedCornerShape(20.dp)
 
-val PRESET_SERVERS = listOf(
-    MetroServerPreset("Lytrix Cloud Sync", "Singapore (Primary)", MetroClient.DEFAULT_SERVER_URL)
-)
+private enum class MetroSettingsPage {
+    SETTINGS,
+    SERVER,
+    BLOCKED_USERS,
+    LOGS,
+}
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MetroSettingsScreen(
     viewModel: PlayerViewModel,
     accentColor: Color,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val metro = viewModel.metroManager
     val clipboardManager = LocalClipboardManager.current
 
-    val serverUrl by metro.serverUrl.collectAsState()
+    var page by remember { mutableStateOf(MetroSettingsPage.SETTINGS) }
+
+    val handleBack = {
+        if (page == MetroSettingsPage.SETTINGS) {
+            onNavigateBack()
+        } else {
+            page = MetroSettingsPage.SETTINGS
+        }
+    }
+
+    BackHandler(enabled = true) { handleBack() }
+
+    when (page) {
+        MetroSettingsPage.SETTINGS -> {
+            MetroSettingsMainPage(
+                metro = metro,
+                onNavigateBack = handleBack,
+                onNavigateToServer = { page = MetroSettingsPage.SERVER },
+                onNavigateToBlockedUsers = { page = MetroSettingsPage.BLOCKED_USERS },
+                onNavigateToLogs = { page = MetroSettingsPage.LOGS },
+                onShowMessage = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
+            )
+        }
+
+        MetroSettingsPage.SERVER -> {
+            MetroServerSubPage(
+                metro = metro,
+                onNavigateBack = handleBack,
+            )
+        }
+
+        MetroSettingsPage.BLOCKED_USERS -> {
+            MetroBlockedUsersSubPage(
+                metro = metro,
+                onNavigateBack = handleBack,
+            )
+        }
+
+        MetroSettingsPage.LOGS -> {
+            MetroLogsSubPage(
+                metro = metro,
+                onNavigateBack = handleBack,
+                onCopyText = { text ->
+                    clipboardManager.setText(AnnotatedString(text))
+                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                },
+                onShareText = { logText ->
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, logText)
+                    }
+                    runCatching {
+                        context.startActivity(Intent.createChooser(shareIntent, "Share logs"))
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MetroSettingsMainPage(
+    metro: com.musicplayer.lytrix.listentogether.metro.MetroManager,
+    onNavigateBack: () -> Unit,
+    onNavigateToServer: () -> Unit,
+    onNavigateToBlockedUsers: () -> Unit,
+    onNavigateToLogs: () -> Unit,
+    onShowMessage: (String) -> Unit,
+) {
+    val enabled by metro.enabled.collectAsState()
     val username by metro.username.collectAsState()
+    val serverUrl by metro.serverUrl.collectAsState()
+    val servers by metro.servers.collectAsState()
+    val blockedUsers by metro.blockedUsers.collectAsState()
     val autoApproveJoins by metro.autoApproveJoins.collectAsState()
     val autoApproveSuggestions by metro.autoApproveSuggestions.collectAsState()
     val syncHostVolume by metro.syncHostVolume.collectAsState()
-    val blockedUsers by metro.blockedUsers.collectAsState()
-    val logs by metro.logs.collectAsState()
     val role by metro.roomRole.collectAsState()
+    val inRoom = role != MetroRoomRole.NONE
+    val connectionSettingsEnabled = enabled && !inRoom
+    val safeRoomSettingsEnabled = enabled
 
-    var showServerUrlDialog by rememberSaveable { mutableStateOf(false) }
-    var showUsernameDialog by rememberSaveable { mutableStateOf(false) }
-    var showBlockedUsersDialog by rememberSaveable { mutableStateOf(false) }
-    var showLogsDialog by rememberSaveable { mutableStateOf(false) }
+    var showUsernameDialog by remember { mutableStateOf(false) }
+    var showServerChoiceDialog by remember { mutableStateOf(false) }
+    var showHelpDialog by remember { mutableStateOf(false) }
 
-    // Dialog 1: Server Chooser Dialog
-    if (showServerUrlDialog) {
-        var customUrlInput by remember { mutableStateOf(serverUrl) }
-        var isCustomSelected by remember {
-            mutableStateOf(PRESET_SERVERS.none { it.url.equals(serverUrl, ignoreCase = true) })
-        }
+    val selectedServer = servers.firstOrNull { it.url.equals(serverUrl, ignoreCase = true) }
 
-        AlertDialog(
-            onDismissRequest = { showServerUrlDialog = false },
-            containerColor = MeldCardColor,
-            title = {
-                Text("Select Server", color = MeldTextColor, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+    MeldLtSettingsSubScreen(
+        title = "Listen Together",
+        onNavigateBack = onNavigateBack,
+    ) {
+        // Master switch card (matches Meld mainSwitch group)
+        MeldLtSettingsGroup(
+            items = listOf(
+                MeldLtSettingsItem(
+                    title = "Listen Together",
+                    description = "Listen to music together with friends in real time.",
+                    trailingContent = {
+                        Switch(
+                            checked = enabled,
+                            onCheckedChange = { metro.setEnabled(it) },
+                        )
+                    },
+                    onClick = { metro.setEnabled(!enabled) },
+                ),
+            ),
+        )
+
+        // Account group (Username & Server stay locked while in an active room)
+        MeldLtSettingsGroup(
+            title = "Account",
+            enabled = enabled,
+            items = listOf(
+                MeldLtSettingsItem(
+                    title = "Username",
+                    description = if (inRoom) "${username.ifBlank { "Not set" }} · Leave room to edit" else username.ifBlank { "Not set" },
+                    onClick = {
+                        if (inRoom) {
+                            onShowMessage("Cannot edit username while in a room")
+                        } else {
+                            showUsernameDialog = true
+                        }
+                    },
+                ),
+                MeldLtSettingsItem(
+                    title = "Server",
+                    description = if (inRoom) {
+                        "${selectedServer?.name ?: serverUrl} · Leave room to change"
+                    } else {
+                        selectedServer?.let { "${it.name} · ${it.location}" } ?: serverUrl
+                    },
+                    trailingContent = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    onClick = {
+                        if (inRoom) {
+                            onShowMessage("Cannot change server while in a room")
+                        } else {
+                            showServerChoiceDialog = true
+                        }
+                    },
+                ),
+            ),
+        )
+
+        // Settings group (safe to configure even while inside an active room)
+        MeldLtSettingsGroup(
+            title = "Settings",
+            enabled = safeRoomSettingsEnabled,
+            items = listOf(
+                MeldLtSettingsItem(
+                    title = "Auto-approve join requests",
+                    trailingContent = {
+                        Switch(
+                            checked = autoApproveJoins,
+                            enabled = safeRoomSettingsEnabled,
+                            onCheckedChange = { metro.setAutoApproveJoins(it) },
+                        )
+                    },
+                    onClick = { metro.setAutoApproveJoins(!autoApproveJoins) },
+                ),
+                MeldLtSettingsItem(
+                    title = "Auto-approve song suggestions",
+                    description = "Automatically add tracks suggested by friends to the queue.",
+                    trailingContent = {
+                        Switch(
+                            checked = autoApproveSuggestions,
+                            enabled = safeRoomSettingsEnabled,
+                            onCheckedChange = { metro.setAutoApproveSuggestions(it) },
+                        )
+                    },
+                    onClick = { metro.setAutoApproveSuggestions(!autoApproveSuggestions) },
+                ),
+                MeldLtSettingsItem(
+                    title = "Sync host volume",
+                    description = "Match your playback volume to the room host.",
+                    trailingContent = {
+                        Switch(
+                            checked = syncHostVolume,
+                            enabled = safeRoomSettingsEnabled,
+                            onCheckedChange = { metro.setSyncHostVolume(it) },
+                        )
+                    },
+                    onClick = { metro.setSyncHostVolume(!syncHostVolume) },
+                ),
+                MeldLtSettingsItem(
+                    title = "Blocked users",
+                    description = if (blockedUsers.isNotEmpty()) {
+                        "Manage blocked users · ${blockedUsers.size} blocked"
+                    } else {
+                        "Manage blocked users"
+                    },
+                    trailingContent = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    onClick = onNavigateToBlockedUsers,
+                ),
+                MeldLtSettingsItem(
+                    title = "How it works",
+                    description = "Learn how host and guest playback sync works.",
+                    trailingContent = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    onClick = { showHelpDialog = true },
+                ),
+            ),
+        )
+
+        // Advanced group (Server URL locked mid-room; Logs always safe to inspect)
+        MeldLtSettingsGroup(
+            title = "Advanced",
+            enabled = enabled,
+            items = listOf(
+                MeldLtSettingsItem(
+                    title = "Server URL",
+                    description = if (inRoom) {
+                        "Leave room to edit · $serverUrl"
+                    } else {
+                        "Manage and add custom servers · $serverUrl"
+                    },
+                    trailingContent = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    onClick = {
+                        if (connectionSettingsEnabled) {
+                            onNavigateToServer()
+                        } else if (inRoom) {
+                            onShowMessage("Cannot change server while in a room")
+                        }
+                    },
+                ),
+                MeldLtSettingsItem(
+                    title = "Server logs",
+                    description = "View connection and sync logs.",
+                    trailingContent = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    onClick = onNavigateToLogs,
+                ),
+            ),
+        )
+    }
+
+    if (showUsernameDialog) {
+        MeldListenTogetherTextDialog(
+            title = "Username",
+            label = "Username",
+            value = username,
+            confirmText = "Save",
+            onDismiss = { showUsernameDialog = false },
+            onConfirm = {
+                metro.setUsername(it)
+                showUsernameDialog = false
             },
+        )
+    }
+
+    if (showServerChoiceDialog) {
+        AlertDialog(
+            onDismissRequest = { showServerChoiceDialog = false },
+            title = { Text("Server") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    PRESET_SERVERS.forEach { preset ->
-                        val isSelected = !isCustomSelected && serverUrl.equals(preset.url, ignoreCase = true)
+                    servers.forEach { server ->
+                        val isSelected = server.url.equals(serverUrl, ignoreCase = true)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (isSelected) accentColor.copy(alpha = 0.15f) else Color.Transparent)
                                 .clickable {
-                                    isCustomSelected = false
-                                    metro.setServerUrl(preset.url)
-                                    showServerUrlDialog = false
+                                    metro.setServerUrl(server.url)
+                                    showServerChoiceDialog = false
                                 }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             RadioButton(
                                 selected = isSelected,
                                 onClick = {
-                                    isCustomSelected = false
-                                    metro.setServerUrl(preset.url)
-                                    showServerUrlDialog = false
+                                    metro.setServerUrl(server.url)
+                                    showServerChoiceDialog = false
                                 },
-                                colors = RadioButtonDefaults.colors(selectedColor = accentColor)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(preset.name, color = MeldTextColor, fontWeight = FontWeight.SemiBold)
-                                Text(preset.location, color = MeldTextColor.copy(alpha = 0.6f), fontSize = 12.sp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${server.name} (${server.location})",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = server.url,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
-                    }
-
-                    // Custom URL Option
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isCustomSelected) accentColor.copy(alpha = 0.15f) else Color.Transparent)
-                            .clickable { isCustomSelected = true }
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = isCustomSelected,
-                            onClick = { isCustomSelected = true },
-                            colors = RadioButtonDefaults.colors(selectedColor = accentColor)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Custom Server URL", color = MeldTextColor, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    if (isCustomSelected) {
-                        OutlinedTextField(
-                            value = customUrlInput,
-                            onValueChange = { customUrlInput = it },
-                            placeholder = { Text("wss://example.com/ws", color = MeldTextColor.copy(alpha = 0.4f)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = MeldTextColor,
-                                unfocusedTextColor = MeldTextColor,
-                                focusedBorderColor = accentColor,
-                                unfocusedBorderColor = Color.Gray.copy(alpha = 0.4f)
-                            )
-                        )
                     }
                 }
             },
             confirmButton = {
-                if (isCustomSelected) {
-                    TextButton(onClick = {
-                        val trimmed = customUrlInput.trim()
-                        if (trimmed.isNotBlank()) {
-                            metro.setServerUrl(trimmed)
-                            showServerUrlDialog = false
-                        }
-                    }) {
-                        Text("Save", color = accentColor, fontWeight = FontWeight.Bold)
-                    }
+                TextButton(onClick = { showServerChoiceDialog = false }, shapes = ButtonDefaults.shapes()) {
+                    Text("Close")
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showServerUrlDialog = false }) {
-                    Text("Cancel", color = MeldTextColor.copy(alpha = 0.7f))
-                }
-            }
         )
     }
 
-    // Dialog 2: Username Dialog
-    if (showUsernameDialog) {
-        var tempName by remember { mutableStateOf(username) }
+    if (showHelpDialog) {
         AlertDialog(
-            onDismissRequest = { showUsernameDialog = false },
-            containerColor = MeldCardColor,
-            title = { Text("Set Username", color = MeldTextColor, fontWeight = FontWeight.Bold) },
+            onDismissRequest = { showHelpDialog = false },
+            title = { Text("How it works") },
             text = {
-                OutlinedTextField(
-                    value = tempName,
-                    onValueChange = { tempName = it },
-                    placeholder = { Text("Enter your name", color = MeldTextColor.copy(alpha = 0.4f)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MeldTextColor,
-                        unfocusedTextColor = MeldTextColor,
-                        focusedBorderColor = accentColor,
-                        unfocusedBorderColor = Color.Gray.copy(alpha = 0.4f)
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("Start a room to share live playback with friends over a synchronized WebSocket session.")
+                    Text(
+                        "• Share the 8-character room code or invite link.\n" +
+                            "• Host controls play, pause, seek, and queue changes for everyone.\n" +
+                            "• Guests can suggest tracks to add to the queue.\n" +
+                            "• Both devices stay locked to the same timestamp automatically."
                     )
-                )
+                }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val trimmed = tempName.trim()
-                    if (trimmed.isNotBlank()) {
-                        metro.setUsername(trimmed)
-                        showUsernameDialog = false
-                    }
-                }) {
-                    Text("Save", color = accentColor, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { showHelpDialog = false }, shapes = ButtonDefaults.shapes()) {
+                    Text("OK")
                 }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MetroServerSubPage(
+    metro: com.musicplayer.lytrix.listentogether.metro.MetroManager,
+    onNavigateBack: () -> Unit,
+) {
+    val servers by metro.servers.collectAsState()
+    val selectedServerUrl by metro.serverUrl.collectAsState()
+
+    var showCustomServerDialog by remember { mutableStateOf(false) }
+    var pendingUnencryptedServer by remember { mutableStateOf<String?>(null) }
+    var editingServer by remember { mutableStateOf<MetroServerEntry?>(null) }
+
+    MeldLtSettingsSubScreen(
+        title = "Server",
+        onNavigateBack = onNavigateBack,
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { showCustomServerDialog = true },
+                shape = MeldButtonRadius,
+                icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                text = { Text("Add custom server") },
+            )
+        },
+    ) {
+        MeldLtSettingsGroupHeader(title = "Servers")
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            servers.forEach { server ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = MeldGroupShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    MeldServerRow(
+                        server = server,
+                        selected = server.url.equals(selectedServerUrl, ignoreCase = true),
+                        onClick = {
+                            if (server.url.startsWith("ws://", ignoreCase = true)) {
+                                pendingUnencryptedServer = server.url
+                            } else {
+                                metro.setServerUrl(server.url)
+                            }
+                        },
+                        onEdit = if (server.isCustom) ({ editingServer = server }) else null,
+                        onRemove = if (server.isCustom) ({ metro.removeCustomServer(server.url) }) else null,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCustomServerDialog) {
+        MeldListenTogetherTextDialog(
+            title = "Add custom server",
+            label = "Server URL",
+            value = "",
+            confirmText = "Save",
+            isValid = ::isAllowedMetroServerUrl,
+            errorMessage = "Enter a valid ws:// or wss:// server URL",
+            onDismiss = { showCustomServerDialog = false },
+            onConfirm = { url ->
+                if (url.startsWith("ws://", ignoreCase = true)) {
+                    pendingUnencryptedServer = url
+                } else {
+                    metro.addCustomServer(url)
+                    showCustomServerDialog = false
+                }
+            },
+        )
+    }
+
+    pendingUnencryptedServer?.let { url ->
+        AlertDialog(
+            onDismissRequest = { pendingUnencryptedServer = null },
+            title = { Text("Unencrypted server") },
+            text = { Text("This server uses ws:// without encryption. Only connect to servers you trust.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (showCustomServerDialog) {
+                            metro.addCustomServer(url)
+                        } else {
+                            metro.setServerUrl(url)
+                        }
+                        pendingUnencryptedServer = null
+                        showCustomServerDialog = false
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(if (showCustomServerDialog) "Save" else "Connect") }
             },
             dismissButton = {
-                TextButton(onClick = { showUsernameDialog = false }) {
-                    Text("Cancel", color = MeldTextColor.copy(alpha = 0.7f))
+                TextButton(onClick = { pendingUnencryptedServer = null }, shapes = ButtonDefaults.shapes()) {
+                    Text("Cancel")
                 }
-            }
+            },
         )
     }
 
-    // Dialog 3: Blocked Users Dialog
-    if (showBlockedUsersDialog) {
+    editingServer?.let { server ->
+        var nameText by remember(server.url) { mutableStateOf(server.name) }
+        var operatorText by remember(server.url) { mutableStateOf(server.operator) }
         AlertDialog(
-            onDismissRequest = { showBlockedUsersDialog = false },
-            containerColor = MeldCardColor,
-            title = { Text("Blocked Users", color = MeldTextColor, fontWeight = FontWeight.Bold) },
+            onDismissRequest = { editingServer = null },
+            title = { Text("Edit server") },
             text = {
-                if (blockedUsers.isEmpty()) {
-                    Text("No blocked users.", color = MeldTextColor.copy(alpha = 0.7f))
-                } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
-                        items(blockedUsers.toList()) { blockedName ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(blockedName, color = MeldTextColor, fontSize = 15.sp)
-                                TextButton(onClick = { metro.unblockUser(blockedName) }) {
-                                    Text("Unblock", color = accentColor, fontSize = 13.sp)
-                                }
-                            }
-                        }
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = nameText,
+                        onValueChange = { nameText = it },
+                        label = { Text("Server name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = operatorText,
+                        onValueChange = { operatorText = it },
+                        label = { Text("Maintainer") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showBlockedUsersDialog = false }) {
-                    Text("Done", color = accentColor)
-                }
-            }
-        )
-    }
-
-    // Dialog 4: Connection Logs Dialog
-    if (showLogsDialog) {
-        AlertDialog(
-            onDismissRequest = { showLogsDialog = false },
-            containerColor = MeldCardColor,
-            title = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Connection Logs", color = MeldTextColor, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Row {
-                        IconButton(onClick = {
-                            val text = logs.joinToString("\n") { "[${it.level}] ${it.message}" }
-                            clipboardManager.setText(AnnotatedString(text))
-                            Toast.makeText(context, "Logs copied", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Icon(TablerIcons.Copy, contentDescription = "Copy", tint = MeldTextColor)
+                TextButton(
+                    enabled = nameText.isNotBlank() && operatorText.isNotBlank(),
+                    onClick = {
+                        if (metro.updateCustomServerMetadata(server.url, nameText, operatorText)) {
+                            editingServer = null
                         }
-                        IconButton(onClick = { metro.clearLogs() }) {
-                            Icon(TablerIcons.Trash, contentDescription = "Clear", tint = Color.Red.copy(alpha = 0.8f))
-                        }
-                    }
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingServer = null }, shapes = ButtonDefaults.shapes()) {
+                    Text("Cancel")
                 }
             },
-            text = {
-                if (logs.isEmpty()) {
-                    Text("No logs recorded yet.", color = MeldTextColor.copy(alpha = 0.6f))
-                } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 350.dp)) {
-                        items(logs.reversed()) { log ->
-                            val color = when (log.level) {
-                                "ERROR" -> Color(0xFFEF4444)
-                                "WARN" -> Color(0xFFF59E0B)
-                                else -> MeldTextColor.copy(alpha = 0.85f)
-                            }
-                            Text(
-                                text = "[${log.level}] ${log.message}",
-                                color = color,
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.padding(vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLogsDialog = false }) {
-                    Text("Close", color = accentColor)
-                }
-            }
         )
     }
+}
 
-    // Main Scaffold Column
-    Column(
+@Composable
+private fun MeldServerRow(
+    server: MetroServerEntry,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onRemove: (() -> Unit)?,
+) {
+    Row(
         modifier = Modifier
-            .fillMaxSize()
-            .background(MeldBgColor)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Top Bar
+        RadioButton(selected = selected, onClick = onClick)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(server.name, style = MaterialTheme.typography.titleMedium)
+            Text(
+                "${server.location} - ${server.operator}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                server.url,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        onEdit?.let {
+            IconButton(onClick = it, shapes = IconButtonDefaults.shapes()) {
+                Icon(Icons.Default.Edit, contentDescription = "Edit server")
+            }
+        }
+        onRemove?.let {
+            IconButton(onClick = it, shapes = IconButtonDefaults.shapes()) {
+                Icon(Icons.Default.Delete, contentDescription = "Remove server")
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetroBlockedUsersSubPage(
+    metro: com.musicplayer.lytrix.listentogether.metro.MetroManager,
+    onNavigateBack: () -> Unit,
+) {
+    val blockedUsers by metro.blockedUsers.collectAsState()
+    var showBlockDialog by remember { mutableStateOf(false) }
+
+    MeldLtSettingsSubScreen(
+        title = "Blocked users",
+        onNavigateBack = onNavigateBack,
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { showBlockDialog = true },
+                shape = MeldButtonRadius,
+                icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                text = { Text("Block") },
+            )
+        },
+    ) {
+        if (blockedUsers.isEmpty()) {
+            Text(
+                text = "No blocked users.",
+                modifier = Modifier.padding(24.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            MeldLtSettingsGroup(
+                title = "Users",
+                items = blockedUsers.sorted().map { blockedName ->
+                    MeldLtSettingsItem(
+                        title = blockedName,
+                        trailingContent = {
+                            IconButton(
+                                onClick = { metro.unblockUser(blockedName) },
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(Icons.Rounded.LockOpen, contentDescription = "Unblock")
+                            }
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    if (showBlockDialog) {
+        MeldListenTogetherTextDialog(
+            title = "Block",
+            label = "Username to block",
+            value = "",
+            confirmText = "Block",
+            onDismiss = { showBlockDialog = false },
+            onConfirm = {
+                metro.blockUser(it)
+                showBlockDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun MetroLogsSubPage(
+    metro: com.musicplayer.lytrix.listentogether.metro.MetroManager,
+    onNavigateBack: () -> Unit,
+    onCopyText: (String) -> Unit,
+    onShareText: (String) -> Unit,
+) {
+    val logs by metro.logs.collectAsState()
+    val logText = remember(logs) { logs.toMeldShareText() }
+    val logScrollState = rememberScrollState()
+
+    MeldLtSettingsSubScreen(
+        title = "Logs",
+        onNavigateBack = onNavigateBack,
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { metro.clearLogs() },
+                shape = MeldButtonRadius,
+                icon = { Icon(Icons.Filled.Close, contentDescription = null) },
+                text = { Text("Clear") },
+            )
+        },
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onNavigateBack) {
-                Icon(TablerIcons.ArrowLeft, contentDescription = "Back", tint = MeldTextColor)
+            Button(
+                onClick = { onShareText(logText) },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
+                shapes = ButtonDefaults.shapes(),
+            ) {
+                Icon(Icons.Outlined.Share, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Share logs")
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            IconButton(
+                onClick = { onCopyText(logText) },
+                modifier = Modifier.size(48.dp),
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(Icons.Default.ContentCopy, contentDescription = "Copy logs")
+            }
+        }
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .heightIn(max = 560.dp),
+            shape = MeldGroupShape,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
             Text(
-                "Listen Together Settings",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = MeldTextColor
+                text = logText.ifBlank { "No logs yet." },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+                    .verticalScroll(logScrollState),
+                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurface,
             )
         }
+    }
+}
 
+private fun List<MetroLogEntry>.toMeldShareText(): String {
+    val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+    return joinToString("\n") { entry ->
+        "[${fmt.format(Date(entry.timestamp))}] [${entry.level}] ${entry.message}"
+    }
+}
+
+// =====================================================================
+// Shared Meld Listen Together Segmented Settings & Dialog Components
+// =====================================================================
+
+@Composable
+internal fun MeldLtSettingsSubScreen(
+    title: String,
+    onNavigateBack: (() -> Unit)?,
+    bottomInset: Dp = 0.dp,
+    floatingActionButton: @Composable () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+    Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = {
+            LargeTopAppBar(
+                title = {
+                    Text(
+                        text = title,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    if (onNavigateBack != null) {
+                        IconButton(onClick = onNavigateBack, shapes = IconButtonDefaults.shapes()) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
+                scrollBehavior = scrollBehavior,
+            )
+        },
+        floatingActionButton = {
+            Box(Modifier.padding(bottom = bottomInset).navigationBarsPadding()) {
+                floatingActionButton()
+            }
+        },
+    ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(paddingValues)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Section 1: Server & Account
-            Text(
-                "SERVER & PROFILE",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = MeldTextColor.copy(alpha = 0.5f),
-                letterSpacing = 1.sp
-            )
-
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MeldCardColor),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    // Server Item
-                    val currentPreset = PRESET_SERVERS.find { it.url.equals(serverUrl, ignoreCase = true) }
-                    SettingsRow(
-                        icon = TablerIcons.Cloud,
-                        title = "Server URL",
-                        subtitle = currentPreset?.name ?: serverUrl,
-                        onClick = { showServerUrlDialog = true }
-                    )
-
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.05f))
-
-                    // Username Item
-                    SettingsRow(
-                        icon = TablerIcons.User,
-                        title = "Username",
-                        subtitle = if (username.isNotBlank()) username else "Not set",
-                        onClick = {
-                            if (role == MetroRoomRole.NONE) {
-                                showUsernameDialog = true
-                            } else {
-                                Toast.makeText(context, "Cannot edit username while in a room", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    )
-                }
-            }
-
-            // Section 2: Room Preferences
-            Text(
-                "ROOM PREFERENCES",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = MeldTextColor.copy(alpha = 0.5f),
-                letterSpacing = 1.sp
-            )
-
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MeldCardColor),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    // Auto-approve joins
-                    SettingsToggleRow(
-                        icon = TablerIcons.UserCheck,
-                        title = "Auto-approve joins",
-                        subtitle = "Automatically accept join requests from listeners",
-                        checked = autoApproveJoins,
-                        onCheckedChange = { metro.setAutoApproveJoins(it) }
-                    )
-
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.05f))
-
-                    // Auto-approve suggestions
-                    SettingsToggleRow(
-                        icon = TablerIcons.Music,
-                        title = "Auto-approve song suggestions",
-                        subtitle = "Automatically add tracks proposed by friends to queue",
-                        checked = autoApproveSuggestions,
-                        onCheckedChange = { metro.setAutoApproveSuggestions(it) }
-                    )
-
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.05f))
-
-                    // Sync volume
-                    SettingsToggleRow(
-                        icon = TablerIcons.Volume,
-                        title = "Sync host volume",
-                        subtitle = "Synchronize playback volume with the room host",
-                        checked = syncHostVolume,
-                        onCheckedChange = { metro.setSyncHostVolume(it) }
-                    )
-                }
-            }
-
-            // Section 3: Moderation & Diagnostics
-            Text(
-                "MODERATION & DIAGNOSTICS",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = MeldTextColor.copy(alpha = 0.5f),
-                letterSpacing = 1.sp
-            )
-
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MeldCardColor),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    // Blocked Users
-                    SettingsRow(
-                        icon = TablerIcons.ShieldLock,
-                        title = "Blocked Users",
-                        subtitle = if (blockedUsers.isNotEmpty()) "${blockedUsers.size} user(s) blocked" else "None",
-                        onClick = { showBlockedUsersDialog = true }
-                    )
-
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.05f))
-
-                    // Connection Logs
-                    SettingsRow(
-                        icon = TablerIcons.Terminal,
-                        title = "Connection Logs",
-                        subtitle = "View diagnostic protocol logs",
-                        onClick = { showLogsDialog = true }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-        }
-    }
-}
-
-@Composable
-private fun SettingsRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, contentDescription = null, tint = MeldTextColor.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
-        Spacer(modifier = Modifier.width(16.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = MeldTextColor, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text(subtitle, color = MeldTextColor.copy(alpha = 0.55f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(TablerIcons.ChevronRight, contentDescription = null, tint = MeldTextColor.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
-    }
-}
-
-@Composable
-private fun SettingsToggleRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, contentDescription = null, tint = MeldTextColor.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
-        Spacer(modifier = Modifier.width(16.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = MeldTextColor, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text(subtitle, color = MeldTextColor.copy(alpha = 0.55f), fontSize = 12.sp, lineHeight = 16.sp)
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = Color(0xFF10B981)
-            )
+                .focusGroup()
+                .padding(top = 16.dp, bottom = 96.dp + bottomInset)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            content = content,
         )
+    }
+}
+
+@Composable
+internal fun MeldLtSettingsGroupHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 32.dp, top = 24.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+internal fun MeldLtSettingsGroup(
+    title: String? = null,
+    enabled: Boolean = true,
+    items: List<MeldLtSettingsItem>,
+    horizontalPadding: Dp = 16.dp,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusGroup()
+            .alpha(if (enabled) 1f else 0.5f),
+    ) {
+        title?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 16.dp + if (horizontalPadding == 0.dp) 0.dp else 0.dp, end = 32.dp, top = 8.dp, bottom = 12.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items.forEachIndexed { index, item ->
+                MeldLtSettingsItemRow(
+                    item = item,
+                    enabled = enabled,
+                    isFirst = index == 0,
+                    isLast = index == items.lastIndex,
+                    horizontalPadding = horizontalPadding,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MeldLtSettingsItemRow(
+    item: MeldLtSettingsItem,
+    enabled: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
+    horizontalPadding: Dp = 16.dp,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val shape = segmentedGroupShape(isFirst, isLast, isPressed)
+    val backgroundColor by animateColorAsState(
+        targetValue = if (isPressed || isFocused) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        label = "meld_lt_row_bg",
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding)
+            .clip(shape)
+            .background(backgroundColor)
+            .clickable(
+                interactionSource = interactionSource,
+                enabled = enabled && item.onClick != null,
+                onClick = { item.onClick?.invoke() },
+            )
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        item.leadingContent?.let {
+            it()
+            Spacer(Modifier.width(16.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            item.description?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        item.trailingContent?.let {
+            Spacer(Modifier.width(8.dp))
+            it()
+        }
+    }
+}
+
+internal data class MeldLtSettingsItem(
+    val title: String,
+    val description: String? = null,
+    val leadingContent: (@Composable () -> Unit)? = null,
+    val trailingContent: (@Composable () -> Unit)? = null,
+    val onClick: (() -> Unit)? = null,
+)
+
+@Composable
+internal fun MeldListenTogetherTextDialog(
+    title: String,
+    label: String,
+    value: String,
+    confirmText: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+    isValid: (String) -> Boolean = String::isNotBlank,
+    errorMessage: String = "Required",
+) {
+    var text by remember(value) { mutableStateOf(value) }
+    var rejectedText by remember(value) { mutableStateOf<String?>(null) }
+    val error = if (rejectedText != null) errorMessage else null
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(28.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                Text(title, style = MaterialTheme.typography.headlineSmall)
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        text = it
+                        if (it != rejectedText) rejectedText = null
+                    },
+                    label = { Text(label) },
+                    isError = error != null,
+                    supportingText = error?.let {
+                        {
+                            Text(
+                                text = it,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+                    Button(
+                        onClick = {
+                            val trimmed = text.trim()
+                            if (!isValid(trimmed)) {
+                                rejectedText = text
+                            } else {
+                                onConfirm(trimmed)
+                            }
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(confirmText) }
+                }
+            }
+        }
     }
 }

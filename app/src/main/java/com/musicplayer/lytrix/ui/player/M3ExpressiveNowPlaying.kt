@@ -800,14 +800,7 @@ fun M3ExpressiveNowPlayingFullScreen(
                                                     val clicked = artistAnnotated
                                                         .getStringAnnotations("ARTIST", offset, offset)
                                                         .firstOrNull()?.item ?: return@ClickableText
-                                                    val isAb = song.mediaType == "AUDIOBOOK" || song.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
-                                                    val isPod = song.mediaType == "PODCAST" || song.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
-                                                    val targetArtist = when {
-                                                        isAb -> "AUDIOBOOK_$clicked"
-                                                        isPod && (song.channelId.isNullOrBlank() || !song.channelId!!.startsWith("UC")) -> "PODCAST_${song.album.takeIf { !it.isNullOrBlank() } ?: clicked}"
-                                                        !song.channelId.isNullOrBlank() -> song.channelId!!
-                                                        else -> clicked
-                                                    }
+                                                    val targetArtist = resolveArtistNavigationTarget(context, song, clicked)
                                                     onClose()
                                                     onNavigateToArtist(targetArtist)
                                                 }
@@ -1399,14 +1392,7 @@ fun M3ExpressiveNowPlayingFullScreen(
                                                 val clicked = artistAnnotated
                                                     .getStringAnnotations("ARTIST", offset, offset)
                                                     .firstOrNull()?.item ?: return@ClickableText
-                                                val isAb = song.mediaType == "AUDIOBOOK" || song.filePath in listOf("ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK")
-                                                val isPod = song.mediaType == "PODCAST" || song.filePath in listOf("ONLINE_PODCAST", "OFFLINE_PODCAST")
-                                                val targetArtist = when {
-                                                    isAb -> "AUDIOBOOK_$clicked"
-                                                    isPod && (song.channelId.isNullOrBlank() || !song.channelId!!.startsWith("UC")) -> "PODCAST_${song.album.takeIf { !it.isNullOrBlank() } ?: clicked}"
-                                                    !song.channelId.isNullOrBlank() -> song.channelId!!
-                                                    else -> clicked
-                                                }
+                                                val targetArtist = resolveArtistNavigationTarget(context, song, clicked)
                                                 onClose()
                                                 onNavigateToArtist(targetArtist)
                                             }

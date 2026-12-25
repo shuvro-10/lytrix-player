@@ -588,6 +588,9 @@ class PlaybackService : MediaLibraryService() {
     private val newPipeBlacklist = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val streamEngineMap = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val streamClientMap = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val streamPlaybackTrackingMap = java.util.concurrent.ConcurrentHashMap<String, String>()
+    @Volatile
+    private var lastReportedPlaybackMediaKey: String? = null
     private val inFlightResolutions = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<CachedStream?>>()
     private val BLACKLIST_EXPIRY_MS = 1000 * 60 * 60 * 2L // 2 hours
 
@@ -740,6 +743,38 @@ class PlaybackService : MediaLibraryService() {
         val mediaKey = uri?.toString() ?: currentItem?.mediaId
         activeMainVideoId = videoId
         applyNormalizationToProcessor(mainNormalizationProcessor, videoId, mediaKey)
+    }
+
+    private fun reportCurrentYouTubePlaybackIfNeeded() {
+        val player = mainPlayer ?: return
+        val currentItem = player.currentMediaItem ?: return
+        val videoId = extractYouTubeVideoId(currentItem.localConfiguration?.uri) ?: return
+        val playbackUrlHint = streamPlaybackTrackingMap[videoId]?.takeIf { it.isNotBlank() }
+        val mediaKey = "${player.currentMediaItemIndex}:$videoId:${currentItem.mediaId}"
+        if (lastReportedPlaybackMediaKey == mediaKey) return
+
+        val extras = currentItem.mediaMetadata.extras
+        val mediaType = extras?.getString(NotificationLikeHelper.EXTRA_MEDIA_TYPE)
+        val filePath = extras?.getString(NotificationLikeHelper.EXTRA_FILE_PATH)
+        val isShowOrLocal =
+            mediaType in listOf("PODCAST", "AUDIOBOOK", "RADIO") ||
+                filePath in listOf(
+                    "ONLINE_PODCAST",
+                    "OFFLINE_PODCAST",
+                    "ONLINE_AUDIOBOOK",
+                    "OFFLINE_AUDIOBOOK",
+                    "ONLINE_RADIO",
+                )
+        lastReportedPlaybackMediaKey = mediaKey
+        serviceScope.launch(Dispatchers.IO) {
+            com.musicplayer.lytrix.sync.YtmPlaybackReportStore.recordOrEnqueuePlayback(
+                context = this@PlaybackService,
+                videoId = videoId,
+                playlistId = null,
+                playbackUrl = playbackUrlHint,
+                isShowOrLocal = isShowOrLocal,
+            )
+        }
     }
 
     private fun updateSilenceSkipSettings() {
@@ -966,6 +1001,11 @@ class PlaybackService : MediaLibraryService() {
                             val playbackData = result.getOrNull()
                             if (playbackData != null) {
                                 recordFormatAndLoudnessMetadata(videoId, playbackData.audioConfig, playbackData.format)
+                                playbackData.playbackTracking
+                                    ?.videostatsPlaybackUrl
+                                    ?.baseUrl
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.let { streamPlaybackTrackingMap[videoId] = it }
                             }
                             if (result.isFailure) {
                                 android.util.Log.e(
@@ -1061,6 +1101,11 @@ class PlaybackService : MediaLibraryService() {
                     val data = result.getOrNull()
                     if (data != null) {
                         recordFormatAndLoudnessMetadata(videoId, data.audioConfig, data.format)
+                        data.playbackTracking
+                            ?.videostatsPlaybackUrl
+                            ?.baseUrl
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { streamPlaybackTrackingMap[videoId] = it }
                     }
                     data
                 }
@@ -1812,6 +1857,7 @@ class PlaybackService : MediaLibraryService() {
                     ensureExplicitlyStarted()
                     clearPlaybackError()
                     overlapPlayer?.play()
+                    reportCurrentYouTubePlaybackIfNeeded()
                 } else {
                     overlapPlayer?.pause()
                 }
@@ -1820,7 +1866,14 @@ class PlaybackService : MediaLibraryService() {
                 com.musicplayer.lytrix.widget.LytrixWidgetUpdater.scheduleUpdate(this@PlaybackService)
             }
 
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && mainPlayer?.playWhenReady == true) {
+                    reportCurrentYouTubePlaybackIfNeeded()
+                }
+            }
+
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                lastReportedPlaybackMediaKey = null
                 val triggeredByCrossfade = crossfadeTriggeringSeek
                 crossfadeTriggeringSeek = false
                 if (!triggeredByCrossfade && overlapPlayer != null) {
@@ -1841,6 +1894,9 @@ class PlaybackService : MediaLibraryService() {
                 mainSilenceProcessor.resetTracking()
                 mainNormalizationProcessor.resetAdaptiveState()
                 updateMainNormalizationForCurrentItem()
+                if (mainPlayer?.isPlaying == true) {
+                    reportCurrentYouTubePlaybackIfNeeded()
+                }
                 loadSponsorBlockForCurrentTrack()
                 scheduleNextTrackPreload()
                 refreshNotificationButtons()

@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -109,7 +112,10 @@ object YouTube {
     private const val BROWSE_ID_NEW_RELEASE_ALBUMS = "FEmusic_new_releases_albums"
     private const val BROWSE_ID_MOODS_AND_GENRES = "FEmusic_moods_and_genres"
     private const val PLAYLIST_EDIT_STATUS_SUCCEEDED = "STATUS_SUCCEEDED"
+    private const val PLAYLIST_EDIT_THROTTLE_MS = 500L
     private val playlistCoverResponseJson = Json { ignoreUnknownKeys = true }
+    private val playlistEditMutex = Mutex()
+    private var lastPlaylistEditAtMs = 0L
 
     private val innerTube = InnerTube()
     private val accountSwitcherClient =
@@ -1464,13 +1470,23 @@ object YouTube {
     private suspend fun <T> withPlaylistMutationAuthRecovery(
         block: suspend (effectiveAuthState: PlaybackAuthState) -> T,
     ): T {
-        val initialAuthState = authState
-        return try {
-            block(initialAuthState)
-        } catch (e: Throwable) {
-            if (!shouldRetryPlaylistMutationWithoutDelegatedContext(initialAuthState, e)) throw e
-            val fallbackAuthState = initialAuthState.copy(dataSyncId = null)
-            block(fallbackAuthState)
+        return playlistEditMutex.withLock {
+            val elapsed = System.currentTimeMillis() - lastPlaylistEditAtMs
+            if (elapsed in 0L until PLAYLIST_EDIT_THROTTLE_MS) {
+                delay(PLAYLIST_EDIT_THROTTLE_MS - elapsed)
+            }
+            val initialAuthState = authState
+            try {
+                try {
+                    block(initialAuthState)
+                } catch (e: Throwable) {
+                    if (!shouldRetryPlaylistMutationWithoutDelegatedContext(initialAuthState, e)) throw e
+                    val fallbackAuthState = initialAuthState.copy(dataSyncId = null)
+                    block(fallbackAuthState)
+                }
+            } finally {
+                lastPlaylistEditAtMs = System.currentTimeMillis()
+            }
         }
     }
 
@@ -2080,34 +2096,45 @@ object YouTube {
     suspend fun likeVideo(
         videoId: String,
         like: Boolean,
-    ) = runCatching {
+    ) = runCatchingCancellable {
         if (like) {
             innerTube.likeVideo(WEB_REMIX, videoId)
         } else {
             innerTube.unlikeVideo(WEB_REMIX, videoId)
         }
+        Unit
     }
 
     suspend fun likePlaylist(
         playlistId: String,
         like: Boolean,
-    ) = runCatching {
+    ) = runCatchingCancellable {
         if (like) {
             innerTube.likePlaylist(WEB_REMIX, playlistId)
         } else {
             innerTube.unlikePlaylist(WEB_REMIX, playlistId)
         }
+        Unit
     }
 
     suspend fun subscribeChannel(
         channelId: String,
         subscribe: Boolean,
-    ) = runCatching {
+    ) = runCatchingCancellable {
         if (subscribe) {
             innerTube.subscribeChannel(WEB_REMIX, channelId)
         } else {
             innerTube.unsubscribeChannel(WEB_REMIX, channelId)
         }
+        Unit
+    }
+
+    suspend fun feedback(
+        feedbackTokens: List<String>,
+    ): Result<Unit> = runCatchingCancellable {
+        val validTokens = feedbackTokens.filter { it.isNotBlank() }
+        if (validTokens.isEmpty() || !hasLoginCookie()) return@runCatchingCancellable
+        innerTube.feedback(WEB_REMIX, validTokens)
     }
 
     suspend fun getChannelId(browseId: String): String {
