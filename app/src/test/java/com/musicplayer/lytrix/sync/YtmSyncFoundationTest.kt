@@ -17,7 +17,7 @@ import com.musicplayer.lytrix.innertube.models.Thumbnail
 import com.musicplayer.lytrix.innertube.models.ThumbnailRenderer
 import com.musicplayer.lytrix.innertube.models.Thumbnails
 import com.musicplayer.lytrix.innertube.pages.LibraryPage
-import com.musicplayer.lytrix.ui.YoutubePreferencesManager
+import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals

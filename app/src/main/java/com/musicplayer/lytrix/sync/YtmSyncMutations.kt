@@ -4,7 +4,7 @@ import android.content.Context
 import com.musicplayer.lytrix.innertube.YouTube
 import com.musicplayer.lytrix.model.JioSaavnSong
 import com.musicplayer.lytrix.spotify.SpotifyTrackResolver
-import com.musicplayer.lytrix.ui.YoutubePreferencesManager
+import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext

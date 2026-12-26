@@ -1,5 +1,7 @@
 package com.musicplayer.lytrix.ui
 
+import com.musicplayer.lytrix.ui.screens.artist.ArtistProfileScreen
+
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween

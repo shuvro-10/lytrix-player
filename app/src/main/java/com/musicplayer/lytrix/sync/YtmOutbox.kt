@@ -277,7 +277,7 @@ object YtmOutbox {
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
                         scope.launch {
-                            val pref = com.musicplayer.lytrix.ui.YoutubePreferencesManager(context)
+                            val pref = com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager(context)
                             val ytmEnabled = runCatching { pref.ytmSync.first() }.getOrDefault(false)
                             if (!ytmEnabled) return@launch
                             val accountKey = pref.currentAccountKey()

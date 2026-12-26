@@ -47,7 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.musicplayer.lytrix.ui.DataStoreManager
+import com.musicplayer.lytrix.data.preferences.DataStoreManager
 import com.musicplayer.lytrix.ui.theme.SeasonalEventManager
 import com.musicplayer.lytrix.ui.theme.WinterFrostEventRules
 import kotlinx.coroutines.isActive

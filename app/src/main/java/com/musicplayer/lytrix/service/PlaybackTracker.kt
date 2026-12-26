@@ -5,7 +5,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.musicplayer.lytrix.db.PlaytimeDao
 import com.musicplayer.lytrix.db.PlaytimeEntity
-import com.musicplayer.lytrix.ui.PrivacyPreferencesManager
+import com.musicplayer.lytrix.data.preferences.PrivacyPreferencesManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

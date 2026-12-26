@@ -1,5 +1,20 @@
 package com.musicplayer.lytrix.ui
 
+import com.musicplayer.lytrix.ui.screens.rewards.ReferralScreen
+import com.musicplayer.lytrix.ui.screens.rewards.ShopScreen
+import com.musicplayer.lytrix.ui.screens.settings.HiddenFilesScreen
+import com.musicplayer.lytrix.ui.screens.settings.OnlineSettingsScreen
+import com.musicplayer.lytrix.ui.screens.settings.OnlineSettingsSubPage
+import com.musicplayer.lytrix.ui.screens.trash.TrashScreen
+
+import com.musicplayer.lytrix.backup.BackupSyncState
+import com.musicplayer.lytrix.backup.CloudMergeConflict
+import com.musicplayer.lytrix.utils.AnalyticsManager
+import com.musicplayer.lytrix.data.preferences.DataStoreManager
+import com.musicplayer.lytrix.data.preferences.dataStore
+import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
+import com.musicplayer.lytrix.utils.getString
+
 import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
@@ -323,7 +338,7 @@ fun SettingsMainScreen(
     BackHandler { onNavigateBack() }
 
     LaunchedEffect(Unit) {
-        com.musicplayer.lytrix.ui.AnalyticsManager.logScreenView("Settings_Screen")
+        com.musicplayer.lytrix.utils.AnalyticsManager.logScreenView("Settings_Screen")
     }
 
     val themeMode by viewModel.appThemeMode.collectAsState()
@@ -1632,7 +1647,7 @@ fun PreferenceScreen(
     }
 
     if (showAlarmDialog) {
-        com.musicplayer.lytrix.ui.components.MusicAlarmDialog(
+        com.musicplayer.lytrix.ui.component.MusicAlarmDialog(
             accentColor = accentColor,
             onDismiss = {
                 showAlarmDialog = false
@@ -1642,7 +1657,7 @@ fun PreferenceScreen(
     }
 
     if (showSeparatorsDialog) {
-        com.musicplayer.lytrix.ui.components.ArtistSeparatorsDialog(
+        com.musicplayer.lytrix.ui.component.ArtistSeparatorsDialog(
             accentColor = accentColor,
             onDismiss = { showSeparatorsDialog = false },
             onSaved = { updated -> separatorsPreview = updated.joinToString("  ") }
@@ -2243,7 +2258,7 @@ fun BackupRestoreScreen(viewModel: SettingsViewModel, onNavigateBack: () -> Unit
     }
 
     if (showPlaylistPortabilityDialog) {
-        com.musicplayer.lytrix.ui.components.PlaylistPortabilityDialog(
+        com.musicplayer.lytrix.ui.component.PlaylistPortabilityDialog(
             accentColor = accentColor,
             onDismiss = { showPlaylistPortabilityDialog = false }
         )
@@ -3794,7 +3809,7 @@ fun ThemeScreen(
         }
     }
     if (showAppIconDialog) {
-        com.musicplayer.lytrix.ui.components.AppIconPickerDialog(
+        com.musicplayer.lytrix.ui.component.AppIconPickerDialog(
             accentColor = accentColor,
             onDismiss = { showAppIconDialog = false },
             onIconChanged = { currentAppIcon = it }

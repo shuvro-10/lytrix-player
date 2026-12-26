@@ -71,7 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.musicplayer.lytrix.ui.AdManager
-import com.musicplayer.lytrix.ui.DataStoreManager
+import com.musicplayer.lytrix.data.preferences.DataStoreManager
 import com.musicplayer.lytrix.ui.PlayerViewModel
 import com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay
 import com.musicplayer.lytrix.ui.isPremiumVideoThemeActive

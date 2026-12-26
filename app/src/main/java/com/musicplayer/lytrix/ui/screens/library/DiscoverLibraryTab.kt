@@ -1,5 +1,9 @@
 package com.musicplayer.lytrix.ui.screens.library
 
+import com.musicplayer.lytrix.ui.enqueueOnlineSongs
+import com.musicplayer.lytrix.ui.loadYtPlaylistDetails
+import com.musicplayer.lytrix.ui.saveYtPlaylistSilently
+
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
@@ -104,7 +108,7 @@ import com.musicplayer.lytrix.spotify.SpotifyRepository
 import com.musicplayer.lytrix.storage.SongAudioCacheManager
 import com.musicplayer.lytrix.ui.LytrixMediaDetailHero
 import com.musicplayer.lytrix.ui.MetroLibraryMediaCollectionScreen
-import com.musicplayer.lytrix.ui.MetroLibraryPlaylistScreen
+import com.musicplayer.lytrix.ui.screens.album.MetroLibraryPlaylistScreen
 import com.musicplayer.lytrix.ui.library.MetroPodcastShowDetailScreen
 import com.musicplayer.lytrix.ui.downloadAudiobookSecurely
 import com.musicplayer.lytrix.ui.downloadPodcastSecurely
@@ -1304,13 +1308,13 @@ fun DiscoverLibraryTab(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .height(statusBarTop + 20.dp)
+                    .height(statusBarTop + 26.dp)
                     .zIndex(11f)
                     .graphicsLayer { alpha = libraryHeaderCollapseFraction }
                     .background(
                         Brush.verticalGradient(
-                            0f to bgColor.copy(alpha = 0.78f),
-                            0.55f to bgColor.copy(alpha = 0.34f),
+                            0f to bgColor.copy(alpha = 0.92f),
+                            0.58f to bgColor.copy(alpha = 0.56f),
                             1f to Color.Transparent,
                         )
                     ),

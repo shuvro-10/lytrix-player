@@ -1,6 +1,6 @@
 package com.musicplayer.lytrix.ui.component
 
-import com.musicplayer.lytrix.ui.DataStoreManager
+import com.musicplayer.lytrix.data.preferences.DataStoreManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

@@ -3,8 +3,8 @@ package com.musicplayer.lytrix.sync
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.musicplayer.lytrix.innertube.YouTube
-import com.musicplayer.lytrix.ui.PrivacyPreferencesManager
-import com.musicplayer.lytrix.ui.YoutubePreferencesManager
+import com.musicplayer.lytrix.data.preferences.PrivacyPreferencesManager
+import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
 import com.musicplayer.lytrix.ui.generateBackupData
 import com.musicplayer.lytrix.ui.mergeBackupData
 import kotlinx.coroutines.runBlocking

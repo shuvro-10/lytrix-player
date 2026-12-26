@@ -44,7 +44,7 @@ import com.musicplayer.lytrix.ui.stats.WrappedHomeCardPrefs
 import com.musicplayer.lytrix.ui.stats.WrappedStoryDialog
 import com.musicplayer.lytrix.ui.stats.rememberWrappedShareColors
 import com.musicplayer.lytrix.ui.stats.wrappedPalette
-import com.musicplayer.lytrix.ui.OnlineSettingsScreen
+import com.musicplayer.lytrix.ui.screens.settings.OnlineSettingsScreen
 import com.musicplayer.lytrix.ui.screens.settings.AboutScreen
 import com.musicplayer.lytrix.ui.stats.StatisticsScreenContent
 import com.musicplayer.lytrix.ui.theme.MyApplicationTheme

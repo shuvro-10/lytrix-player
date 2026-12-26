@@ -2,7 +2,7 @@ package com.musicplayer.lytrix.sync
 
 import android.content.Context
 import com.musicplayer.lytrix.innertube.YouTube
-import com.musicplayer.lytrix.ui.YoutubePreferencesManager
+import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay

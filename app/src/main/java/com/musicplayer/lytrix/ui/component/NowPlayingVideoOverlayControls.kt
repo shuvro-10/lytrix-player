@@ -1,5 +1,7 @@
 package com.musicplayer.lytrix.ui.component
 
+import com.musicplayer.lytrix.ui.getVideoPlayer
+
 import android.app.Activity
 import android.app.PendingIntent
 import android.app.PictureInPictureParams

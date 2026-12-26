@@ -89,7 +89,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.musicplayer.lytrix.R
 import com.musicplayer.lytrix.model.JioSaavnSong
-import com.musicplayer.lytrix.ui.LytrixGroupedListItem
+import com.musicplayer.lytrix.ui.screens.album.LytrixGroupedListItem
 import com.musicplayer.lytrix.ui.PlayerViewModel
 import com.musicplayer.lytrix.ui.icons.LytrixIcons
 import compose.icons.TablerIcons

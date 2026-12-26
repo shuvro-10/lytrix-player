@@ -90,7 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.musicplayer.lytrix.ui.AdManager
-import com.musicplayer.lytrix.ui.DataStoreManager
+import com.musicplayer.lytrix.data.preferences.DataStoreManager
 import com.musicplayer.lytrix.ui.player.LytrixSeekBarLivePreview
 import com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay
 import com.musicplayer.lytrix.ui.theme.SeasonalEventManager

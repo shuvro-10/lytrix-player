@@ -99,7 +99,9 @@ class LytrixApplication : Application(), ImageLoaderFactory {
         instance = this
         if (isCrashProcess()) return
 
-        if (com.musicplayer.lytrix.ui.PrivacyPreferencesManager.isCrashReportingEnabled(this)) {
+        val crashReportingEnabled = com.musicplayer.lytrix.data.preferences.PrivacyPreferencesManager.isCrashReportingEnabled(this)
+        com.musicplayer.lytrix.crash.CrashHandler.syncCrashlyticsCollection(crashReportingEnabled)
+        if (crashReportingEnabled) {
             com.musicplayer.lytrix.crash.CrashHandler.install(this)
         }
 

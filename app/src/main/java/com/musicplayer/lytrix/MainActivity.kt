@@ -1,5 +1,33 @@
 package com.musicplayer.lytrix
 
+import com.musicplayer.lytrix.ui.getVideoPlayer
+import com.musicplayer.lytrix.ui.loadArchiveToonData
+import com.musicplayer.lytrix.ui.onAppForegrounded
+import com.musicplayer.lytrix.ui.onAppMinimized
+import com.musicplayer.lytrix.ui.openAlbumForSong
+import com.musicplayer.lytrix.ui.setVideoQualityPref
+
+import com.musicplayer.lytrix.ui.clearArtistItems
+import com.musicplayer.lytrix.ui.clearArtistPage
+import com.musicplayer.lytrix.ui.playMusicAlarm
+import com.musicplayer.lytrix.ui.requestToJoinRoom
+import com.musicplayer.lytrix.ui.restoreFirebaseSessionIfValid
+import com.musicplayer.lytrix.ui.setRoomPresence
+
+import com.musicplayer.lytrix.data.preferences.DataStoreManager
+import com.musicplayer.lytrix.utils.AnalyticsManager
+import com.musicplayer.lytrix.ui.screens.listentogether.ListenTogetherHubScreen
+import com.musicplayer.lytrix.ui.screens.listentogether.ListenTogetherScreen
+import com.musicplayer.lytrix.ui.screens.listentogether.MetroRoomScreen
+import com.musicplayer.lytrix.ui.screens.listentogether.MetroSettingsScreen
+import com.musicplayer.lytrix.ui.screens.playlist.PlaylistDetailScreen
+import com.musicplayer.lytrix.ui.screens.profile.FriendsScreen
+import com.musicplayer.lytrix.ui.screens.profile.ProfileEditScreen
+import com.musicplayer.lytrix.ui.screens.profile.ProfileScreen
+import com.musicplayer.lytrix.ui.screens.settings.PowerSavingModeScreen
+import com.musicplayer.lytrix.ui.screens.trash.PremiumTrashConfirmDialog
+import com.musicplayer.lytrix.ui.screens.videos.VideoPlayerFullscreen
+
 
 
 import android.annotation.SuppressLint
@@ -371,7 +399,7 @@ class MainActivity : ComponentActivity() {
 
         }
 
-        if (com.musicplayer.lytrix.ui.PrivacyPreferencesManager.isDisableScreenshot(this)) {
+        if (com.musicplayer.lytrix.data.preferences.PrivacyPreferencesManager.isDisableScreenshot(this)) {
 
             window.setFlags(
 
@@ -399,7 +427,7 @@ class MainActivity : ComponentActivity() {
 
             try {
 
-                val prefManager = com.musicplayer.lytrix.ui.YoutubePreferencesManager(this@MainActivity)
+                val prefManager = com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager(this@MainActivity)
 
                 val cookie = prefManager.cookie.first()
 
@@ -496,7 +524,7 @@ class MainActivity : ComponentActivity() {
 
             val dataStoreManager = remember { DataStoreManager(context) }
 
-            val youtubePrefManager = remember { com.musicplayer.lytrix.ui.YoutubePreferencesManager(context) }
+            val youtubePrefManager = remember { com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager(context) }
 
             val cookieFlow by youtubePrefManager.cookie.collectAsState(initial = "")
 
@@ -583,7 +611,7 @@ class MainActivity : ComponentActivity() {
             val lockScreenPlaying by dataStoreManager.lockScreenPlayingFlow.collectAsState(initial = false)
 
             val useNewPlayerDesign by dataStoreManager.useNewPlayerDesignFlow.collectAsState(initial = true)
-            val playerStyle by dataStoreManager.playerStyleFlow.collectAsState(initial = com.musicplayer.lytrix.ui.DataStoreManager.PLAYER_STYLE_MATERIAL3)
+            val playerStyle by dataStoreManager.playerStyleFlow.collectAsState(initial = com.musicplayer.lytrix.data.preferences.DataStoreManager.PLAYER_STYLE_MATERIAL3)
 
             var showCustomLockScreen by remember { mutableStateOf(false) }
 
@@ -1484,7 +1512,7 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 composable("artwork_settings") {
-                                    com.musicplayer.lytrix.ui.ArtworkSettingsScreen(
+                                    com.musicplayer.lytrix.ui.screens.settings.ArtworkSettingsScreen(
                                         onNavigateBack = {
                                             if (navController.currentBackStackEntry?.destination?.route == "artwork_settings" &&
                                                 navController.previousBackStackEntry != null &&
@@ -1498,7 +1526,7 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 composable("spotify_login") {
-                                    com.musicplayer.lytrix.ui.SpotifyLoginScreen(
+                                    com.musicplayer.lytrix.ui.screens.spotify.SpotifyLoginScreen(
                                         onNavigateBack = {
                                             if (navController.currentBackStackEntry?.destination?.route == "spotify_login" &&
                                                 navController.previousBackStackEntry != null
@@ -1518,7 +1546,7 @@ class MainActivity : ComponentActivity() {
 
                                 composable("privacy_settings") {
 
-                                    com.musicplayer.lytrix.ui.PrivacySettingsScreen(
+                                    com.musicplayer.lytrix.ui.screens.settings.PrivacySettingsScreen(
 
                                         viewModel = playerViewModel,
 
@@ -1539,7 +1567,7 @@ class MainActivity : ComponentActivity() {
 
                                 composable("not_interested_settings") {
 
-                                    com.musicplayer.lytrix.ui.NotInterestedSongsScreen(
+                                    com.musicplayer.lytrix.ui.screens.settings.NotInterestedSongsScreen(
 
                                         viewModel = playerViewModel,
 
@@ -1551,7 +1579,7 @@ class MainActivity : ComponentActivity() {
 
                                 composable("ai_settings") {
 
-                                    com.musicplayer.lytrix.ui.AiSettingsScreen(
+                                    com.musicplayer.lytrix.ui.screens.settings.AiSettingsScreen(
 
                                         onNavigateBack = {
                                             if (navController.currentBackStackEntry?.destination?.route == "ai_settings" &&
@@ -1875,7 +1903,7 @@ class MainActivity : ComponentActivity() {
                                             onNavigateToArtist = { name -> navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(name)}") }
                                         )
                                     } else {
-                                        com.musicplayer.lytrix.ui.ArtistProfileScreen(
+                                        com.musicplayer.lytrix.ui.screens.artist.ArtistProfileScreen(
 
                                             viewModel = playerViewModel,
 
@@ -1908,7 +1936,7 @@ class MainActivity : ComponentActivity() {
 
                                     val params = backStackEntry.arguments?.getString("params")?.takeIf { it != "null" }
 
-                                    com.musicplayer.lytrix.ui.ArtistItemsScreen(
+                                    com.musicplayer.lytrix.ui.screens.artist.ArtistItemsScreen(
 
                                         viewModel = playerViewModel,
 
@@ -2011,7 +2039,7 @@ class MainActivity : ComponentActivity() {
                                     }
 
                                     when (playerStyle) {
-                                        com.musicplayer.lytrix.ui.DataStoreManager.PLAYER_STYLE_APPLE_MUSIC -> {
+                                        com.musicplayer.lytrix.data.preferences.DataStoreManager.PLAYER_STYLE_APPLE_MUSIC -> {
                                         AppleMusicNowPlayingFullScreen(
                                             viewModel = playerViewModel,
                                             song = song,
@@ -2044,7 +2072,7 @@ class MainActivity : ComponentActivity() {
                                             onPlayVideo = { videoToPlay = it }
                                         )
                                         }
-                                        com.musicplayer.lytrix.ui.DataStoreManager.PLAYER_STYLE_M3_EXPRESSIVE -> {
+                                        com.musicplayer.lytrix.data.preferences.DataStoreManager.PLAYER_STYLE_M3_EXPRESSIVE -> {
                                         com.musicplayer.lytrix.ui.player.M3ExpressiveNowPlayingFullScreen(
                                             viewModel = playerViewModel,
                                             song = song,
@@ -2073,7 +2101,7 @@ class MainActivity : ComponentActivity() {
                                             onPlayVideo = { videoToPlay = it }
                                         )
                                         }
-                                        com.musicplayer.lytrix.ui.DataStoreManager.PLAYER_STYLE_CINEMA -> {
+                                        com.musicplayer.lytrix.data.preferences.DataStoreManager.PLAYER_STYLE_CINEMA -> {
                                         com.musicplayer.lytrix.ui.player.CinemaNowPlayingFullScreen(
                                             viewModel = playerViewModel,
                                             song = song,

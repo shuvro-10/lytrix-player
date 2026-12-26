@@ -1,6 +1,13 @@
 @file:kotlin.OptIn(ExperimentalMaterial3Api::class, androidx.media3.common.util.UnstableApi::class)
 package com.musicplayer.lytrix.ui
 
+import com.musicplayer.lytrix.ui.screens.rewards.PremiumStoreScreen
+import com.musicplayer.lytrix.ui.screens.trash.PremiumTrashConfirmDialog
+
+import com.musicplayer.lytrix.data.preferences.DataStoreManager
+import com.musicplayer.lytrix.data.preferences.dataStore
+import com.musicplayer.lytrix.utils.getString
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -118,7 +125,7 @@ import com.airbnb.lottie.compose.LottieCompositionSpec
 import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.animateLottieCompositionAsState
 import com.airbnb.lottie.compose.rememberLottieComposition
-import com.musicplayer.lytrix.ui.VideosScreen
+import com.musicplayer.lytrix.ui.screens.videos.VideosScreen
 
 fun formatTime(ms: Long): String {
     val totalSecs = (ms / 1000).coerceAtLeast(0)
@@ -3357,7 +3364,7 @@ fun activatePremium(context: android.content.Context, days: Int, isPremiumPlus: 
     }
 
     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-        com.musicplayer.lytrix.ui.DataStoreManager(context).savePremiumStatus(true, expiry)
+        com.musicplayer.lytrix.data.preferences.DataStoreManager(context).savePremiumStatus(true, expiry)
         if (isPremiumPlus) {
             context.dataStore.edit { p ->
                 p[androidx.datastore.preferences.core.booleanPreferencesKey("is_premium_plus")] = true

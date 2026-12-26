@@ -5,6 +5,7 @@ plugins {
   alias(libs.plugins.roborazzi)
   alias(libs.plugins.secrets)
   id("com.google.gms.google-services")
+  id("com.google.firebase.crashlytics")
   id("org.jetbrains.kotlin.plugin.serialization")
 }
 
@@ -54,6 +55,9 @@ android {
     }
     debug {
       // Uses the default debug signing config
+      configure<com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension> {
+        mappingFileUploadEnabled = false
+      }
     }
   }
 
@@ -137,6 +141,7 @@ dependencies {
   implementation("com.squareup.retrofit2:converter-gson:2.9.0")
   implementation("com.google.firebase:firebase-database")
   implementation("com.google.firebase:firebase-analytics")
+  implementation("com.google.firebase:firebase-crashlytics")
   implementation("br.com.devsrsouza.compose.icons:tabler-icons:1.1.1")
 // ðŸ”¥ Firebase Authentication (à¦—à§à¦—à¦² à¦²à¦—à¦‡à¦¨à§‡à¦° à¦œà¦¨à§à¦¯ à¦«à¦¾à§Ÿà¦¾à¦°à¦¬à§‡à¦¸ à¦¡à¦¿à¦ªà§‡à¦¨à§à¦¡à§‡à¦¨à§à¦¸à¦¿)
   implementation("com.google.firebase:firebase-auth-ktx:23.0.0")

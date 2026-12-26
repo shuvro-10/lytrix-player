@@ -3,6 +3,12 @@
 
 package com.musicplayer.lytrix.ui.player
 
+import com.musicplayer.lytrix.ui.getEffectiveLyricsPosition
+import com.musicplayer.lytrix.ui.getVideoPlayer
+import com.musicplayer.lytrix.ui.loadNowPlayingRecommendations
+import com.musicplayer.lytrix.ui.switchToAudioMode
+import com.musicplayer.lytrix.ui.switchToVideoMode
+
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -115,7 +121,7 @@ import coil.request.ImageRequest
 import com.musicplayer.lytrix.aod.AodLaunchTrigger
 import com.musicplayer.lytrix.model.Song
 import com.musicplayer.lytrix.model.Video
-import com.musicplayer.lytrix.ui.DataStoreManager
+import com.musicplayer.lytrix.data.preferences.DataStoreManager
 import com.musicplayer.lytrix.ui.LytrixExpressiveSpinner
 import com.musicplayer.lytrix.ui.MeldNowPlayingBelowTheFold
 import com.musicplayer.lytrix.ui.NowPlayingLiveLyricStrip

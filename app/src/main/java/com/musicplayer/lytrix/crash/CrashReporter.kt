@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Process
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.musicplayer.lytrix.BuildConfig
+import com.musicplayer.lytrix.data.preferences.PrivacyPreferencesManager
 import com.musicplayer.lytrix.ui.crash.CrashActivity
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -210,6 +212,38 @@ object CrashHandler {
 
     fun store(context: Context): FileCrashStore = FileCrashStore(File(context.filesDir, "crashes"))
 
+    /**
+     * Enables or disables Firebase Crashlytics collection immediately based on the user's privacy setting.
+     * Wrapped in runCatching so local Robolectric tests without FirebaseApp never throw.
+     */
+    fun syncCrashlyticsCollection(enabled: Boolean) {
+        runCatching {
+            FirebaseCrashlytics.getInstance().isCrashlyticsCollectionEnabled = enabled
+        }
+    }
+
+    private fun reportToCrashlytics(
+        context: Context,
+        report: CrashReport,
+        error: Throwable?,
+        isFatal: Boolean,
+    ) {
+        if (!PrivacyPreferencesManager.isCrashReportingEnabled(context)) return
+        runCatching {
+            val crashlytics = FirebaseCrashlytics.getInstance()
+            crashlytics.setCustomKey("report_kind", report.kind)
+            crashlytics.setCustomKey("report_version", report.version.take(100))
+            crashlytics.setCustomKey("report_summary", report.summary.take(256))
+            crashlytics.log("[${report.kind}] ${report.summary}")
+            if (isFatal && error != null) {
+                crashlytics.recordException(error)
+                crashlytics.sendUnsentReports()
+            } else if (error != null) {
+                crashlytics.recordException(error)
+            }
+        }
+    }
+
     private fun appVersionLabel(): String = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
     private fun platformLabel(thread: Thread = Thread.currentThread()): String =
@@ -226,6 +260,7 @@ object CrashHandler {
             error = error,
         )
         store(context).save(report, markPending = true)
+        reportToCrashlytics(context, report, error, isFatal = true)
         return report.id
     }
 
@@ -256,6 +291,7 @@ object CrashHandler {
                 error = error,
             )
             store(appCtx).save(report, markPending = false)
+            reportToCrashlytics(appCtx, report, error, isFatal = false)
         }
     }
 

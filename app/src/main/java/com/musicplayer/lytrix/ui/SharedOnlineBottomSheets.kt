@@ -1,5 +1,7 @@
 package com.musicplayer.lytrix.ui
 
+import com.musicplayer.lytrix.ui.screens.rewards.requestDownloadWithAd
+
 import android.content.Context
 import android.content.Intent
 import android.os.Environment

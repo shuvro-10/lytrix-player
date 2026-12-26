@@ -5,7 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.musicplayer.lytrix.innertube.YouTube
 import com.musicplayer.lytrix.innertube.models.Artist
 import com.musicplayer.lytrix.innertube.models.PlaylistItem
-import com.musicplayer.lytrix.ui.YoutubePreferencesManager
+import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals

@@ -27,7 +27,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.musicplayer.lytrix.ui.DataStoreManager
+import com.musicplayer.lytrix.data.preferences.DataStoreManager
 import com.musicplayer.lytrix.ui.theme.SeasonalEventManager
 import com.musicplayer.lytrix.ui.theme.WinterFrostEventRules
 import kotlin.math.PI

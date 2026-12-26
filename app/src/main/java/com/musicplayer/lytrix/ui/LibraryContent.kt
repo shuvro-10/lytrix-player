@@ -1,5 +1,9 @@
 package com.musicplayer.lytrix.ui
 
+import com.musicplayer.lytrix.ui.screens.trash.PremiumTrashConfirmDialog
+
+import com.musicplayer.lytrix.utils.AnalyticsManager
+
 import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,7 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
-import com.musicplayer.lytrix.ui.getString
+import com.musicplayer.lytrix.utils.getString
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState

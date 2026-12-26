@@ -28,8 +28,8 @@ import com.materialkolor.PaletteStyle
 import com.materialkolor.rememberDynamicColorScheme
 import com.materialkolor.score.Score
 import com.musicplayer.lytrix.db.ThemePreferencesManager
-import com.musicplayer.lytrix.ui.AppLanguage
-import com.musicplayer.lytrix.ui.LocalAppLanguage
+import com.musicplayer.lytrix.utils.AppLanguage
+import com.musicplayer.lytrix.utils.LocalAppLanguage
 
 val LocalAccentColor = staticCompositionLocalOf { Color(0xFF3182CE) }
 val LocalCustomBackgroundUri = staticCompositionLocalOf { "" }

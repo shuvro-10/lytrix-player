@@ -7,8 +7,8 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import com.musicplayer.lytrix.innertube.YouTube
 import com.musicplayer.lytrix.innertube.models.YouTubeClient
-import com.musicplayer.lytrix.ui.PrivacyPreferencesManager
-import com.musicplayer.lytrix.ui.YoutubePreferencesManager
+import com.musicplayer.lytrix.data.preferences.PrivacyPreferencesManager
+import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

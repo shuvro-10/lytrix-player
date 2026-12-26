@@ -31,7 +31,7 @@ import com.musicplayer.lytrix.R
 import com.musicplayer.lytrix.innertube.YouTube
 import com.musicplayer.lytrix.innertube.PlaybackAuthState
 import com.musicplayer.lytrix.innertube.models.AccountChannel
-import com.musicplayer.lytrix.ui.YoutubePreferencesManager
+import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

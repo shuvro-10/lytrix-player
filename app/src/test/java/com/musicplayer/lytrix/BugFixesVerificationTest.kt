@@ -25,10 +25,10 @@ import com.musicplayer.lytrix.playback.DownloadFileHelper
 import com.musicplayer.lytrix.receiver.BootCompletedReceiver
 import com.musicplayer.lytrix.stats.ListeningInsightsRepository
 import com.musicplayer.lytrix.sync.NewReleaseReceiver
-import com.musicplayer.lytrix.ui.PrivacyPreferencesManager
-import com.musicplayer.lytrix.ui.YoutubePreferencesManager
+import com.musicplayer.lytrix.data.preferences.PrivacyPreferencesManager
+import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
 import com.musicplayer.lytrix.ui.crash.CrashLogsActivity
-import com.musicplayer.lytrix.ui.dataStore
+import com.musicplayer.lytrix.data.preferences.dataStore
 import com.musicplayer.lytrix.ui.buildMergedLocalRestorePayload
 import com.musicplayer.lytrix.ui.generateBackupData
 import com.musicplayer.lytrix.ui.isValidLytrixBackup

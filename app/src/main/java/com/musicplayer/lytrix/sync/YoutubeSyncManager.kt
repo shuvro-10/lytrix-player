@@ -10,7 +10,7 @@ import com.musicplayer.lytrix.innertube.models.PodcastItem
 import com.musicplayer.lytrix.innertube.models.SongItem
 import com.musicplayer.lytrix.innertube.models.YTItem
 import com.musicplayer.lytrix.innertube.utils.completed
-import com.musicplayer.lytrix.ui.YoutubePreferencesManager
+import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async

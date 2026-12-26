@@ -3,6 +3,15 @@
 
 package com.musicplayer.lytrix.ui.player
 
+import com.musicplayer.lytrix.ui.getEffectiveLyricsPosition
+import com.musicplayer.lytrix.ui.getVideoPlayer
+import com.musicplayer.lytrix.ui.isSong16by9
+import com.musicplayer.lytrix.ui.mapAudioToVideoPosition
+import com.musicplayer.lytrix.ui.seekFromLyrics
+import com.musicplayer.lytrix.ui.toggleVideoResizeMode
+
+import com.musicplayer.lytrix.ui.forceSyncToFirebase
+
 import com.musicplayer.lytrix.ui.component.NowPlayingVideoOverlayControls
 
 import android.app.Activity

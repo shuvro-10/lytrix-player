@@ -1,5 +1,8 @@
 package com.musicplayer.lytrix.ui.screens.search
 
+import com.musicplayer.lytrix.ui.loadExploreCategory
+import com.musicplayer.lytrix.ui.loadMoodArtwork
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -30,12 +33,15 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +64,9 @@ import com.musicplayer.lytrix.ui.PlayerViewModel
 import com.musicplayer.lytrix.model.JioSaavnSong
 import com.musicplayer.lytrix.ui.HorizontalYtMusicSection
 import com.musicplayer.lytrix.ui.LytrixHorizontalCardSectionShimmer
+import com.musicplayer.lytrix.ui.MetroSectionTitle
+import com.musicplayer.lytrix.ui.MetroVideoMultiBrowseCarousel
+import com.musicplayer.lytrix.ui.MetroYtMultiBrowseCarousel
 import com.musicplayer.lytrix.ui.SimpMoodCategoryCard
 import com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay
 import com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive
@@ -246,40 +255,200 @@ fun DiscoverSearchTab(
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
-                    IconButton(onClick = { onSelectExploreCategoryName(null) }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    FilledTonalIconButton(
+                        onClick = { onSelectExploreCategoryName(null) },
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                        )
                     }
-                    Text(
-                        text = selectedExploreCategoryName,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "MOOD & GENRES",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.8.sp,
+                        )
+                        Text(
+                            text = selectedExploreCategoryName,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = onBgColor,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 if (exploreCategoryPlaylists.isEmpty()) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        LytrixHorizontalCardSectionShimmer()
-                        LytrixHorizontalCardSectionShimmer()
-                    }
+                    MoodCategoryDetailShimmer(modifier = Modifier.fillMaxSize())
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomListPadding)) {
+                    val handleCategoryTrackAction: (PlayerViewModel.YtMusicTrack) -> Unit = { track ->
+                        val isAlbum = track.itemType.equals("Album", ignoreCase = true) || track.artist.contains("Album", ignoreCase = true)
+                        val isPlaylistOrAlbum = isAlbum ||
+                            track.itemType.equals("Playlist", ignoreCase = true) ||
+                            track.artist.contains("Playlist", ignoreCase = true) ||
+                            track.artist.contains("Station", ignoreCase = true)
+                        if (isPlaylistOrAlbum) {
+                            onOpenYtPlaylistSheet(track, if (isAlbum) "Album" else "Playlist")
+                        } else {
+                            onOpenSongSheet(JioSaavnSong(track.id, track.title, track.artist, track.thumbnailUrl.orEmpty(), ""))
+                        }
+                    }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = bottomListPadding),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
                         items(exploreCategoryPlaylists) { section ->
-                            HorizontalYtMusicSection(
-                                title = section.title,
-                                tracks = section.tracks,
-                                viewModel = viewModel,
-                                onBgColor = onBgColor,
-                            ) { track ->
-                                val isAlbum = track.itemType == "Album" || track.artist.contains("Album", ignoreCase = true)
-                                val isPlaylistOrAlbum = isAlbum || track.artist.contains("Playlist", ignoreCase = true) || track.artist.contains("Station", ignoreCase = true)
-                                if (isPlaylistOrAlbum) {
-                                    onOpenYtPlaylistSheet(track, if (isAlbum) "Album" else "Playlist")
+                            val isExplicitVideoTitle = section.title.contains("video", ignoreCase = true) ||
+                                section.title.contains("live", ignoreCase = true) ||
+                                section.title.contains("performance", ignoreCase = true)
+                            val hasContainers = section.tracks.any {
+                                it.itemType.equals("Album", true) ||
+                                    it.itemType.equals("Playlist", true) ||
+                                    it.itemType.equals("Artist", true)
+                            }
+                            val allVideoItems = section.tracks.isNotEmpty() && !hasContainers && section.tracks.all { t ->
+                                t.itemType.equals("Video", true) || t.itemType.equals("Live", true)
+                            }
+                            val isVideoSection = !hasContainers && (allVideoItems || isExplicitVideoTitle)
+
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                MetroSectionTitle(
+                                    title = section.title,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                if (isVideoSection) {
+                                    MetroVideoMultiBrowseCarousel(
+                                        tracks = section.tracks,
+                                        onTrackClick = { track, _ -> handleCategoryTrackAction(track) },
+                                        onTrackLongClick = { track -> handleCategoryTrackAction(track) },
+                                    )
                                 } else {
-                                    onOpenSongSheet(JioSaavnSong(track.id, track.title, track.artist, track.thumbnailUrl ?: "", ""))
+                                    MetroYtMultiBrowseCarousel(
+                                        tracks = section.tracks,
+                                        onTrackClick = { track, _ -> handleCategoryTrackAction(track) },
+                                        onTrackLongClick = { track -> handleCategoryTrackAction(track) },
+                                    )
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoodCategoryDetailShimmer(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        // Section 1: Square multi-browse carousel skeleton
+        MoodCarouselSkeletonRow(isVideo = false)
+        // Section 2: 16:9 Music Videos carousel skeleton
+        MoodCarouselSkeletonRow(isVideo = true)
+        // Section 3: Square multi-browse carousel skeleton
+        MoodCarouselSkeletonRow(isVideo = false)
+    }
+}
+
+@Composable
+private fun MoodCarouselSkeletonRow(isVideo: Boolean) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .width(if (isVideo) 180.dp else 150.dp)
+                .height(22.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .shimmer(),
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        if (isVideo) {
+            androidx.compose.foundation.lazy.LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                userScrollEnabled = false,
+            ) {
+                items(2) {
+                    Column(modifier = Modifier.width(280.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .shimmer(),
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.75f)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .shimmer(),
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.45f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .shimmer(),
+                        )
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                repeat(3) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .shimmer(),
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.82f)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .shimmer(),
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.55f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .shimmer(),
+                        )
                     }
                 }
             }

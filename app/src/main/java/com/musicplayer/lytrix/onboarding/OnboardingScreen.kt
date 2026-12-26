@@ -411,7 +411,7 @@ fun OnboardingScreen(
                         lineHeight = 18.sp,
                     )
                     Text(
-                        "• Local Crash Logs: Diagnostics remain stored locally on your device so you can inspect them anytime.",
+                        "• Crash & Playback Diagnostics (Optional): When enabled, redacted crash reports (never cookies, tokens, or account secrets) are sent to Firebase Crashlytics to fix bugs faster. You can turn this off anytime in Privacy Settings.",
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
                     )
