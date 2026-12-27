@@ -369,46 +369,68 @@ object YouTube {
                     ?.sectionListRenderer
                     ?.contents
                     .orEmpty()
-            val topItems = mutableListOf<YTItem>()
-            val summaries = mutableListOf<SearchSummary>()
+            val allItems = mutableListOf<Pair<YTItem, String?>>()
+            val shelfSummaries = mutableListOf<SearchSummary>()
 
             contents.forEach { content ->
                 content.musicCardShelfRenderer?.let { renderer ->
-                    topItems +=
-                        listOfNotNull(SearchSummaryPage.fromMusicCardShelfRenderer(renderer))
-                            .plus(
-                                renderer.contents
-                                    ?.mapNotNull { it.musicResponsiveListItemRenderer }
-                                    ?.mapNotNull { SearchSummaryPage.fromMusicResponsiveListItemRenderer(it) }
-                                    .orEmpty(),
-                            )
+                    val cardItem = SearchSummaryPage.fromMusicCardShelfRenderer(renderer)
+                    if (cardItem != null) {
+                        allItems.add(cardItem to "Top result")
+                    }
+                    renderer.contents
+                        ?.mapNotNull { it.musicResponsiveListItemRenderer }
+                        ?.forEach { relatedRenderer ->
+                            val ytItem = SearchSummaryPage.fromMusicResponsiveListItemRenderer(relatedRenderer) ?: return@forEach
+                            if (ytItem is SongItem && ytItem.artists.isEmpty() && cardItem is ArtistItem) {
+                                allItems.add(
+                                    ytItem.copy(
+                                        artists = listOf(Artist(name = cardItem.title, id = cardItem.id)),
+                                    ) to "Top result related",
+                                )
+                            } else {
+                                allItems.add(ytItem to "Top result related")
+                            }
+                        }
                     return@forEach
                 }
 
                 content.itemSectionRenderer?.contents?.let { sectionContents ->
-                    topItems +=
-                        sectionContents.mapNotNull {
-                            it.musicResponsiveListItemRenderer?.let { renderer ->
-                                SearchSummaryPage.fromMusicResponsiveListItemRenderer(renderer)
+                    sectionContents.forEach { sectionContent ->
+                        sectionContent.musicShelfRenderer?.toSearchSummary()?.let { summary ->
+                            if (!summary.title.equals("Profiles", ignoreCase = true)) {
+                                shelfSummaries.add(summary)
+                            }
+                            return@forEach
+                        }
+                        sectionContent.musicResponsiveListItemRenderer?.let { renderer ->
+                            val typeLabel =
+                                renderer.flexColumns
+                                    .getOrNull(1)
+                                    ?.musicResponsiveListItemFlexColumnRenderer
+                                    ?.text
+                                    ?.runs
+                                    ?.firstOrNull()
+                                    ?.text
+                                    ?.trim()
+                            val ytItem = SearchSummaryPage.fromMusicResponsiveListItemRenderer(renderer) ?: return@forEach
+                            if (!typeLabel.equals("Profile", ignoreCase = true)) {
+                                allItems.add(ytItem to typeLabel)
                             }
                         }
-                    summaries +=
-                        sectionContents.mapNotNull { it.musicShelfRenderer?.toSearchSummary() }
+                    }
                     return@forEach
                 }
 
-                content.musicShelfRenderer?.toSearchSummary()?.let(summaries::add)
+                content.musicShelfRenderer?.toSearchSummary()?.let { summary ->
+                    if (!summary.title.equals("Profiles", ignoreCase = true)) {
+                        shelfSummaries.add(summary)
+                    }
+                }
             }
 
             SearchSummaryPage(
-                summaries =
-                    buildList {
-                        topItems
-                            .distinctBy { it.id }
-                            .takeIf { it.isNotEmpty() }
-                            ?.let { add(SearchSummary(title = "Top results", items = it)) }
-                        addAll(summaries)
-                    },
+                summaries = SearchSummaryPage.buildOrderedSummaries(allItems, shelfSummaries),
             )
         }
 

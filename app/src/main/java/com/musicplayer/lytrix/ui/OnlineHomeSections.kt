@@ -190,6 +190,77 @@ internal fun MixesSection(items: List<PlayerViewModel.YtMusicTrack>, viewModel: 
 }
 
 @Composable
+internal fun SpeedDialReorderDialog(
+    viewModel: PlayerViewModel,
+    onDismiss: () -> Unit,
+) {
+    var reorderList by remember { mutableStateOf(viewModel.getPinnedSpeedDialTracks()) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text("Reorder pinned Speed dial", fontWeight = FontWeight.Bold) },
+        text = {
+            if (reorderList.size <= 1) {
+                Text(
+                    "Pin at least 2 tracks to reorder your Speed dial.",
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(reorderList, key = { _, t -> t.id }) { idx, track ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            coil.compose.AsyncImage(
+                                model = track.thumbnailUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(
+                                enabled = idx > 0,
+                                onClick = {
+                                    viewModel.movePinnedSpeedDialTrack(track.id, -1)
+                                    reorderList = viewModel.getPinnedSpeedDialTracks()
+                                },
+                            ) {
+                                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move up")
+                            }
+                            IconButton(
+                                enabled = idx < reorderList.lastIndex,
+                                onClick = {
+                                    viewModel.movePinnedSpeedDialTrack(track.id, +1)
+                                    reorderList = viewModel.getPinnedSpeedDialTracks()
+                                },
+                            ) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move down")
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done", fontWeight = FontWeight.Bold) }
+        },
+    )
+}
+
+@Composable
 @kotlin.OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 internal fun SpeedDialSection(items: List<PlayerViewModel.YtMusicTrack>, viewModel: PlayerViewModel, onClick: (PlayerViewModel.YtMusicTrack) -> Unit, onLongClick: (PlayerViewModel.YtMusicTrack) -> Unit) {
@@ -197,11 +268,11 @@ internal fun SpeedDialSection(items: List<PlayerViewModel.YtMusicTrack>, viewMod
     if (items.isEmpty()) return
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Text(
-            text = "Speed dial", 
-            color = Color(0xFFFF8A80), 
-            fontSize = 22.sp, 
-            fontWeight = FontWeight.ExtraBold, 
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+            text = "Speed dial",
+            color = Color(0xFFFF8A80),
+            fontSize = 22.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
         )
         val configuration = androidx.compose.ui.platform.LocalConfiguration.current
         val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -264,6 +335,24 @@ internal fun SpeedDialSection(items: List<PlayerViewModel.YtMusicTrack>, viewMod
                                         )
                                         Box(modifier = Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
                                             colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)), startY = 50f)))
+                                        if (pinnedIds.contains(track.id)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                                    .size(20.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.55f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PushPin,
+                                                    contentDescription = "Pinned",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp),
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = track.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                                             modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp, end = 24.dp),
@@ -349,6 +438,7 @@ internal fun YtSongMenuBody(
     onChooseVersion: (() -> Unit)? = null,
     onAddToSpotifyPlaylist: (() -> Unit)? = null,
     onPinToSpeedDial: () -> Unit,
+    onReorderSpeedDial: (() -> Unit)? = null,
     onNotInterested: () -> Unit = {},
     isMetroGuest: Boolean = false,
     onSuggestToHost: () -> Unit = {},
@@ -413,6 +503,13 @@ internal fun YtSongMenuBody(
                         text = if (isPinnedToSpeedDial) "Unpin from Speed Dial" else "Pin to Speed Dial",
                         onClick = onPinToSpeedDial
                     )
+                    if (isPinnedToSpeedDial && onReorderSpeedDial != null) {
+                        LytrixBottomSheetListItem(
+                            icon = Icons.Rounded.SwapVert,
+                            text = "Reorder pinned Speed dial",
+                            onClick = onReorderSpeedDial
+                        )
+                    }
                 }
                 if (showNotInterested) {
                     LytrixBottomSheetListItem(

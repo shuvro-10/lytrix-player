@@ -181,7 +181,7 @@ fun AiSettingsScreen(
                                     aiProvider = p
                                     savePref(AiConstants.KEY_AI_PROVIDER, p)
                                     val defaultEndpoint = AiConstants.aiProviders[p].orEmpty()
-                                    if (p != "Custom" && p != "DeepL") {
+                                    if (p != "Custom" && p != "DeepL" && p != com.musicplayer.lytrix.lyrics.ai.FreeTranslateService.PROVIDER_NAME) {
                                         baseUrl = defaultEndpoint
                                         savePref(AiConstants.KEY_BASE_URL, defaultEndpoint)
                                     }
@@ -654,229 +654,121 @@ fun AiSettingsScreen(
         )
     }
 
-    // ── MAIN UI ─────────────────────────────────────────────────────────────
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "AI lyrics translation",
-                        color = textColor,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 20.sp
+    // ── MAIN UI (Modern M3 Metrolist SettingsSubScreen) ────────────────────
+    val isFreeProvider = aiProvider == com.musicplayer.lytrix.lyrics.ai.FreeTranslateService.PROVIDER_NAME
+    SettingsSubScreen(
+        title = "AI & Free translation",
+        onNavigateBack = onNavigateBack,
+    ) {
+        SettingsSubScreenGroup(
+            title = "Provider",
+            items = buildList {
+                add(
+                    SettingsSubScreenItem(
+                        title = "Translation provider",
+                        description = aiProvider,
+                        icon = TablerIcons.Compass,
+                        onClick = { showProviderDialog = true },
                     )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(TablerIcons.ArrowLeft, contentDescription = "Back", tint = textColor)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = appBg)
-            )
-        },
-        containerColor = appBg
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // ── Section 1: AI Provider ──────────────────────────────────────
-            item {
-                Text(
-                    text = "AI Provider",
-                    color = headerColor,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp)
                 )
-            }
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg)
-                ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showProviderDialog = true }
-                                .padding(vertical = 16.dp, horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier.size(38.dp).clip(CircleShape).background(iconBg),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(TablerIcons.Compass, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(Modifier.width(16.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("Provider", color = textColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text(aiProvider, color = textColor.copy(alpha = 0.6f), fontSize = 13.sp)
-                            }
-                            IconButton(onClick = { showProviderHelpDialog = true }) {
-                                Icon(TablerIcons.InfoCircle, contentDescription = "Help", tint = headerColor, modifier = Modifier.size(22.dp))
-                            }
-                        }
-
-                        if (aiProvider == "Custom") {
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.05f), modifier = Modifier.padding(horizontal = 16.dp))
-                            AiSettingsRowItem(
-                                icon = TablerIcons.ExternalLink,
-                                title = "Base URL",
-                                subtitle = baseUrl.ifBlank { "Not set" },
-                                iconBg = iconBg,
-                                iconTint = iconTint,
-                                textColor = textColor,
-                                onClick = { showBaseUrlDialog = true }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // ── Section 2: API credentials ──────────────────────────────────
-            item {
-                Text(
-                    text = "API credentials",
-                    color = headerColor,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp)
+                add(
+                    SettingsSubScreenItem(
+                        title = "How to get API keys",
+                        description = "View provider setup links & help",
+                        icon = TablerIcons.InfoCircle,
+                        onClick = { showProviderHelpDialog = true },
+                    )
                 )
-            }
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg)
-                ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        if (aiProvider == "DeepL") {
-                            AiSettingsRowItem(
-                                icon = TablerIcons.Key,
-                                title = "DeepL API key",
-                                subtitle = if (deeplApiKey.isNotBlank()) "•".repeat(minOf(deeplApiKey.length, 10)) else "Not set",
-                                iconBg = iconBg,
-                                iconTint = iconTint,
-                                textColor = textColor,
-                                onClick = { showDeeplApiKeyDialog = true }
-                            )
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.05f), modifier = Modifier.padding(horizontal = 16.dp))
-                            AiSettingsRowItem(
-                                icon = TablerIcons.Adjustments,
-                                title = "Formality",
-                                subtitle = when (deeplFormality) {
-                                    "more" -> "More formal"
-                                    "less" -> "Less formal"
-                                    else -> "Default"
-                                },
-                                iconBg = iconBg,
-                                iconTint = iconTint,
-                                textColor = textColor,
-                                onClick = { showDeeplFormalityDialog = true }
-                            )
-                        } else {
-                            AiSettingsRowItem(
-                                icon = TablerIcons.Key,
-                                title = "API key",
-                                subtitle = if (apiKey.isNotBlank()) "•".repeat(minOf(apiKey.length, 10)) else "Not set",
-                                iconBg = iconBg,
-                                iconTint = iconTint,
-                                textColor = textColor,
-                                onClick = { showApiKeyDialog = true }
-                            )
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.05f), modifier = Modifier.padding(horizontal = 16.dp))
-                            AiSettingsRowItem(
-                                icon = TablerIcons.Bolt,
-                                title = "Model",
-                                subtitle = model.ifBlank { "Not set" },
-                                iconBg = iconBg,
-                                iconTint = iconTint,
-                                textColor = textColor,
-                                onClick = { showModelDialog = true }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // ── Section 3: Translation mode ─────────────────────────────────
-            item {
-                Text(
-                    text = "Translation mode",
-                    color = headerColor,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp)
-                )
-            }
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg)
-                ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        if (aiProvider != "DeepL") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showTranslateModeDialog = true }
-                                    .padding(vertical = 16.dp, horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(38.dp).clip(CircleShape).background(iconBg),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(TablerIcons.Language, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
-                                }
-                                Spacer(Modifier.width(16.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text("Translation mode", color = textColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        if (translateMode == "Literal") "Translation (Meaning)" else "Transcription (Pronunciation)",
-                                        color = textColor.copy(alpha = 0.6f),
-                                        fontSize = 13.sp
-                                    )
-                                }
-                                IconButton(onClick = { showTranslateModeHelpDialog = true }) {
-                                    Icon(TablerIcons.InfoCircle, contentDescription = "Help", tint = headerColor, modifier = Modifier.size(22.dp))
-                                }
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.05f), modifier = Modifier.padding(horizontal = 16.dp))
-                            AiSettingsRowItem(
-                                icon = TablerIcons.Edit,
-                                title = "System prompt",
-                                subtitle = if (systemPrompt.isNotBlank()) "Custom (${systemPrompt.take(25)}...)" else "Default",
-                                iconBg = iconBg,
-                                iconTint = iconTint,
-                                textColor = textColor,
-                                onClick = { showSystemPromptDialog = true }
-                            )
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.05f), modifier = Modifier.padding(horizontal = 16.dp))
-                        }
-
-                        AiSettingsRowItem(
-                            icon = TablerIcons.World,
-                            title = "Target language",
-                            subtitle = AiConstants.LanguageCodeToName[targetLanguage] ?: targetLanguage,
-                            iconBg = iconBg,
-                            iconTint = iconTint,
-                            textColor = textColor,
-                            onClick = { showLanguageDialog = true }
+                if (aiProvider == "Custom") {
+                    add(
+                        SettingsSubScreenItem(
+                            title = "Base URL",
+                            description = baseUrl.ifBlank { "Not set" },
+                            icon = TablerIcons.ExternalLink,
+                            onClick = { showBaseUrlDialog = true },
                         )
-                    }
+                    )
                 }
-            }
+            },
+        )
 
-            item { Spacer(modifier = Modifier.height(32.dp)) }
-        }
+        SettingsSubScreenGroup(
+            title = "API credentials",
+            items = when {
+                isFreeProvider -> listOf(
+                    SettingsSubScreenItem(
+                        title = "No API key needed",
+                        description = "Uses free translation automatically with local caching",
+                        icon = TablerIcons.Bolt,
+                        onClick = { showProviderHelpDialog = true },
+                    )
+                )
+                aiProvider == "DeepL" -> listOf(
+                    SettingsSubScreenItem(
+                        title = "DeepL API key",
+                        description = if (deeplApiKey.isNotBlank()) "•".repeat(minOf(deeplApiKey.length, 10)) else "Not set",
+                        icon = TablerIcons.Key,
+                        onClick = { showDeeplApiKeyDialog = true },
+                    ),
+                    SettingsSubScreenItem(
+                        title = "Formality",
+                        description = when (deeplFormality) {
+                            "more" -> "More formal"
+                            "less" -> "Less formal"
+                            else -> "Default"
+                        },
+                        icon = TablerIcons.Adjustments,
+                        onClick = { showDeeplFormalityDialog = true },
+                    ),
+                )
+                else -> listOf(
+                    SettingsSubScreenItem(
+                        title = "API key",
+                        description = if (apiKey.isNotBlank()) "•".repeat(minOf(apiKey.length, 10)) else "Not set",
+                        icon = TablerIcons.Key,
+                        onClick = { showApiKeyDialog = true },
+                    ),
+                    SettingsSubScreenItem(
+                        title = "Model",
+                        description = model.ifBlank { "Not set" },
+                        icon = TablerIcons.Bolt,
+                        onClick = { showModelDialog = true },
+                    ),
+                )
+            },
+        )
+
+        SettingsSubScreenGroup(
+            title = "Translation mode",
+            items = buildList {
+                if (aiProvider != "DeepL" && !isFreeProvider) {
+                    add(
+                        SettingsSubScreenItem(
+                            title = "Mode",
+                            description = if (translateMode == "Literal") "Translation (Meaning)" else "Transcription (Pronunciation)",
+                            icon = TablerIcons.Language,
+                            onClick = { showTranslateModeDialog = true },
+                        )
+                    )
+                    add(
+                        SettingsSubScreenItem(
+                            title = "System prompt",
+                            description = if (systemPrompt.isNotBlank()) "Custom (${systemPrompt.take(25)}...)" else "Default",
+                            icon = TablerIcons.Edit,
+                            onClick = { showSystemPromptDialog = true },
+                        )
+                    )
+                }
+                add(
+                    SettingsSubScreenItem(
+                        title = "Target language",
+                        description = "${AiConstants.LanguageCodeToName[targetLanguage] ?: targetLanguage} (${targetLanguage.uppercase()})",
+                        icon = TablerIcons.World,
+                        onClick = { showLanguageDialog = true },
+                    )
+                )
+            },
+        )
     }
 }
 

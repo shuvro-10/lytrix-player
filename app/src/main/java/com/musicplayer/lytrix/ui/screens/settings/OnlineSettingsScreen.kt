@@ -134,6 +134,7 @@ enum class OnlineSettingsSubPage {
     SPOTIFY,
     STREAMING,
     RELEASES_DOWNLOADS,
+    CUSTOMIZE_HOME,
 }
 
 @Composable
@@ -147,6 +148,7 @@ fun OnlineSettingsScreen(
     onNavigateToMainSettings: (() -> Unit)? = null,
     onSwitchChannel: () -> Unit = {},
     initialSubPage: OnlineSettingsSubPage? = null,
+    playerViewModel: PlayerViewModel? = null,
 ) {
     var activeSubPage by rememberSaveable(initialSubPage) { mutableStateOf(initialSubPage) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -359,6 +361,13 @@ fun OnlineSettingsScreen(
             )
         }
 
+        OnlineSettingsSubPage.CUSTOMIZE_HOME -> {
+            CustomizeHomeExploreSubPage(
+                playerViewModel = playerViewModel,
+                onBack = handleSubPageBack,
+            )
+        }
+
         OnlineSettingsSubPage.RELEASES_DOWNLOADS -> {
             ReleasesDownloadsSubPage(
                 newReleaseAlertsEnabled = newReleaseAlertsEnabled,
@@ -393,6 +402,13 @@ fun OnlineSettingsScreen(
                 if (autoExportToStorage) add("Auto export MP3")
             }.joinToString(" • ")
 
+            val sectionConfig by com.musicplayer.lytrix.data.preferences.DiscoverSectionPreferences.observe(context).collectAsState()
+            val customizeSummary = if (sectionConfig.hiddenCount() == 0) {
+                "All Home & Explore sections visible"
+            } else {
+                "${sectionConfig.hiddenCount()} section(s) hidden"
+            }
+
             val sections = remember(
                 isLoggedIn,
                 accountNameState,
@@ -400,6 +416,7 @@ fun OnlineSettingsScreen(
                 spotifyAccountName,
                 streamingSummary,
                 alertsDownloadsSummary,
+                customizeSummary,
                 isPrem,
                 onNavigateToArtworkSettings,
                 onNavigateToAiSettings,
@@ -465,9 +482,9 @@ fun OnlineSettingsScreen(
                                 ),
                                 MetrolistSettingsEntry(
                                     icon = TablerIcons.Language,
-                                    title = "AI Lyrics Translation",
-                                    subtitle = "Translate lyrics & Gemini assistant settings",
-                                    keywords = "ai lyrics translation gemini language",
+                                    title = "Lyrics & Translation",
+                                    subtitle = "Display, romanization, providers & AI translation",
+                                    keywords = "ai lyrics translation gemini language romanize font align blur",
                                     onClick = onNavigateToAiSettings,
                                 ),
                             ),
@@ -483,6 +500,13 @@ fun OnlineSettingsScreen(
                                     subtitle = alertsDownloadsSummary,
                                     keywords = "release alerts subscribed artists feed download auto export mp3 id3",
                                     onClick = { activeSubPage = OnlineSettingsSubPage.RELEASES_DOWNLOADS },
+                                ),
+                                MetrolistSettingsEntry(
+                                    icon = TablerIcons.Home,
+                                    title = "Customize Home & Explore",
+                                    subtitle = customizeSummary,
+                                    keywords = "customize home explore sections hide show speed dial atmosphere mixes community",
+                                    onClick = { activeSubPage = OnlineSettingsSubPage.CUSTOMIZE_HOME },
                                 ),
                                 MetrolistSettingsEntry(
                                     icon = TablerIcons.Shield,
@@ -523,6 +547,8 @@ fun OnlineSettingsScreen(
                     MetrolistSettingsEntry(TablerIcons.Cut, "SponsorBlock Auto-Skip & Categories", "Streaming & SponsorBlock • Skip sponsors, intros & outros", "sponsorblock skip toast intro outro categories", onClick = { activeSubPage = OnlineSettingsSubPage.STREAMING }),
                     MetrolistSettingsEntry(TablerIcons.Bell, "Artist New Release Alerts & Feed", "Releases & Auto-Export • Notify when artists drop music", "artist new release alerts feed notify", onClick = { activeSubPage = OnlineSettingsSubPage.RELEASES_DOWNLOADS }),
                     MetrolistSettingsEntry(TablerIcons.Download, "Auto Export to Music/Lytrix", "Releases & Auto-Export • Save ID3-tagged MP3 automatically", "auto export storage mp3 id3 download", onClick = { activeSubPage = OnlineSettingsSubPage.RELEASES_DOWNLOADS }),
+                    MetrolistSettingsEntry(TablerIcons.Home, "Customize Home & Explore", "Show/hide sections & reorder Speed dial", "customize home explore sections hide show speed dial reorder atmosphere mixes community", onClick = { activeSubPage = OnlineSettingsSubPage.CUSTOMIZE_HOME }),
+                    MetrolistSettingsEntry(TablerIcons.Home, "Reorder pinned Speed dial", "Customize Home & Explore • Move pinned tiles up or down", "speed dial reorder pin order arrange explore", onClick = { activeSubPage = OnlineSettingsSubPage.CUSTOMIZE_HOME }),
                 )
             }
 
@@ -1889,6 +1915,107 @@ fun SpotifySettingsSwitchItem(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = Color(0xFF1DB954)
             )
+        )
+    }
+}
+
+@Composable
+private fun CustomizeHomeExploreSubPage(
+    playerViewModel: PlayerViewModel? = null,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val cfg by com.musicplayer.lytrix.data.preferences.DiscoverSectionPreferences.observe(context).collectAsState()
+    val prefs = com.musicplayer.lytrix.data.preferences.DiscoverSectionPreferences
+    val pinnedIds by (playerViewModel?.pinnedIds?.collectAsState() ?: remember { mutableStateOf(emptySet<String>()) })
+    var showReorderDialog by remember { mutableStateOf(false) }
+
+    if (showReorderDialog && playerViewModel != null) {
+        com.musicplayer.lytrix.ui.SpeedDialReorderDialog(
+            viewModel = playerViewModel,
+            onDismiss = { showReorderDialog = false },
+        )
+    }
+
+    SettingsSubScreen(
+        title = "Customize Home & Explore",
+        onNavigateBack = onBack,
+    ) {
+        SettingsSubScreenGroup(
+            title = "Home Tab",
+            items = listOf(
+                switchSettingsItem("Mood Filter Chips", "Workout, Relax, Energize chips at top", cfg.showHomeMoodChips, {
+                    prefs.setFlag(context, prefs.KEY_HOME_MOOD_CHIPS, it)
+                }),
+                switchSettingsItem("Atmosphere Mood Card", "Interactive weather & time-of-day hero card", cfg.showHomeAtmosphereCard, {
+                    prefs.setFlag(context, prefs.KEY_HOME_ATMOSPHERE_CARD, it)
+                }),
+                switchSettingsItem("Mood Tracks", "Recommended tracks for active mood", cfg.showHomeMoodTracks, {
+                    prefs.setFlag(context, prefs.KEY_HOME_MOOD_TRACKS, it)
+                }),
+                switchSettingsItem("Mood Playlists", "Playlists curated for active mood", cfg.showHomeMoodPlaylists, {
+                    prefs.setFlag(context, prefs.KEY_HOME_MOOD_PLAYLISTS, it)
+                }),
+                switchSettingsItem("Mood Podcasts", "Podcast episodes matching current mood", cfg.showHomeMoodPodcasts, {
+                    prefs.setFlag(context, prefs.KEY_HOME_MOOD_PODCASTS, it)
+                }),
+                switchSettingsItem("Mood Audiobooks", "Audiobooks matching current mood", cfg.showHomeMoodAudiobooks, {
+                    prefs.setFlag(context, prefs.KEY_HOME_MOOD_AUDIOBOOKS, it)
+                }),
+                switchSettingsItem("JioSaavn Shelves", "Regional & trending JioSaavn rows on Home", cfg.showHomeJioSaavn, {
+                    prefs.setFlag(context, prefs.KEY_HOME_JIOSAAVN, it)
+                }),
+            ),
+        )
+        val exploreItems = buildList {
+            add(switchSettingsItem("Speed Dial", "Quick-access pinned & recent tracks grid", cfg.showExploreSpeedDial, {
+                prefs.setFlag(context, prefs.KEY_EXPLORE_SPEED_DIAL, it)
+            }))
+            if (playerViewModel != null) {
+                add(
+                    SettingsSubScreenItem(
+                        title = "Reorder pinned Speed dial",
+                        description = if (pinnedIds.size > 1) {
+                            "${pinnedIds.size} pinned items — tap to arrange order"
+                        } else {
+                            "Pin 2 or more items to reorder"
+                        },
+                        onClick = {
+                            if (pinnedIds.size > 1) {
+                                showReorderDialog = true
+                            } else {
+                                Toast.makeText(context, "Pin at least 2 tracks to reorder", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    )
+                )
+            }
+            add(switchSettingsItem("Trending Community Playlists", "Preview cards with inline song lists", cfg.showExploreCommunityPlaylists, {
+                prefs.setFlag(context, prefs.KEY_EXPLORE_COMMUNITY, it)
+            }))
+            add(switchSettingsItem("Mixes (Your Liked Music)", "Account mixes carousel", cfg.showExploreMixes, {
+                prefs.setFlag(context, prefs.KEY_EXPLORE_MIXES, it)
+            }))
+            add(switchSettingsItem("YouTube Music Shelves", "Daily discover, Keep listening, Charts & more", cfg.showExploreYtSections, {
+                prefs.setFlag(context, prefs.KEY_EXPLORE_YT_SECTIONS, it)
+            }))
+        }
+        SettingsSubScreenGroup(
+            title = "Explore Tab (YouTube Music)",
+            items = exploreItems,
+        )
+        SettingsSubScreenGroup(
+            title = "Reset",
+            items = listOf(
+                SettingsSubScreenItem(
+                    title = "Reset all sections to visible",
+                    description = "Restore default Home & Explore layout",
+                    onClick = {
+                        prefs.resetAll(context)
+                        Toast.makeText(context, "All Home & Explore sections restored", Toast.LENGTH_SHORT).show()
+                    },
+                ),
+            ),
         )
     }
 }

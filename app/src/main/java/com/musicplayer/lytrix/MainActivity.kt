@@ -526,7 +526,7 @@ class MainActivity : ComponentActivity() {
 
             val youtubePrefManager = remember { com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager(context) }
 
-            val cookieFlow by youtubePrefManager.cookie.collectAsState(initial = "")
+            val cookieFlow by youtubePrefManager.cookie.collectAsState(initial = null)
 
             val visitorDataFlow by youtubePrefManager.visitorData.collectAsState(initial = "")
 
@@ -547,12 +547,13 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(useLoginForBrowseFlow) { com.musicplayer.lytrix.innertube.YouTube.useLoginForBrowse = useLoginForBrowseFlow }
 
             LaunchedEffect(cookieFlow, visitorDataFlow, dataSyncIdFlow, authUserFlow, ytmSyncFlow) {
+                val loadedCookie = cookieFlow ?: return@LaunchedEffect
 
                 com.musicplayer.lytrix.innertube.YouTube.authState =
 
                     com.musicplayer.lytrix.innertube.YouTube.authState.copy(
 
-                        cookie = cookieFlow.ifBlank { null },
+                        cookie = loadedCookie.ifBlank { null },
 
                         visitorData = visitorDataFlow.ifBlank { null },
 
@@ -562,7 +563,7 @@ class MainActivity : ComponentActivity() {
 
                     )
 
-                if (cookieFlow.isNotBlank()) {
+                if (loadedCookie.isNotBlank()) {
 
                     playerViewModel.loadArchiveToonData(null)
 
@@ -597,9 +598,9 @@ class MainActivity : ComponentActivity() {
                     }
 
                 } else {
-
-                    com.musicplayer.lytrix.sync.YoutubeSyncManager.clearYtmSyncData(context)
-
+                    // Explicit logout in OnlineSettingsScreen calls clearYtmSyncData().
+                    // Never wipe cached YouTube Library items automatically here so turning
+                    // Auto-sync OFF or transiently loading DataStore never hides saved items.
                 }
 
             }
@@ -820,7 +821,7 @@ class MainActivity : ComponentActivity() {
                                     this@MainActivity.isInPictureInPictureMode
                                 if (!inPip) {
                                     playerViewModel.onAppForegrounded()
-                                    if (cookieFlow.isNotBlank() && ytmSyncFlow) {
+                                    if (!cookieFlow.isNullOrBlank() && ytmSyncFlow) {
                                         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                                             com.musicplayer.lytrix.sync.YoutubeSyncManager.syncAll(
                                                 context = this@MainActivity,

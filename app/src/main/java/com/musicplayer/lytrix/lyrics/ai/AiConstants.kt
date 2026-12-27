@@ -19,7 +19,7 @@ object AiConstants {
     const val DEFAULT_BASE_URL = "https://openrouter.ai/api/v1/chat/completions"
     const val DEFAULT_MODEL = "google/gemini-2.5-flash-lite"
     const val DEFAULT_PROVIDER = "OpenRouter"
-    const val DEFAULT_LANGUAGE = "bn" // Default to Bengali for Lytrix users, or selectable
+    const val DEFAULT_LANGUAGE = "en" // Neutral default; users pick any target language explicitly in Lyrics Settings
     const val DEFAULT_MODE = "Literal"
     const val DEFAULT_DEEPL_FORMALITY = "default"
 
@@ -33,7 +33,8 @@ CRITICAL RULES:
 5. The "lines" array must contain EXACTLY {lineCount} items
 6. If uncertain, provide best approximation but maintain line count"""
 
-    val aiProviders = mapOf(
+    val aiProviders = linkedMapOf(
+        FreeTranslateService.PROVIDER_NAME to "",
         "OpenRouter" to "https://openrouter.ai/api/v1/chat/completions",
         "OpenAI" to "https://api.openai.com/v1/chat/completions",
         "Gemini" to "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
@@ -46,7 +47,8 @@ CRITICAL RULES:
         "Custom" to ""
     )
 
-    val providerHelpText = mapOf(
+    val providerHelpText = linkedMapOf(
+        FreeTranslateService.PROVIDER_NAME to "Instant free lyrics meaning translation with no API key required (Google Translate + MyMemory fallback). Use OpenRouter/Gemini/DeepL for AI poetic or romanized translation.",
         "OpenRouter" to "Visit https://openrouter.ai for free and paid models",
         "OpenAI" to "Visit https://platform.openai.com/api-keys",
         "Gemini" to "Visit https://aistudio.google.com/apikey (Free Google API Key)",
@@ -60,6 +62,7 @@ CRITICAL RULES:
     )
 
     val modelsByProvider = mapOf(
+        FreeTranslateService.PROVIDER_NAME to emptyList(),
         "OpenRouter" to listOf(
             "google/gemini-flash-latest",
             "deepseek/deepseek-v4-flash-latest",

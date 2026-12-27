@@ -34,28 +34,38 @@ object LyricsRomanizer {
         }
     }
 
-    fun romanizeLines(lines: List<String>): List<String> {
-        return lines.map { line -> romanizeLine(line) ?: "" }
+    fun romanizeLines(
+        lines: List<String>,
+        config: com.musicplayer.lytrix.data.preferences.LyricsConfig? = null,
+    ): List<String> {
+        return lines.map { line -> romanizeLine(line, config) ?: "" }
     }
 
-    fun romanizeLine(line: String): String? {
+    fun romanizeLine(
+        line: String,
+        config: com.musicplayer.lytrix.data.preferences.LyricsConfig? = null,
+    ): String? {
         if (line.isBlank()) return null
 
         val romanized = when (detectScript(line)) {
             Script.LATIN -> null
-            Script.HANGUL -> HangulRomanizer.romanize(line)
+            Script.HANGUL -> if (config?.romanizeKorean != false) HangulRomanizer.romanize(line) else null
             Script.JAPANESE_KANA -> {
+                if (config?.romanizeJapanese == false) return null
                 val kanaFixed = KanaRomanizer.romanize(line)
                 if (kanaFixed.any { it.isHan() }) icuTransliterate(kanaFixed, "Any-Latin; Latin-ASCII") ?: kanaFixed
                 else kanaFixed
             }
-            Script.HAN -> icuTransliterate(line, "Han-Latin")
-                ?: icuTransliterate(line, "Any-Latin; Latin-ASCII")
-            Script.DEVANAGARI -> IndicRomanizer.romanizeDevanagari(line)
-            Script.BENGALI -> IndicRomanizer.romanizeBengali(line)
-            Script.GURMUKHI -> IndicRomanizer.romanizeGurmukhi(line)
-            Script.CYRILLIC -> CyrillicRomanizer.romanize(line)
-            Script.ARABIC -> ArabicRomanizer.romanize(line)
+            Script.HAN -> {
+                if (config?.romanizeChinese == false) return null
+                icuTransliterate(line, "Han-Latin")
+                    ?: icuTransliterate(line, "Any-Latin; Latin-ASCII")
+            }
+            Script.DEVANAGARI -> if (config?.romanizeHindi != false) IndicRomanizer.romanizeDevanagari(line) else null
+            Script.BENGALI -> if (config?.romanizeBengali != false) IndicRomanizer.romanizeBengali(line) else null
+            Script.GURMUKHI -> if (config?.romanizePunjabi != false) IndicRomanizer.romanizeGurmukhi(line) else null
+            Script.CYRILLIC -> if (config?.romanizeCyrillic != false) CyrillicRomanizer.romanize(line) else null
+            Script.ARABIC -> if (config?.romanizeArabic != false) ArabicRomanizer.romanize(line) else null
         } ?: return null
 
         val cleaned = romanized.replace(Regex(" {2,}"), " ").trim()

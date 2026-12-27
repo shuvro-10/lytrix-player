@@ -264,6 +264,7 @@ fun DiscoverExploreTab(
                         viewModel.loadNextExploreChipFeed()
                     }
                 }
+                val exploreSectionConfig by com.musicplayer.lytrix.data.preferences.DiscoverSectionPreferences.observe(context).collectAsState()
                 ExplorePullToRefresh(topContentPadding,
                     isRefreshing = isYtMusicRefreshing,
                     onRefresh = {
@@ -282,7 +283,7 @@ fun DiscoverExploreTab(
                         contentPadding = PaddingValues(top = topContentPadding, bottom = bottomListPadding),
                     ) {
                         item { exploreChipsRow() }
-                        if (speedDialItems.isNotEmpty()) {
+                        if (exploreSectionConfig.showExploreSpeedDial && speedDialItems.isNotEmpty()) {
                             item {
                                 SpeedDialSection(
                                     items = speedDialItems,
@@ -294,7 +295,7 @@ fun DiscoverExploreTab(
                                 )
                             }
                         }
-                        if (featuredCards.isNotEmpty()) {
+                        if (exploreSectionConfig.showExploreCommunityPlaylists && featuredCards.isNotEmpty()) {
                             item {
                                 CommunityPlaylistSection(
                                     cards = featuredCards,
@@ -343,12 +344,14 @@ fun DiscoverExploreTab(
                                 )
                             }
                         }
-                        if (!accountPlaylists.isNullOrEmpty()) {
+                        if (exploreSectionConfig.showExploreMixes && !accountPlaylists.isNullOrEmpty()) {
                             item {
                                 MixesSection(items = accountPlaylists!!, viewModel = viewModel, onBgColor = onBgColor)
                             }
                         }
-                        if (exploreYtMusicSections.isEmpty()) {
+                        if (!exploreSectionConfig.showExploreYtSections) {
+                            // Hidden by user preference
+                        } else if (exploreYtMusicSections.isEmpty()) {
                             item { LytrixHorizontalCardSectionShimmer() }
                             items(4) { LytrixSongItemShimmer() }
                         } else {

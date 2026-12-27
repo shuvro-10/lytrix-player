@@ -227,6 +227,7 @@ object CrashHandler {
         report: CrashReport,
         error: Throwable?,
         isFatal: Boolean,
+        recordExceptionInCrashlytics: Boolean = true,
     ) {
         if (!PrivacyPreferencesManager.isCrashReportingEnabled(context)) return
         runCatching {
@@ -235,11 +236,9 @@ object CrashHandler {
             crashlytics.setCustomKey("report_version", report.version.take(100))
             crashlytics.setCustomKey("report_summary", report.summary.take(256))
             crashlytics.log("[${report.kind}] ${report.summary}")
-            if (isFatal && error != null) {
+            if (recordExceptionInCrashlytics && error != null) {
                 crashlytics.recordException(error)
-                crashlytics.sendUnsentReports()
-            } else if (error != null) {
-                crashlytics.recordException(error)
+                if (isFatal) crashlytics.sendUnsentReports()
             }
         }
     }
@@ -253,6 +252,7 @@ object CrashHandler {
         context: Context,
         error: Throwable,
         thread: Thread = Thread.currentThread(),
+        recordExceptionInCrashlytics: Boolean = true,
     ): String {
         val report = CrashReport.createCrash(
             version = appVersionLabel(),
@@ -260,7 +260,7 @@ object CrashHandler {
             error = error,
         )
         store(context).save(report, markPending = true)
-        reportToCrashlytics(context, report, error, isFatal = true)
+        reportToCrashlytics(context, report, error, isFatal = true, recordExceptionInCrashlytics = recordExceptionInCrashlytics)
         return report.id
     }
 
@@ -325,12 +325,24 @@ object CrashHandler {
         val fallback = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             var launched = false
+            val reportEnabled = PrivacyPreferencesManager.isCrashReportingEnabled(appCtx)
+            val forwardFatalToHandler = reportEnabled && fallback != null
             runCatching {
-                val id = recordFatal(appCtx, throwable, thread)
-                launchRecovery(appCtx, id, terminateAfterHandoff = true)
+                val id = recordFatal(
+                    appCtx,
+                    throwable,
+                    thread,
+                    recordExceptionInCrashlytics = !forwardFatalToHandler,
+                )
+                launchRecovery(appCtx, id, terminateAfterHandoff = !forwardFatalToHandler)
                 launched = true
             }
-            if (!launched) {
+            if (forwardFatalToHandler) {
+                // Give the :crash activity intent a moment before Crashlytics records a true FATAL crash
+                // and terminates the crashed process via the chained handler.
+                runCatching { Thread.sleep(200) }
+                fallback.uncaughtException(thread, throwable)
+            } else if (!launched) {
                 fallback?.uncaughtException(thread, throwable)
             } else {
                 // Give the :crash activity intent a short window before terminating the broken process.

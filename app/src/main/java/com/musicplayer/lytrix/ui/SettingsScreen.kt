@@ -198,6 +198,25 @@ fun SettingsNavGraph(
                 onNavigateToArtworkSettings = onNavigateToArtworkSettings,
             )
         }
+        composable("settings_customize_home") {
+            OnlineSettingsScreen(
+                initialSubPage = OnlineSettingsSubPage.CUSTOMIZE_HOME,
+                playerViewModel = playerViewModel,
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToLogin = onNavigateToLogin,
+                onNavigateToAiSettings = onNavigateToAiSettings,
+                onNavigateToPrivacySettings = onNavigateToPrivacySettings,
+                onNavigateToSpotifyLogin = onNavigateToSpotifyLogin,
+                onNavigateToArtworkSettings = onNavigateToArtworkSettings,
+            )
+        }
+        composable("settings_lyrics") {
+            com.musicplayer.lytrix.ui.screens.settings.LyricsSettingsScreen(
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToAiSettings = onNavigateToAiSettings,
+                playerViewModel = playerViewModel,
+            )
+        }
         composable("settings_theme") {
             com.musicplayer.lytrix.ui.screens.settings.ThemeStudioScreen(
                 viewModel = viewModel,
@@ -582,11 +601,18 @@ fun SettingsMainScreen(
                         onClick = { navController.navigate("settings_releases_downloads") },
                     ),
                     MetrolistSettingsEntry(
+                        icon = TablerIcons.Home,
+                        title = "Customize Home & Explore",
+                        subtitle = "Show/hide sections & reorder Speed dial",
+                        keywords = "customize home explore sections hide show speed dial reorder atmosphere mixes community online",
+                        onClick = { navController.navigate("settings_customize_home") },
+                    ),
+                    MetrolistSettingsEntry(
                         icon = TablerIcons.Wand,
-                        title = "AI Lyrics Translation",
-                        subtitle = "Translate lyrics & Gemini assistant settings",
-                        keywords = "ai lyrics translation gemini language assistant",
-                        onClick = onNavigateToAiSettings,
+                        title = "Lyrics & Translation",
+                        subtitle = "Display, romanization, providers & AI translation",
+                        keywords = "lyrics translation ai gemini free language romanize font size align blur providers betterlyrics lrclib",
+                        onClick = { navController.navigate("settings_lyrics") },
                     ),
                 ),
             ),
@@ -710,7 +736,10 @@ fun SettingsMainScreen(
             add(MetrolistSettingsEntry(TablerIcons.Cut, "SponsorBlock Auto-Skip & Categories", "Streaming & SponsorBlock • Auto-skip sponsors, intros, outros & toast", "sponsorblock skip intro outro segments category", onClick = { navController.navigate("settings_streaming") }))
             add(MetrolistSettingsEntry(TablerIcons.BellRinging, "Artist New Release Alerts & Feed", "Releases & Auto-Export • Notify when subscribed artists drop music", "release alerts notification subscribe artist feed", onClick = { navController.navigate("settings_releases_downloads") }))
             add(MetrolistSettingsEntry(TablerIcons.Download, "Auto Export to Music/Lytrix", "Releases & Auto-Export • Save ID3-tagged MP3 automatically", "download export id3 mp3 auto", onClick = { navController.navigate("settings_releases_downloads") }))
-            add(MetrolistSettingsEntry(TablerIcons.Wand, "AI & Gemini Settings", "AI Lyrics Translation • Smart translation & assistant", "ai gemini assistant recommendations lyrics", onClick = onNavigateToAiSettings))
+            add(MetrolistSettingsEntry(TablerIcons.Home, "Customize Home & Explore", "Streaming & Online • Show/hide Home & Explore sections", "customize home explore sections hide show speed dial atmosphere mixes community online discover", onClick = { navController.navigate("settings_customize_home") }))
+            add(MetrolistSettingsEntry(TablerIcons.Home, "Reorder pinned Speed dial", "Customize Home & Explore • Arrange pinned Speed dial tiles", "speed dial reorder pin order arrange explore", onClick = { navController.navigate("settings_customize_home") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Lyrics Customization & Romanization", "Lyrics & Translation • Font size, alignment, blur & romanize scripts", "lyrics customization romanization hangul korean japanese hindi bengali align font size blur provider priority betterlyrics lrclib", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "AI & Gemini Settings", "Lyrics & Translation • Free & AI translation providers", "ai gemini assistant recommendations lyrics translation free language", onClick = onNavigateToAiSettings))
             add(MetrolistSettingsEntry(TablerIcons.Photo, "Artwork, Canvas & Artist Motion", "Artwork & Canvas • Animated covers, Spotify Canvas & Apple artist visuals", "artwork cover album metadata canvas apple motion artist images videos", onClick = onNavigateToArtworkSettings))
             add(MetrolistSettingsEntry(TablerIcons.Database, "Song, Image & Canvas Cache Limits", "Storage • Manage limits (0 Disable / Unlimited), clear caches & downloads", "storage song cache image cache canvas cache clear downloads disable unlimited", onClick = { navController.navigate("settings_storage") }))
 

@@ -379,6 +379,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
 
     // 🔥 Bottom Sheets
     var showBottomSheet by remember { mutableStateOf(false) }
+    var showSpeedDialReorderDialog by remember { mutableStateOf(false) }
     var selectedBottomSong by remember { mutableStateOf<JioSaavnSong?>(null) }
     var selectedBottomPodcast by remember { mutableStateOf<com.musicplayer.lytrix.PodcastEpisode?>(null) }
     val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
@@ -1467,6 +1468,9 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                     onSongMoreClick = { song ->
                         selectedBottomSong = song
                         showBottomSheet = true // 🔥 গানের বটম-শিট ওপেন হবে
+                    },
+                    onAddToPlaylistClick = { song ->
+                        showPlaylistDialogForSong = song
                     },
                     onPlaylistMoreClick = { playlistTrack ->
                         selectedYtPlaylist = playlistTrack
@@ -3112,6 +3116,12 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                 }
                                 showBottomSheet = false
                             },
+                            onReorderSpeedDial = if (pinnedIds.size > 1) {
+                                {
+                                    showBottomSheet = false
+                                    showSpeedDialReorderDialog = true
+                                }
+                            } else null,
                             onNotInterested = {
                                 val songToRemove = selectedBottomSong
                                 showBottomSheet = false
@@ -3473,9 +3483,31 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp
                     )
                 }
+                if (isPlaylistPinned && pinnedIds.size > 1) {
+                    Row(modifier = Modifier.fillMaxWidth().clickable {
+                        showYtPlaylistBottomSheet = false
+                        showSpeedDialReorderDialog = true
+                    }.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.SwapVert,
+                            contentDescription = null, tint = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Text(
+                            "Reorder pinned Speed dial",
+                            color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+    }
+    if (showSpeedDialReorderDialog) {
+        SpeedDialReorderDialog(
+            viewModel = viewModel,
+            onDismiss = { showSpeedDialReorderDialog = false },
+        )
     }
     val overlayBackAction = DiscoverBackNavigator.resolveOverlayAction(discoverBackState)
     BackHandler(enabled = overlayBackAction != null) {

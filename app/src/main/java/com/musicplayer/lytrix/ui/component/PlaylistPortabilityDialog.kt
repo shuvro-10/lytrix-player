@@ -39,7 +39,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun PlaylistPortabilityDialog(
     accentColor: Color,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onImportCompleted: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -48,6 +49,8 @@ fun PlaylistPortabilityDialog(
     var selectedFormat by remember { mutableStateOf(ExportFormat.M3U8) }
     var pendingExportOption by remember { mutableStateOf<ExportablePlaylistOption?>(null) }
     var isBusy by remember { mutableStateOf(false) }
+    var importProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var busyLabel by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         playlists = PlaylistPortabilityManager.listExportablePlaylists(context)
@@ -60,6 +63,8 @@ fun PlaylistPortabilityDialog(
         pendingExportOption = null
         if (uri != null && option != null) {
             isBusy = true
+            busyLabel = "Exporting playlist..."
+            importProgress = null
             scope.launch {
                 runCatching {
                     val tracks = PlaylistPortabilityManager.loadTracksForOption(context, option)
@@ -70,6 +75,7 @@ fun PlaylistPortabilityDialog(
                     Toast.makeText(context, "Export failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
                 }
                 isBusy = false
+                busyLabel = ""
             }
         }
     }
@@ -79,20 +85,33 @@ fun PlaylistPortabilityDialog(
     ) { uri ->
         if (uri != null) {
             isBusy = true
+            busyLabel = "Reading playlist file..."
+            importProgress = null
             scope.launch {
                 runCatching {
-                    PlaylistPortabilityManager.importPlaylistFromUri(context, uri)
+                    PlaylistPortabilityManager.importPlaylistFromUri(
+                        context = context,
+                        uri = uri,
+                        onProgress = { current, total ->
+                            importProgress = current to total
+                            busyLabel = "Matching tracks ($current / $total)..."
+                        },
+                    )
                 }.onSuccess { summary ->
                     playlists = PlaylistPortabilityManager.listExportablePlaylists(context)
+                    onImportCompleted?.invoke()
+                    val skippedSuffix = if (summary.skippedCount > 0) ", ${summary.skippedCount} skipped" else ""
                     Toast.makeText(
                         context,
-                        "Imported \"${summary.playlistName}\": ${summary.matchedLocalCount} local + ${summary.importedOnlineCount} online tracks",
+                        "Imported \"${summary.playlistName}\": ${summary.matchedLocalCount} local + ${summary.importedOnlineCount} online tracks$skippedSuffix",
                         Toast.LENGTH_LONG
                     ).show()
                 }.onFailure { err ->
                     Toast.makeText(context, "Import failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
                 }
                 isBusy = false
+                importProgress = null
+                busyLabel = ""
             }
         }
     }
@@ -161,6 +180,37 @@ fun PlaylistPortabilityDialog(
                     Icon(TablerIcons.FileImport, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Import .CSV / .M3U / .M3U8 File", fontWeight = FontWeight.Bold)
+                }
+
+                if (isBusy) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val progress = importProgress
+                    if (progress != null && progress.second > 0) {
+                        LinearProgressIndicator(
+                            progress = { (progress.first.toFloat() / progress.second.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = accentColor,
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = accentColor,
+                        )
+                    }
+                    if (busyLabel.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = busyLabel,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

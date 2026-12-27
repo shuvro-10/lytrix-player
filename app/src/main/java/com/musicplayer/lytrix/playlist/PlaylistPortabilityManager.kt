@@ -8,8 +8,14 @@ import com.musicplayer.lytrix.db.AppDatabase
 import com.musicplayer.lytrix.db.PlaylistEntity
 import com.musicplayer.lytrix.db.PlaylistSongCrossRef
 import com.musicplayer.lytrix.model.Song
+import com.musicplayer.lytrix.innertube.models.SongItem
+import com.musicplayer.lytrix.spotify.match.CandidateKind
+import com.musicplayer.lytrix.spotify.match.MatchCandidate
+import com.musicplayer.lytrix.spotify.match.MatchQuery
+import com.musicplayer.lytrix.spotify.match.TrackMatcher
 import com.musicplayer.lytrix.ui.extractYouTubeVideoId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -49,7 +55,8 @@ data class PlaylistImportSummary(
     val playlistName: String,
     val totalEntries: Int,
     val matchedLocalCount: Int,
-    val importedOnlineCount: Int
+    val importedOnlineCount: Int,
+    val skippedCount: Int = 0
 )
 
 /**
@@ -196,7 +203,8 @@ object PlaylistPortabilityManager {
     suspend fun importPlaylistFromUri(
         context: Context,
         uri: Uri,
-        overridePlaylistName: String? = null
+        overridePlaylistName: String? = null,
+        onProgress: ((current: Int, total: Int) -> Unit)? = null
     ): PlaylistImportSummary = withContext(Dispatchers.IO) {
         val rawName = overridePlaylistName?.takeIf { it.isNotBlank() }
             ?: resolveDisplayName(context, uri)
@@ -219,6 +227,7 @@ object PlaylistPortabilityManager {
         val localLibrary = queryAllLocalAudio(context)
         val matchedLocalIds = mutableListOf<Long>()
         val onlineTracks = mutableListOf<PortableTrack>()
+        var blankSkippedCount = 0
 
         parsed.forEach { track ->
             val match = findMatchingLocalSong(localLibrary, track)
@@ -230,6 +239,8 @@ object PlaylistPortabilityManager {
                 }
                 if (ytId.isNotBlank() || track.title.isNotBlank()) {
                     onlineTracks.add(track.copy(youtubeId = ytId))
+                } else {
+                    blankSkippedCount++
                 }
             }
         }
@@ -252,14 +263,19 @@ object PlaylistPortabilityManager {
 
         val unresolvedOnline = onlineTracks.filter { it.youtubeId.isBlank() && it.title.isNotBlank() }
         val resolvedFromSearch = mutableListOf<PortableTrack>()
-        for (t in unresolvedOnline.take(40)) {
+        var unresolvedSkippedCount = 0
+        val totalToResolve = unresolvedOnline.size
+        if (totalToResolve > 0) onProgress?.invoke(0, totalToResolve)
+        unresolvedOnline.forEachIndexed { index, t ->
+            if (index > 0) delay(IMPORT_SEARCH_DELAY_MS)
             val query = "${t.title} ${t.artist}".trim()
-            val matchItem = runCatching {
+            val candidates = runCatching {
                 com.musicplayer.lytrix.innertube.YouTube.search(
                     query,
                     com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_SONG
-                ).getOrNull()?.items?.firstOrNull() as? com.musicplayer.lytrix.innertube.models.SongItem
-            }.getOrNull()
+                ).getOrNull()?.items?.filterIsInstance<SongItem>().orEmpty()
+            }.getOrDefault(emptyList())
+            val matchItem = selectBestImportMatch(t, candidates)
             if (matchItem != null && matchItem.id.isNotBlank()) {
                 resolvedFromSearch.add(
                     t.copy(
@@ -270,27 +286,19 @@ object PlaylistPortabilityManager {
                         imageUrl = t.imageUrl.ifBlank { matchItem.thumbnail }
                     )
                 )
+            } else {
+                unresolvedSkippedCount++
             }
+            onProgress?.invoke(index + 1, totalToResolve)
         }
 
         val ytImportable = (onlineTracks.filter { it.youtubeId.isNotBlank() } + resolvedFromSearch)
             .distinctBy { it.youtubeId }
         if (ytImportable.isNotEmpty()) {
-            val onlinePlName = if (matchedLocalIds.isNotEmpty()) "$rawName (Online)" else rawName
-            val meta = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
-            val existingNames = (meta.getStringSet("names", emptySet()) ?: emptySet()).toMutableSet()
-            existingNames.add(onlinePlName)
-            meta.edit()
-                .putStringSet("names", existingNames)
-                .putInt("count_$onlinePlName", ytImportable.size)
-                .apply()
-
-            context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
-                .edit().putString(onlinePlName, "Imported").apply()
-            context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE)
-                .edit().putLong(onlinePlName, System.currentTimeMillis()).apply()
-
+            val baseSafeName = rawName.replace(Regex("[/\\\\]"), "_").trim().ifBlank { "Imported Playlist" }
+            val onlinePlName = if (matchedLocalIds.isNotEmpty()) "$baseSafeName (Online)" else baseSafeName
             val songsPref = context.getSharedPreferences("online_pl_$onlinePlName", Context.MODE_PRIVATE)
+            val mergedKeys = songsPref.all.keys.toMutableSet()
             val editor = songsPref.edit()
             ytImportable.forEach { t ->
                 val obj = JSONObject().apply {
@@ -301,16 +309,74 @@ object PlaylistPortabilityManager {
                     put("duration", t.durationSec * 1000L)
                 }
                 editor.putString(t.youtubeId, obj.toString())
+                mergedKeys.add(t.youtubeId)
             }
             editor.apply()
+
+            val meta = context.getSharedPreferences("online_playlists_meta", Context.MODE_PRIVATE)
+            val existingNames = (meta.getStringSet("names", emptySet()) ?: emptySet()).toMutableSet()
+            existingNames.add(onlinePlName)
+            meta.edit()
+                .putStringSet("names", existingNames)
+                .putInt("count_$onlinePlName", mergedKeys.size)
+                .apply()
+
+            context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
+                .edit().putString(onlinePlName, "Imported").apply()
+            context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE)
+                .edit().putLong(onlinePlName, System.currentTimeMillis()).apply()
         }
 
         PlaylistImportSummary(
             playlistName = rawName,
             totalEntries = parsed.size,
             matchedLocalCount = matchedLocalIds.size,
-            importedOnlineCount = ytImportable.size
+            importedOnlineCount = ytImportable.size,
+            skippedCount = blankSkippedCount + unresolvedSkippedCount
         )
+    }
+
+    private const val IMPORT_SEARCH_DELAY_MS = 120L
+    private const val IMPORT_SEARCH_CANDIDATE_LIMIT = 8
+
+    internal fun buildMatchQuery(track: PortableTrack): MatchQuery =
+        MatchQuery(
+            title = track.title.trim(),
+            artists = listOf(track.artist.trim()).filter { it.isNotBlank() },
+            album = track.album.trim().takeIf { it.isNotBlank() },
+            durationMs = track.durationSec.takeIf { it > 0 }?.times(1000L),
+            explicit = null
+        )
+
+    internal fun selectBestCandidate(
+        track: PortableTrack,
+        candidates: List<MatchCandidate>
+    ): MatchCandidate? {
+        if (track.title.isBlank() || candidates.isEmpty()) return null
+        return TrackMatcher.best(buildMatchQuery(track), candidates)?.candidate
+    }
+
+    internal fun selectBestImportMatch(
+        track: PortableTrack,
+        items: List<SongItem>
+    ): SongItem? {
+        if (track.title.isBlank() || items.isEmpty()) return null
+        val bounded = items.filter { it.id.isNotBlank() }.take(IMPORT_SEARCH_CANDIDATE_LIMIT)
+        if (bounded.isEmpty()) return null
+        val byId = bounded.associateBy { it.id }
+        val candidates = bounded.map { item ->
+            MatchCandidate(
+                id = item.id,
+                title = item.title,
+                artists = item.artists.map { it.name }.filter { it.isNotBlank() },
+                album = item.album?.name?.takeIf { it.isNotBlank() },
+                durationMs = item.duration?.takeIf { it > 0 }?.times(1000L),
+                explicit = item.explicit,
+                kind = CandidateKind.SONG
+            )
+        }
+        val best = selectBestCandidate(track, candidates) ?: return null
+        return byId[best.id]
     }
 
     private fun isM3uContent(name: String, content: String): Boolean {
@@ -375,7 +441,7 @@ object PlaylistPortabilityManager {
         return tracks
     }
 
-    private fun parseCsv(content: String): List<PortableTrack> {
+    internal fun parseCsv(content: String): List<PortableTrack> {
         val lines = content.lineSequence()
             .map { it.trimEnd('\r') }
             .filter { it.isNotBlank() }
@@ -384,15 +450,28 @@ object PlaylistPortabilityManager {
 
         val firstCols = splitCsvLine(lines.first()).map { it.trim().lowercase() }
         val hasHeader = firstCols.any {
-            it in setOf("title", "track", "track name", "name", "song", "artist", "youtubeid", "youtube_id", "video_id")
+            it in setOf(
+                "title", "track", "track name", "name", "song",
+                "artist", "artists", "artist name", "artist(s)", "artist name(s)",
+                "youtubeid", "youtube_id", "video_id", "track uri", "spotify uri",
+            )
         }
 
         val titleIdx = firstCols.indexOfFirst { it in setOf("title", "track", "track name", "name", "song") }.let { if (it >= 0) it else 0 }
-        val artistIdx = firstCols.indexOfFirst { it in setOf("artist", "artists", "artist name", "artist(s)") }.let { if (it >= 0) it else 1 }
-        val albumIdx = firstCols.indexOfFirst { it in setOf("album", "album name") }.let { if (it >= 0) it else 2 }
-        val durIdx = firstCols.indexOfFirst { it in setOf("durationsec", "duration", "duration_sec") }
+        val artistIdx = firstCols.indexOfFirst {
+            it in setOf("artist", "artists", "artist name", "artist(s)", "artist name(s)")
+        }.let { if (it >= 0) it else 1 }
+        val albumIdx = firstCols.indexOfFirst { it in setOf("album", "album name") }.let {
+            when {
+                it >= 0 -> it
+                hasHeader -> -1
+                else -> 2
+            }
+        }
+        val durMsIdx = firstCols.indexOfFirst { it in setOf("duration (ms)", "duration_ms", "durationms", "ms") }
+        val durSecIdx = firstCols.indexOfFirst { it in setOf("durationsec", "duration", "duration_sec", "duration (sec)") }
         val ytIdx = firstCols.indexOfFirst { it in setOf("youtubeid", "youtube_id", "videoid", "video_id", "id") }
-        val locIdx = firstCols.indexOfFirst { it in setOf("location", "filepath", "path", "url", "uri") }
+        val locIdx = firstCols.indexOfFirst { it in setOf("location", "filepath", "path", "url", "uri", "track uri", "spotify uri") }
 
         val dataRows = if (hasHeader) lines.drop(1) else lines
         return dataRows.mapNotNull { row ->
@@ -401,7 +480,11 @@ object PlaylistPortabilityManager {
             val title = cols.getOrNull(titleIdx)?.trim().orEmpty()
             val artist = cols.getOrNull(artistIdx)?.trim().orEmpty()
             val album = if (albumIdx in cols.indices) cols[albumIdx].trim() else ""
-            val dur = if (durIdx in cols.indices) cols[durIdx].trim().toIntOrNull() ?: 0 else 0
+            val dur = when {
+                durMsIdx in cols.indices -> ((cols[durMsIdx].trim().toLongOrNull() ?: 0L) / 1000L).toInt().coerceAtLeast(0)
+                durSecIdx in cols.indices -> (cols[durSecIdx].trim().toIntOrNull() ?: 0).coerceAtLeast(0)
+                else -> 0
+            }
             val loc = if (locIdx in cols.indices) cols[locIdx].trim() else ""
             val rawYt = if (ytIdx in cols.indices) cols[ytIdx].trim() else ""
             val yt = (extractYouTubeVideoId(rawYt) ?: rawYt.takeIf { it.length == 11 })
@@ -456,7 +539,7 @@ object PlaylistPortabilityManager {
         return uri.lastPathSegment?.substringAfterLast('/') ?: "Playlist"
     }
 
-    private fun findMatchingLocalSong(library: List<LocalAudioCandidate>, track: PortableTrack): LocalAudioCandidate? {
+    internal fun findMatchingLocalSong(library: List<LocalAudioCandidate>, track: PortableTrack): LocalAudioCandidate? {
         if (track.location.isNotBlank() && !track.location.startsWith("http")) {
             library.firstOrNull { it.path.equals(track.location, ignoreCase = true) }?.let { return it }
             val fileName = track.location.substringAfterLast('/').substringAfterLast('\\')
@@ -467,15 +550,19 @@ object PlaylistPortabilityManager {
         if (normTitle.isBlank()) return null
 
         if (normArtist.isNotBlank()) {
-            library.firstOrNull {
-                it.title.equals(normTitle, ignoreCase = true) &&
-                    it.artist.contains(normArtist, ignoreCase = true)
-            }?.let { return it }
+            val wantedArtists = normArtist
+                .split(",", ";", "&", " feat. ", " ft. ", " x ")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            return library.firstOrNull { candidate ->
+                candidate.title.trim().equals(normTitle, ignoreCase = true) &&
+                    wantedArtists.any { candidate.artist.contains(it, ignoreCase = true) }
+            }
         }
-        return library.firstOrNull { it.title.equals(normTitle, ignoreCase = true) }
+        return library.firstOrNull { it.title.trim().equals(normTitle, ignoreCase = true) }
     }
 
-    private data class LocalAudioCandidate(
+    internal data class LocalAudioCandidate(
         val id: Long,
         val title: String,
         val artist: String,

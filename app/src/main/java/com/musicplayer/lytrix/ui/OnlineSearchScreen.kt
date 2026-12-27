@@ -220,6 +220,7 @@ fun SearchScreen(
     onNavigateToArtist: (String) -> Unit,
     onSongMoreClick: (JioSaavnSong) -> Unit,
     onPlaylistMoreClick: (PlayerViewModel.YtMusicTrack) -> Unit,
+    onAddToPlaylistClick: (JioSaavnSong) -> Unit = onSongMoreClick,
     onOpenSpotifyCard: (com.musicplayer.lytrix.spotify.SpotifyCatalogCard) -> Unit = {},
     onLongClickSpotifyCard: (com.musicplayer.lytrix.spotify.SpotifyCatalogCard) -> Unit = {},
     onOpenSpotifySettings: () -> Unit = {},
@@ -234,8 +235,122 @@ fun SearchScreen(
     var showGlobalSearchFilter by remember { mutableStateOf(false) }
     var currentSearchTab by remember { mutableStateOf(if (viewModel.searchQuery.value.isNotBlank()) "SEARCH_RESULTS" else "YT_SUGGESTIONS") }
     var searchFilterContext by remember { mutableStateOf("All") }
+    var isResolvingPastedLink by remember { mutableStateOf(false) }
+    val pastedLink = remember(searchQuery) {
+        com.musicplayer.lytrix.ui.screens.search.SearchLinkParser.parse(searchQuery)
+    }
+    val scope = rememberCoroutineScope()
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
+
+    val openPastedLink: (com.musicplayer.lytrix.ui.screens.search.ParsedSearchLink) -> Unit = { link ->
+        if (!isResolvingPastedLink) {
+            keyboardController?.hide()
+            when (link.platform) {
+                com.musicplayer.lytrix.ui.screens.search.SearchLinkPlatform.YOUTUBE -> {
+                    when (link.type) {
+                        com.musicplayer.lytrix.ui.screens.search.SearchLinkType.TRACK -> {
+                            // Do not unexpectedly auto-play on link search; resolve into search results cleanly.
+                            globalSearchSource = "YouTube Music"
+                            searchFilterContext = "All"
+                            searchQuery = link.id
+                            viewModel.setSearchQuery(link.id)
+                            viewModel.prepareInnerTubeSearch()
+                            currentSearchTab = "SEARCH_RESULTS"
+                        }
+                        com.musicplayer.lytrix.ui.screens.search.SearchLinkType.ALBUM -> {
+                            viewModel.ytPlaylistType.value = "Album"
+                            viewModel.loadYtPlaylistDetails(link.id, "Album", link.displayTitle)
+                        }
+                        com.musicplayer.lytrix.ui.screens.search.SearchLinkType.PLAYLIST -> {
+                            viewModel.ytPlaylistType.value = "Playlist"
+                            viewModel.loadYtPlaylistDetails(link.id, "Playlist", link.displayTitle)
+                        }
+                        com.musicplayer.lytrix.ui.screens.search.SearchLinkType.ARTIST -> {
+                            onNavigateToArtist(link.id)
+                        }
+                    }
+                }
+                com.musicplayer.lytrix.ui.screens.search.SearchLinkPlatform.SPOTIFY -> {
+                    isResolvingPastedLink = true
+                    scope.launch {
+                        val meta = com.musicplayer.lytrix.ui.screens.search.SearchLinkResolver.resolveMetadata(link)
+                        isResolvingPastedLink = false
+                        val resolvedTitle = meta?.title?.takeIf { it.isNotBlank() } ?: link.displayTitle
+                        val resolvedArt = meta?.imageUrl.orEmpty()
+                        when (link.type) {
+                            com.musicplayer.lytrix.ui.screens.search.SearchLinkType.TRACK -> {
+                                // Show resolved track in Search Results instead of hijacking playback immediately.
+                                val targetQuery = listOfNotNull(
+                                    meta?.title?.takeIf { it.isNotBlank() },
+                                    meta?.artist?.takeIf { it.isNotBlank() },
+                                ).joinToString(" ").ifBlank { resolvedTitle }
+                                globalSearchSource = "YouTube Music"
+                                searchFilterContext = "All"
+                                searchQuery = targetQuery
+                                viewModel.setSearchQuery(targetQuery)
+                                viewModel.prepareInnerTubeSearch()
+                                viewModel.saveSearchQuery(context, targetQuery)
+                                currentSearchTab = "SEARCH_RESULTS"
+                            }
+                            com.musicplayer.lytrix.ui.screens.search.SearchLinkType.ALBUM -> {
+                                onOpenSpotifyCard(
+                                    com.musicplayer.lytrix.spotify.SpotifyCatalogCard(
+                                        id = "spotify_album_${link.id}",
+                                        title = resolvedTitle,
+                                        subtitle = "Spotify Album",
+                                        imageUrl = resolvedArt,
+                                        type = com.musicplayer.lytrix.spotify.SpotifyCardType.ALBUM,
+                                    )
+                                )
+                            }
+                            com.musicplayer.lytrix.ui.screens.search.SearchLinkType.PLAYLIST -> {
+                                onOpenSpotifyCard(
+                                    com.musicplayer.lytrix.spotify.SpotifyCatalogCard(
+                                        id = "spotify_pl_${link.id}",
+                                        title = resolvedTitle,
+                                        subtitle = "Spotify Playlist",
+                                        imageUrl = resolvedArt,
+                                        type = com.musicplayer.lytrix.spotify.SpotifyCardType.PLAYLIST,
+                                    )
+                                )
+                            }
+                            com.musicplayer.lytrix.ui.screens.search.SearchLinkType.ARTIST -> {
+                                onNavigateToArtist(resolvedTitle)
+                            }
+                        }
+                    }
+                }
+                com.musicplayer.lytrix.ui.screens.search.SearchLinkPlatform.APPLE_MUSIC -> {
+                    isResolvingPastedLink = true
+                    scope.launch {
+                        val meta = com.musicplayer.lytrix.ui.screens.search.SearchLinkResolver.resolveMetadata(link)
+                        isResolvingPastedLink = false
+                        val targetQuery = listOfNotNull(
+                            meta?.title?.takeIf { it.isNotBlank() },
+                            meta?.artist?.takeIf { it.isNotBlank() },
+                        ).joinToString(" ").ifBlank { link.fallbackQuery.orEmpty() }
+                        if (targetQuery.isNotBlank()) {
+                            globalSearchSource = "YouTube Music"
+                            searchFilterContext = when (link.type) {
+                                com.musicplayer.lytrix.ui.screens.search.SearchLinkType.TRACK -> "Songs"
+                                com.musicplayer.lytrix.ui.screens.search.SearchLinkType.ALBUM -> "Albums"
+                                com.musicplayer.lytrix.ui.screens.search.SearchLinkType.PLAYLIST -> "Community playlists"
+                                com.musicplayer.lytrix.ui.screens.search.SearchLinkType.ARTIST -> "Artists"
+                            }
+                            searchQuery = targetQuery
+                            viewModel.setSearchQuery(targetQuery)
+                            viewModel.prepareInnerTubeSearch()
+                            viewModel.saveSearchQuery(context, targetQuery)
+                            currentSearchTab = "SEARCH_RESULTS"
+                        } else {
+                            Toast.makeText(context, "Could not resolve Apple Music link", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
     BackHandler {
         if (currentSearchTab == "SEARCH_RESULTS" || searchQuery.isNotBlank()) {
             searchQuery = ""
@@ -264,15 +379,16 @@ fun SearchScreen(
             .statusBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Meld-style pill SearchBar with comfortable vertical breathing room above filter chips
+            // Flat borderless SearchBar on results page (matches Metrolist screenshots 1–4); pill bar on suggestions
+            val isOnResultsPage = currentSearchTab == "SEARCH_RESULTS"
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(horizontal = if (isOnResultsPage) 4.dp else 16.dp, vertical = if (isOnResultsPage) 4.dp else 8.dp)
                     .height(54.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 2.dp,
+                shape = if (isOnResultsPage) RoundedCornerShape(0.dp) else CircleShape,
+                color = if (isOnResultsPage) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = if (isOnResultsPage) 0.dp else 2.dp,
             ) {
                 Row(
                     modifier = Modifier
@@ -295,7 +411,8 @@ fun SearchScreen(
                         onValueChange = {
                             searchQuery = it
                             viewModel.setSearchQuery(it)
-                            if (it.trim().length > 1 && globalSearchSource == "YouTube Music") {
+                            val looksLikeLink = com.musicplayer.lytrix.ui.screens.search.SearchLinkParser.parse(it) != null
+                            if (!looksLikeLink && it.trim().length > 1 && globalSearchSource == "YouTube Music") {
                                 viewModel.fetchSearchSuggestions(it.trim())
                             }
                             if (currentSearchTab != "YT_SUGGESTIONS") {
@@ -309,13 +426,18 @@ fun SearchScreen(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                         keyboardActions = androidx.compose.foundation.text.KeyboardActions(
                             onSearch = {
-                                if (searchQuery.trim().isNotEmpty()) {
-                                    if (globalSearchSource == "YouTube Music" && searchQuery.trim().length > 2) {
-                                        viewModel.prepareInnerTubeSearch()
+                                val trimmedQuery = searchQuery.trim()
+                                if (trimmedQuery.isNotEmpty()) {
+                                    if (pastedLink != null) {
+                                        openPastedLink(pastedLink)
+                                    } else {
+                                        if (globalSearchSource == "YouTube Music" && trimmedQuery.length > 2) {
+                                            viewModel.prepareInnerTubeSearch()
+                                        }
+                                        viewModel.saveSearchQuery(context, trimmedQuery)
+                                        keyboardController?.hide()
+                                        currentSearchTab = "SEARCH_RESULTS"
                                     }
-                                    viewModel.saveSearchQuery(context, searchQuery.trim())
-                                    keyboardController?.hide()
-                                    currentSearchTab = "SEARCH_RESULTS"
                                 }
                             }
                         ),
@@ -334,7 +456,15 @@ fun SearchScreen(
                             }
                         }
                     )
-                    if (searchQuery.isNotEmpty()) {
+                    if (isResolvingPastedLink) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp)
+                                .size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = accentColor,
+                        )
+                    } else if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = {
                             searchQuery = ""
                             viewModel.setSearchQuery("")
@@ -360,8 +490,6 @@ fun SearchScreen(
                             DropdownMenuItem(text = { Text("YouTube Music", color = if (globalSearchSource == "YouTube Music") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "YouTube Music"; showGlobalSearchFilter = false })
                             DropdownMenuItem(text = { Text("Spotify", color = if (globalSearchSource == "Spotify") Color(0xFF1DB954) else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "Spotify"; showGlobalSearchFilter = false })
                             DropdownMenuItem(text = { Text("JioSaavn", color = if (globalSearchSource == "JioSaavn") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "JioSaavn"; showGlobalSearchFilter = false })
-                            DropdownMenuItem(text = { Text("Podcasts", color = if (globalSearchSource == "Podcasts") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "Podcasts"; showGlobalSearchFilter = false })
-                            DropdownMenuItem(text = { Text("Audiobooks", color = if (globalSearchSource == "Audiobooks") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "Audiobooks"; showGlobalSearchFilter = false })
                         }
                     }
                 }
@@ -725,8 +853,6 @@ fun SearchScreen(
                                     kotlinx.coroutines.delay(500)
                                     if (globalSearchSource == "JioSaavn") localJioResults = fetchSongs(trimmed, 30)
                                     else if (globalSearchSource == "Spotify") spotifyCatalog = com.musicplayer.lytrix.spotify.SpotifyRepository.searchCatalog(context, trimmed)
-                                    else if (globalSearchSource == "Podcasts") localPodcastResults = fetchPodcastsSafely(trimmed)
-                                    else if (globalSearchSource == "Audiobooks") localPodcastResults = fetchPodcastsSafely("$trimmed audiobook")
                                 } finally {
                                     lastCompletedLocalKey = "$trimmed|$globalSearchSource"
                                     isLocalSearching = false
@@ -735,43 +861,55 @@ fun SearchScreen(
                         }
                     }
                     if (globalSearchSource == "YouTube Music") {
-                        val searchChips = listOf("All", "Songs", "Videos", "Albums", "Artists", "Featured Playlists", "Community playlists", "Podcasts", "Episodes", "Profiles")
-                        LazyRow(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val searchChips = listOf("All", "Tracks", "Videos", "Albums", "Artists", "Featured Playlists", "Community playlists", "Episodes", "Profiles")
+                        val isLoadingMoreYt by viewModel.isLoadingMoreInnerTubeSearch.collectAsState()
+                        val ytResultsListState = rememberLazyListState()
+                        LaunchedEffect(ytResultsListState, searchFilterContext) {
+                            snapshotFlow {
+                                val lastVisible = ytResultsListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                val total = ytResultsListState.layoutInfo.totalItemsCount
+                                total > 0 && lastVisible >= total - 4
+                            }.collect { nearEnd ->
+                                if (nearEnd && searchFilterContext != "All") {
+                                    viewModel.loadMoreInnerTubeSearch()
+                                }
+                            }
+                        }
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             items(searchChips) { chip ->
                                 val isSelected = searchFilterContext == chip
-                                val isDark = LocalIsDarkTheme.current
-                                val chipBg = if (isSelected) {
-                                    if (isDark) Color.White else MaterialTheme.colorScheme.primary
-                                } else {
-                                    if (isDark) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh
-                                }
-                                val chipBorderModifier = if (!isSelected) {
-                                    Modifier.border(
-                                        1.dp,
-                                        if (isDark) Color.White.copy(alpha = 0.2f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                        RoundedCornerShape(24.dp)
-                                    )
-                                } else Modifier
-                                val chipTextColor = if (isSelected) {
-                                    if (isDark) Color.Black else MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
-                                }
-                                Box(modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(chipBg)
-                                    .then(chipBorderModifier)
-                                    .clickable {
-                                        if (!isSelected) {
-                                            if (searchQuery.trim().length > 2) {
-                                                viewModel.prepareInnerTubeSearch()
+                                val chipBg = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+                                val chipTextColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .background(chipBg)
+                                        .clickable {
+                                            if (!isSelected) {
+                                                if (searchQuery.trim().length > 2) {
+                                                    viewModel.prepareInnerTubeSearch()
+                                                }
+                                                searchFilterContext = chip
                                             }
-                                            searchFilterContext = chip
                                         }
-                                    }.padding(horizontal = 16.dp, vertical = 8.dp)
-                                ) { Text(text = chip, color = chipTextColor, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        text = chip,
+                                        color = chipTextColor,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                }
                             }
                         }
                         if (isYtPendingRender) {
-                            LytrixSongListShimmer()
+                            com.musicplayer.lytrix.ui.screens.search.MetroSearchSummaryShimmer(
+                                sectioned = searchFilterContext == "All",
+                            )
                         } else if (innerTubeResults.all { it.tracks.isEmpty() }) {
                             Box(
                                 modifier = Modifier
@@ -793,108 +931,243 @@ fun SearchScreen(
                             val filteredTabQueue = remember(innerTubeResults) {
                                 filterQueueableYtSongs(innerTubeResults.firstOrNull()?.tracks ?: emptyList())
                             }
-                            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomListPadding)) {
+                            val curPlayingForSearch = viewModel.currentSong.collectAsState().value
+                            val isPlayingForSearch = viewModel.isPlaying.collectAsState().value
+
+                            fun toSearchRowData(track: PlayerViewModel.YtMusicTrack, forceVideo: Boolean = false): com.musicplayer.lytrix.ui.screens.search.MetroSearchRowData {
+                                val kind = classifyYtTrack(track)
+                                val isArtist = kind == YtTrackKind.ARTIST_OR_PROFILE
+                                val isContainer = kind == YtTrackKind.ALBUM || kind == YtTrackKind.PLAYLIST || kind == YtTrackKind.PODCAST
+                                val isVid = forceVideo || track.itemType.equals("Video", ignoreCase = true)
+                                val isActive = !isContainer && !isArtist && curPlayingForSearch != null &&
+                                    (curPlayingForSearch.originalId == track.id || curPlayingForSearch.uriString.contains(track.id))
+                                val sub = if (track.playCount.isNotBlank()) "${track.artist} · ${track.playCount}" else track.artist
+                                return com.musicplayer.lytrix.ui.screens.search.MetroSearchRowData(
+                                    id = track.id,
+                                    title = track.title,
+                                    subtitle = sub,
+                                    thumbnailUrl = track.thumbnailUrl.orEmpty(),
+                                    isCircle = isArtist,
+                                    isVideo = isVid,
+                                    explicit = track.explicit,
+                                    isCurrent = isActive,
+                                    isPlaying = isActive && isPlayingForSearch,
+                                )
+                            }
+
+                            LazyColumn(
+                                state = ytResultsListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = bottomListPadding),
+                            ) {
                                 if (searchFilterContext == "All") {
                                     val ads = BannerCounter("search")
-                                    innerTubeResults.forEach { section ->
-                                        val isVerticalSection = section.title.equals("Top results", ignoreCase = true) || section.title.equals("Songs", ignoreCase = true) || section.title.equals("Videos", ignoreCase = true) || section.title.equals("Episodes", ignoreCase = true)
-                                        if (isVerticalSection) {
-                                            item {
-                                                Text(text = section.title, color = MaterialTheme.colorScheme.onBackground, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp))
+                                    innerTubeResults.forEachIndexed { secIdx, section ->
+                                        val isTopResults = section.title.equals("Top results", ignoreCase = true) || section.title.equals("Top result", ignoreCase = true)
+                                        val isVideosSection = section.title.equals("Videos", ignoreCase = true)
+                                        val displaySectionTitle = when {
+                                            isTopResults -> "Top results"
+                                            section.title.equals("Songs", ignoreCase = true) -> "Tracks"
+                                            else -> section.title
+                                        }
+                                        val matchingChip = when {
+                                            section.title.equals("Songs", ignoreCase = true) || section.title.equals("Tracks", ignoreCase = true) -> "Tracks"
+                                            section.title.equals("Videos", ignoreCase = true) -> "Videos"
+                                            section.title.equals("Albums", ignoreCase = true) -> "Albums"
+                                            section.title.equals("Artists", ignoreCase = true) -> "Artists"
+                                            section.title.equals("Featured playlists", ignoreCase = true) -> "Featured Playlists"
+                                            section.title.equals("Community playlists", ignoreCase = true) -> "Community playlists"
+                                            section.title.equals("Playlists", ignoreCase = true) -> "Community playlists"
+                                            section.title.equals("Podcasts", ignoreCase = true) -> "Podcasts"
+                                            section.title.equals("Episodes", ignoreCase = true) -> "Episodes"
+                                            section.title.equals("Profiles", ignoreCase = true) -> "Profiles"
+                                            else -> null
+                                        }
+                                        if (isTopResults && section.tracks.isNotEmpty()) {
+                                            val hero = section.tracks.first()
+                                            val related = section.tracks.drop(1).take(3)
+                                            val overflow = section.tracks.drop(4)
+                                            val heroKind = classifyYtTrack(hero)
+                                            val heroIsArtist = heroKind == YtTrackKind.ARTIST_OR_PROFILE
+                                            val heroIsContainer = heroKind == YtTrackKind.ALBUM || heroKind == YtTrackKind.PLAYLIST || heroKind == YtTrackKind.PODCAST
+                                            val heroIsVideo = hero.itemType.equals("Video", ignoreCase = true)
+                                            val heroBadge = when {
+                                                heroIsArtist -> if (hero.itemType.equals("Profile", ignoreCase = true)) "Profile" else "Artist"
+                                                heroKind == YtTrackKind.ALBUM -> when {
+                                                    hero.artist.startsWith("Single", ignoreCase = true) -> "Single"
+                                                    hero.artist.startsWith("EP", ignoreCase = true) -> "EP"
+                                                    else -> "Album"
+                                                }
+                                                heroKind == YtTrackKind.PLAYLIST -> "Playlist"
+                                                heroKind == YtTrackKind.PODCAST -> "Podcast"
+                                                heroKind == YtTrackKind.EPISODE -> "Episode"
+                                                heroIsVideo -> "Video"
+                                                else -> "Song"
+                                            }
+                                            val heroIsActive = !heroIsContainer && !heroIsArtist && curPlayingForSearch != null &&
+                                                (curPlayingForSearch.originalId == hero.id || curPlayingForSearch.uriString.contains(hero.id))
+                                            val relatedRows = if (heroIsArtist) related.map { toSearchRowData(it) } else emptyList()
+                                            item(key = "yt_top_result_title") {
+                                                com.musicplayer.lytrix.ui.screens.search.MetroSearchSectionHeader(title = displaySectionTitle)
+                                            }
+                                            item(key = "yt_top_result_hero_${hero.id}") {
+                                                com.musicplayer.lytrix.ui.screens.search.MetroSearchTopResultCard(
+                                                    title = hero.title,
+                                                    subtitle = if (hero.playCount.isNotBlank()) "${hero.artist} · ${hero.playCount}" else hero.artist,
+                                                    badgeText = heroBadge,
+                                                    thumbnailUrl = hero.thumbnailUrl.orEmpty(),
+                                                    isCircle = heroIsArtist,
+                                                    isVideo = heroIsVideo,
+                                                    explicit = hero.explicit,
+                                                    isCurrent = heroIsActive,
+                                                    isPlaying = heroIsActive && isPlayingForSearch,
+                                                    primaryLabel = "Play",
+                                                    secondaryLabel = if (heroIsArtist) null else "Save",
+                                                    relatedItems = relatedRows,
+                                                    onRelatedItemClick = { rel ->
+                                                        related.firstOrNull { it.id == rel.id }?.let { track ->
+                                                            handleSearchYtTrackClick(track, allSearchQueue, viewModel, context, onNavigateToArtist)
+                                                        }
+                                                    },
+                                                    onRelatedItemMoreClick = { rel ->
+                                                        related.firstOrNull { it.id == rel.id }?.let { track ->
+                                                            val k = classifyYtTrack(track)
+                                                            if (k == YtTrackKind.ALBUM || k == YtTrackKind.PLAYLIST || k == YtTrackKind.PODCAST) onPlaylistMoreClick(track)
+                                                            else onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = ""))
+                                                        }
+                                                    },
+                                                    onPrimaryClick = {
+                                                        handleSearchYtTrackClick(hero, allSearchQueue, viewModel, context, onNavigateToArtist)
+                                                    },
+                                                    onSecondaryClick = if (!heroIsArtist) {
+                                                        {
+                                                            if (heroIsContainer) onPlaylistMoreClick(hero)
+                                                            else onAddToPlaylistClick(JioSaavnSong(id = hero.id, name = hero.title, artist = hero.artist, imageUrl = hero.thumbnailUrl.orEmpty(), downloadUrl = ""))
+                                                        }
+                                                    } else null,
+                                                    onMoreClick = if (!heroIsArtist) {
+                                                        {
+                                                            if (heroIsContainer) onPlaylistMoreClick(hero)
+                                                            else onSongMoreClick(JioSaavnSong(id = hero.id, name = hero.title, artist = hero.artist, imageUrl = hero.thumbnailUrl.orEmpty(), downloadUrl = ""))
+                                                        }
+                                                    } else null,
+                                                )
+                                            }
+                                            val extraItems = if (heroIsArtist) overflow else related + overflow
+                                            extraItems.forEachIndexed { idx, track ->
+                                                rowWithBanner(ads) {
+                                                    val kind = classifyYtTrack(track)
+                                                    val isArtist = kind == YtTrackKind.ARTIST_OR_PROFILE
+                                                    val isContainer = kind == YtTrackKind.ALBUM || kind == YtTrackKind.PLAYLIST || kind == YtTrackKind.PODCAST
+                                                    com.musicplayer.lytrix.ui.screens.search.MetroSearchListItemRow(
+                                                        item = toSearchRowData(track),
+                                                        onClick = { handleSearchYtTrackClick(track, allSearchQueue, viewModel, context, onNavigateToArtist) },
+                                                        onMoreClick = if (!isArtist) {
+                                                            {
+                                                                if (isContainer) onPlaylistMoreClick(track)
+                                                                else onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = ""))
+                                                            }
+                                                        } else null,
+                                                    )
+                                                }
+                                            }
+                                            item(key = "yt_sec_gap_$secIdx") { Spacer(Modifier.height(16.dp)) }
+                                        } else if (isVideosSection) {
+                                            item(key = "yt_sec_header_${secIdx}_${section.title}") {
+                                                com.musicplayer.lytrix.ui.screens.search.MetroSearchSectionHeader(
+                                                    title = section.title,
+                                                    onClick = matchingChip?.let { chip ->
+                                                        {
+                                                            viewModel.prepareInnerTubeSearch()
+                                                            searchFilterContext = chip
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                            rowWithBanner(ads) {
+                                                MetroVideoMultiBrowseCarousel(
+                                                    tracks = section.tracks,
+                                                    onTrackClick = { track, _ ->
+                                                        handleSearchYtTrackClick(track, allSearchQueue, viewModel, context, onNavigateToArtist)
+                                                    },
+                                                    onTrackLongClick = { track ->
+                                                        onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = ""))
+                                                    },
+                                                )
+                                            }
+                                            item(key = "yt_sec_gap_$secIdx") { Spacer(Modifier.height(16.dp)) }
+                                        } else {
+                                            // Exact Metrolist SearchContent.kt: clean vertical YTListItem rows for Tracks, Albums, Artists, Playlists, Podcasts, Episodes
+                                            item(key = "yt_sec_header_${secIdx}_${section.title}") {
+                                                com.musicplayer.lytrix.ui.screens.search.MetroSearchSectionHeader(
+                                                    title = displaySectionTitle,
+                                                    onClick = matchingChip?.let { chip ->
+                                                        {
+                                                            viewModel.prepareInnerTubeSearch()
+                                                            searchFilterContext = chip
+                                                        }
+                                                    },
+                                                )
                                             }
                                             section.tracks.forEach { track ->
                                                 rowWithBanner(ads) {
                                                     val kind = classifyYtTrack(track)
                                                     val isArtist = kind == YtTrackKind.ARTIST_OR_PROFILE
                                                     val isContainer = kind == YtTrackKind.ALBUM || kind == YtTrackKind.PLAYLIST || kind == YtTrackKind.PODCAST
-                                                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                                        SearchSongListItem(
-                                                            title = track.title,
-                                                            artist = track.artist,
-                                                            playCount = track.playCount,
-                                                            thumbnailUrl = track.thumbnailUrl ?: "",
-                                                            isCircleShape = isArtist,
-                                                            trackId = track.id,
-                                                            explicit = track.explicit,
-                                                            showMoreButton = !isContainer && !isArtist,
-                                                            viewModel = viewModel,
-                                                            onClick = {
-                                                                handleSearchYtTrackClick(
-                                                                    track = track,
-                                                                    queueCandidates = allSearchQueue,
-                                                                    viewModel = viewModel,
-                                                                    context = context,
-                                                                    onNavigateToArtist = onNavigateToArtist
-                                                                )
-                                                            },
-                                                            onMoreClick = {
+                                                    com.musicplayer.lytrix.ui.screens.search.MetroSearchListItemRow(
+                                                        item = toSearchRowData(track),
+                                                        onClick = { handleSearchYtTrackClick(track, allSearchQueue, viewModel, context, onNavigateToArtist) },
+                                                        onMoreClick = if (!isArtist) {
+                                                            {
                                                                 if (isContainer) onPlaylistMoreClick(track)
                                                                 else {
-                                                                    val isEp = kind == YtTrackKind.EPISODE || searchFilterContext == "Episodes" || section.title.equals("Episodes", ignoreCase = true)
+                                                                    val isEp = kind == YtTrackKind.EPISODE || section.title.equals("Episodes", ignoreCase = true)
                                                                     val albumTag = if (isEp) "Podcast" else null
-                                                                    onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl ?: "", downloadUrl = "", albumName = albumTag))
-                                                                }
-                                                            },
-                                                            onLongClick = {
-                                                                if (isContainer) onPlaylistMoreClick(track)
-                                                                else if (!isArtist) {
-                                                                    val isEp = kind == YtTrackKind.EPISODE || searchFilterContext == "Episodes" || section.title.equals("Episodes", ignoreCase = true)
-                                                                    val albumTag = if (isEp) "Podcast" else null
-                                                                    onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl ?: "", downloadUrl = "", albumName = albumTag))
+                                                                    onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = "", albumName = albumTag))
                                                                 }
                                                             }
-                                                        )
-                                                    }
+                                                        } else null,
+                                                    )
                                                 }
                                             }
-                                        } else {
-                                            rowWithBanner(ads) {
-                                                SearchHorizontalSection(title = section.title, tracks = section.tracks, viewModel = viewModel, onNavigateToArtist = onNavigateToArtist, onSongMoreClick = onSongMoreClick, onPlaylistMoreClick = onPlaylistMoreClick, queueTracksOverride = allSearchQueue)
-                                            }
+                                            item(key = "yt_sec_gap_$secIdx") { Spacer(Modifier.height(16.dp)) }
                                         }
                                     }
                                 } else {
+                                    // Filtered tabs: exact Metrolist clean vertical YTListItem rows (16:9 for Videos, circle for Artists/Profiles)
                                     val tracks = innerTubeResults.firstOrNull()?.tracks ?: emptyList()
-                                    itemsWithBanner(tracks, "search") { track ->
+                                    val isVideosTab = searchFilterContext == "Videos"
+                                    itemsIndexed(tracks, key = { idx, t -> "yt_f_${t.id}_$idx" }) { _, track ->
                                         val kind = classifyYtTrack(track)
                                         val isArtist = kind == YtTrackKind.ARTIST_OR_PROFILE
                                         val isContainer = kind == YtTrackKind.ALBUM || kind == YtTrackKind.PLAYLIST || kind == YtTrackKind.PODCAST
-                                        SearchSongListItem(
-                                            title = track.title,
-                                            artist = track.artist,
-                                            playCount = track.playCount,
-                                            thumbnailUrl = track.thumbnailUrl ?: "",
-                                            isCircleShape = isArtist,
-                                            trackId = track.id,
-                                            explicit = track.explicit,
-                                            showMoreButton = !isContainer && !isArtist,
-                                            viewModel = viewModel,
-                                            onClick = {
-                                                handleSearchYtTrackClick(
-                                                    track = track,
-                                                    queueCandidates = filteredTabQueue,
-                                                    viewModel = viewModel,
-                                                    context = context,
-                                                    onNavigateToArtist = onNavigateToArtist
-                                                )
-                                            },
-                                            onMoreClick = {
-                                                if (isContainer) onPlaylistMoreClick(track)
-                                                else {
-                                                    val isEp = kind == YtTrackKind.EPISODE || searchFilterContext == "Episodes"
-                                                    val albumTag = if (isEp) "Podcast" else null
-                                                    onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl ?: "", downloadUrl = "", albumName = albumTag))
+                                        com.musicplayer.lytrix.ui.screens.search.MetroSearchListItemRow(
+                                            item = toSearchRowData(track, forceVideo = isVideosTab),
+                                            onClick = { handleSearchYtTrackClick(track, filteredTabQueue, viewModel, context, onNavigateToArtist) },
+                                            onMoreClick = if (!isArtist) {
+                                                {
+                                                    if (isContainer) onPlaylistMoreClick(track)
+                                                    else {
+                                                        val isEp = kind == YtTrackKind.EPISODE || searchFilterContext == "Episodes"
+                                                        val albumTag = if (isEp) "Podcast" else null
+                                                        onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = "", albumName = albumTag))
+                                                    }
                                                 }
-                                            },
-                                            onLongClick = {
-                                                if (isContainer) onPlaylistMoreClick(track)
-                                                else if (!isArtist) {
-                                                    val isEp = kind == YtTrackKind.EPISODE || searchFilterContext == "Episodes"
-                                                    val albumTag = if (isEp) "Podcast" else null
-                                                    onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl ?: "", downloadUrl = "", albumName = albumTag))
-                                                }
-                                            }
+                                            } else null,
                                         )
+                                    }
+                                    if (isLoadingMoreYt) {
+                                        item(key = "yt_filtered_load_more") {
+                                            Box(
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(26.dp),
+                                                    strokeWidth = 2.5.dp,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -911,17 +1184,80 @@ fun SearchScreen(
                             onLoginClick = onOpenSpotifySettings,
                             onTrackClick = { song, list -> viewModel.playOnlineSongWithAd(context, song, list) },
                             onTrackMoreClick = onSongMoreClick,
+                            onTrackAddToPlaylistClick = onAddToPlaylistClick,
                             onCardClick = onOpenSpotifyCard,
                             onCardLongClick = onLongClickSpotifyCard,
                         )
                     } else {
                         if (isLocalPendingRender) {
-                            LytrixSongListShimmer()
+                            if (globalSearchSource == "JioSaavn") {
+                                com.musicplayer.lytrix.ui.screens.search.MetroSearchSummaryShimmer()
+                            } else {
+                                LytrixSongListShimmer()
+                            }
                         } else {
+                            val curPlayingLocal = viewModel.currentSong.collectAsState().value
+                            val isPlayingLocal = viewModel.isPlaying.collectAsState().value
                             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomListPadding)) {
                                 if (globalSearchSource == "JioSaavn") {
-                                    itemsWithBanner(localJioResults, "search") { song ->
-                                        PremiumOnlineSongItem(song = song, onBgColor = onBgColor, cardBgColor = cardBgColor, onClick = { viewModel.playOnlineSongWithAd(context, song, localJioResults) }, onMoreClick = { onSongMoreClick(song) })
+                                    if (localJioResults.isNotEmpty()) {
+                                        val topSong = localJioResults.first()
+                                        val remainingSongs = localJioResults.drop(1)
+                                        val isTopActive = curPlayingLocal != null && curPlayingLocal.originalId == topSong.id
+                                        item(key = "jio_top_result_title") {
+                                            com.musicplayer.lytrix.ui.screens.search.MetroSearchSectionHeader(title = "Top result")
+                                        }
+                                        item(key = "jio_top_result_${topSong.id}") {
+                                            com.musicplayer.lytrix.ui.screens.search.MetroSearchTopResultCard(
+                                                title = topSong.name,
+                                                subtitle = topSong.artist,
+                                                badgeText = "Song",
+                                                thumbnailUrl = topSong.imageUrl,
+                                                isCurrent = isTopActive,
+                                                isPlaying = isTopActive && isPlayingLocal,
+                                                primaryLabel = "Play",
+                                                secondaryLabel = "Save",
+                                                onPrimaryClick = { viewModel.playOnlineSongWithAd(context, topSong, localJioResults) },
+                                                onSecondaryClick = { onAddToPlaylistClick(topSong) },
+                                                onMoreClick = { onSongMoreClick(topSong) },
+                                                onLongClick = { onSongMoreClick(topSong) },
+                                            )
+                                        }
+                                        if (remainingSongs.isNotEmpty()) {
+                                            item(key = "jio_songs_gap") { Spacer(Modifier.height(16.dp)) }
+                                            item(key = "jio_songs_title") {
+                                                com.musicplayer.lytrix.ui.screens.search.MetroSearchSectionHeader(title = "Songs")
+                                            }
+                                            itemsIndexed(remainingSongs, key = { idx, s -> "jio_${s.id}_$idx" }) { _, song ->
+                                                val isActive = curPlayingLocal != null && curPlayingLocal.originalId == song.id
+                                                com.musicplayer.lytrix.ui.screens.search.MetroSearchListItemRow(
+                                                    item = com.musicplayer.lytrix.ui.screens.search.MetroSearchRowData(
+                                                        id = song.id,
+                                                        title = song.name,
+                                                        subtitle = listOfNotNull(song.artist.takeIf { it.isNotBlank() }, song.albumName?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                                        thumbnailUrl = song.imageUrl,
+                                                        isCurrent = isActive,
+                                                        isPlaying = isActive && isPlayingLocal,
+                                                    ),
+                                                    onClick = { viewModel.playOnlineSongWithAd(context, song, localJioResults) },
+                                                    onMoreClick = { onSongMoreClick(song) },
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        item {
+                                            Box(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
+                                                contentAlignment = Alignment.TopCenter,
+                                            ) {
+                                                Text(
+                                                    text = if (searchQuery.trim().length <= 2) "Type more characters to search"
+                                                    else "No JioSaavn results for \"${searchQuery.trim()}\"",
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    fontSize = 15.sp,
+                                                )
+                                            }
+                                        }
                                     }
                                 } else {
                                     itemsWithBanner(localPodcastResults, "search") { ep ->
@@ -1206,15 +1542,20 @@ private fun SearchHorizontalSection(
     onNavigateToArtist: (String) -> Unit,
     onSongMoreClick: (JioSaavnSong) -> Unit,
     onPlaylistMoreClick: (PlayerViewModel.YtMusicTrack) -> Unit,
-    queueTracksOverride: List<PlayerViewModel.YtMusicTrack>? = null
+    queueTracksOverride: List<PlayerViewModel.YtMusicTrack>? = null,
+    onHeaderClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val sectionQueue = remember(tracks, queueTracksOverride) {
         queueTracksOverride ?: filterQueueableYtSongs(tracks)
     }
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-        Text(text = title, color = MaterialTheme.colorScheme.onBackground, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+        MetroSectionTitle(
+            title = title,
+            onClick = onHeaderClick,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+        )
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(tracks) { track ->
                 val kind = classifyYtTrack(track)
                 val isArtist = kind == YtTrackKind.ARTIST_OR_PROFILE

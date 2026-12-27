@@ -7,6 +7,7 @@ package com.musicplayer.lytrix.innertube.pages
 
 import com.musicplayer.lytrix.innertube.models.Album
 import com.musicplayer.lytrix.innertube.models.AlbumItem
+import com.musicplayer.lytrix.innertube.models.AlbumReleaseType
 import com.musicplayer.lytrix.innertube.models.Artist
 import com.musicplayer.lytrix.innertube.models.ArtistItem
 import com.musicplayer.lytrix.innertube.models.EpisodeItem
@@ -173,6 +174,7 @@ object SearchPage {
 
             renderer.isAlbum -> {
                 val itemThumbnail = thumbnail ?: return null
+                val rawMetadata = renderer.metadataGroups(clean = false)
                 AlbumItem(
                     browseId = renderer.navigationEndpoint?.browseEndpoint?.browseId ?: return null,
                     playlistId =
@@ -187,6 +189,7 @@ object SearchPage {
                     thumbnailWidth = itemThumbnail.width,
                     thumbnailHeight = itemThumbnail.height,
                     explicit = renderer.isExplicit,
+                    releaseType = parseAlbumReleaseType(rawMetadata),
                 )
             }
 
@@ -402,5 +405,30 @@ private fun List<List<Run>>.lastText(): String? =
     lastOrNull()
         ?.joinToString(separator = "") { it.text }
         ?.takeIf { it.isNotBlank() }
+
+internal fun parseAlbumReleaseTypeFromLabel(label: String?): AlbumReleaseType =
+    AlbumReleaseType.fromLabel(label)
+
+internal fun parseAlbumReleaseType(rawMetadata: List<List<Run>>): AlbumReleaseType {
+    val firstGroup = rawMetadata.firstOrNull()
+    val firstRun = firstGroup?.firstOrNull()
+    if (firstGroup?.size == 1 && firstRun != null && firstRun.navigationEndpoint == null) {
+        val label = firstRun.text.trim().lowercase()
+        if (label in RELEASE_TYPE_LABELS) {
+            return AlbumReleaseType.fromLabel(label)
+        }
+    }
+    val matchedLabel = rawMetadata.firstNotNullOfOrNull { group ->
+        if (group.size == 1 && group[0].navigationEndpoint == null) {
+            val t = group[0].text.trim().lowercase()
+            t.takeIf { it in RELEASE_TYPE_LABELS }
+        } else {
+            null
+        }
+    }
+    return AlbumReleaseType.fromLabel(matchedLabel)
+}
+
+private val RELEASE_TYPE_LABELS = setOf("single", "singles", "ep", "eps", "album", "albums")
 
 private val ViewCountRegex = Regex("""([\d.,]+)\s*([KMB]?)""", RegexOption.IGNORE_CASE)

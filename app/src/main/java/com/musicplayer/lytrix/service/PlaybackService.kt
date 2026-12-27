@@ -612,6 +612,78 @@ class PlaybackService : MediaLibraryService() {
     private var crossfadeTriggeringSeek = false
     private var crossfadeCleanupJob: Job? = null
     private var lastAudioRecoveryMs = 0L
+    private var networkRecoveryJob: Job? = null
+    private val transientRetryCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private var pendingNetworkResumeMediaId: String? = null
+    private var pendingNetworkResumePositionMs: Long = 0L
+    private var recoveryNetworkCallback: android.net.ConnectivityManager.NetworkCallback? = null
+
+    private fun isNetworkAvailableNow(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun clearPendingRecovery(resetRetryKey: String? = null) {
+        networkRecoveryJob?.cancel()
+        networkRecoveryJob = null
+        pendingNetworkResumeMediaId = null
+        pendingNetworkResumePositionMs = 0L
+        recoveryNetworkCallback?.let { cb ->
+            runCatching {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            }
+            recoveryNetworkCallback = null
+        }
+        if (resetRetryKey != null) {
+            transientRetryCounts.remove(resetRetryKey)
+        }
+    }
+
+    private fun scheduleBackoffRecovery(mediaId: String, resumePosMs: Long, delayMs: Long) {
+        networkRecoveryJob?.cancel()
+        networkRecoveryJob = serviceScope.launch {
+            kotlinx.coroutines.delay(delayMs)
+            val player = mainPlayer ?: return@launch
+            if (player.currentMediaItem?.mediaId != mediaId) return@launch
+            if (resumePosMs > 0L) player.seekTo(resumePosMs)
+            player.prepare()
+            if (player.playWhenReady) player.play()
+        }
+    }
+
+    private fun registerNetworkResumeCallback(mediaId: String, resumePosMs: Long) {
+        clearPendingRecovery()
+        pendingNetworkResumeMediaId = mediaId
+        pendingNetworkResumePositionMs = resumePosMs
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                val targetId = pendingNetworkResumeMediaId ?: return
+                val targetPos = pendingNetworkResumePositionMs
+                serviceScope.launch {
+                    kotlinx.coroutines.delay(600L)
+                    if (pendingNetworkResumeMediaId != targetId) return@launch
+                    val player = mainPlayer ?: return@launch
+                    if (player.currentMediaItem?.mediaId == targetId && player.playbackState == Player.STATE_IDLE && player.playWhenReady) {
+                        android.util.Log.d("PlaybackService", "Network restored — auto-resuming $targetId at ${targetPos}ms")
+                        clearPendingRecovery(resetRetryKey = targetId)
+                        if (targetPos > 0L) player.seekTo(targetPos)
+                        player.prepare()
+                        player.play()
+                    } else {
+                        clearPendingRecovery()
+                    }
+                }
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            recoveryNetworkCallback = callback
+        }
+    }
 
     @Volatile
     private var activeMainVideoId: String? = null
@@ -1836,6 +1908,41 @@ class PlaybackService : MediaLibraryService() {
                         }
                     }
                 }
+                if (!willAutoRetry && currentItem != null) {
+                    val mediaId = currentItem.mediaId
+                    val uriScheme = uri?.scheme?.lowercase().orEmpty()
+                    val isRemoteStream = uriScheme == "http" || uriScheme == "https" || ytVideoId != null
+                    val httpCode = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                    val prevAttempts = transientRetryCounts[mediaId] ?: 0
+                    val decision = PlaybackRecoveryPolicy.decide(
+                        errorCode = error.errorCode,
+                        httpResponseCode = httpCode,
+                        isOnline = isNetworkAvailableNow(),
+                        previousAttempts = prevAttempts,
+                        isStreamableRemoteTrack = isRemoteStream,
+                    )
+                    val resumePos = (mainPlayer?.currentPosition ?: 0L).coerceAtLeast(0L)
+                    when (decision.action) {
+                        RecoveryAction.RETRY_WITH_BACKOFF -> {
+                            willAutoRetry = true
+                            transientRetryCounts[mediaId] = decision.attempt
+                            android.util.Log.d(
+                                "PlaybackService",
+                                "Transient playback error (${error.errorCodeName}) — retry #${decision.attempt} in ${decision.delayMs}ms at ${resumePos}ms",
+                            )
+                            scheduleBackoffRecovery(mediaId, resumePos, decision.delayMs)
+                        }
+                        RecoveryAction.WAIT_FOR_NETWORK -> {
+                            willAutoRetry = true
+                            android.util.Log.d(
+                                "PlaybackService",
+                                "Offline during playback ($mediaId) — waiting for network to auto-resume at ${resumePos}ms",
+                            )
+                            registerNetworkResumeCallback(mediaId, resumePos)
+                        }
+                        RecoveryAction.GIVE_UP -> Unit
+                    }
+                }
                 if (!willAutoRetry) {
                     emitPlaybackError(
                         com.musicplayer.lytrix.ui.player.PlaybackErrorEvent.fromException(
@@ -1874,6 +1981,7 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 lastReportedPlaybackMediaKey = null
+                clearPendingRecovery(resetRetryKey = mediaItem?.mediaId)
                 val triggeredByCrossfade = crossfadeTriggeringSeek
                 crossfadeTriggeringSeek = false
                 if (!triggeredByCrossfade && overlapPlayer != null) {
@@ -2610,6 +2718,8 @@ class PlaybackService : MediaLibraryService() {
         preloadJob?.cancel()
         silenceSkipJob?.cancel()
         sponsorBlockJob?.cancel()
+        clearPendingRecovery()
+        transientRetryCounts.clear()
         serviceScope.cancel()
         LytrixEqualizerService.removeAudioProcessor(mainEqProcessor)
         LytrixEqualizerService.removeAudioProcessor(videoEqProcessor)

@@ -161,12 +161,7 @@ object LyricsTranslationHelper {
         }
 
         val apiKey = if (provider == "DeepL") AiConstants.getDeeplApiKey(context) else AiConstants.getApiKey(context)
-        if (apiKey.isBlank()) {
-            val err = "API key is required. Please set it in Settings -> YouTube & Online Settings -> AI lyrics translation"
-            _status.value = TranslationStatus.Error(err)
-            onError(err)
-            return
-        }
+        val useFreeKeyless = provider == FreeTranslateService.PROVIDER_NAME || apiKey.isBlank()
 
         _status.value = TranslationStatus.Translating
 
@@ -174,15 +169,18 @@ object LyricsTranslationHelper {
             try {
                 val fullText = lines.joinToString("\n")
 
-                val result: Result<List<String>> = if (provider == "DeepL") {
-                    DeepLService.translate(
+                val result: Result<List<String>> = when {
+                    useFreeKeyless -> FreeTranslateService.translate(
+                        lines = lines,
+                        targetLanguage = targetLanguage,
+                    )
+                    provider == "DeepL" -> DeepLService.translate(
                         text = fullText,
                         targetLanguage = targetLanguage,
                         apiKey = apiKey,
                         formality = AiConstants.getDeeplFormality(context)
                     )
-                } else {
-                    OpenRouterService.translate(
+                    else -> OpenRouterService.translate(
                         text = fullText,
                         targetLanguage = fullLangName,
                         apiKey = apiKey,

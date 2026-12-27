@@ -111,7 +111,13 @@ object LyricsFetcher {
             com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.isLyricsEnabled(context)) {
             list.add("Spotify")
         }
-        list.addAll(PROVIDER_NAMES)
+        val prefs = com.musicplayer.lytrix.data.preferences.LyricsPreferences.read(context)
+        list.addAll(
+            com.musicplayer.lytrix.data.preferences.LyricsProviderOrderMath.activeProviders(
+                order = prefs.providerOrder,
+                disabled = prefs.disabledProviders,
+            )
+        )
         return list
     }
 

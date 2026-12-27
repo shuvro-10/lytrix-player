@@ -683,13 +683,14 @@ fun LyricsFullScreenOverlay(
 
     val romanizeKey = "${song.title}_${song.artist}_romanized"
     val appPrefs = remember { context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE) }
+    val lyricsConfig by com.musicplayer.lytrix.data.preferences.LyricsPreferences.observe(context).collectAsState()
     var isRomanized by remember(song.id, romanizeKey) {
         mutableStateOf(
-            sharedPreferences.getBoolean(romanizeKey, appPrefs.getBoolean("auto_romanize_lyrics", false))
+            sharedPreferences.getBoolean(romanizeKey, lyricsConfig.autoRomanize)
         )
     }
-    var romanizedLines by remember(song.id, savedLyrics, isRomanized) { mutableStateOf<List<String>?>(null) }
-    LaunchedEffect(song.id, savedLyrics, isRomanized) {
+    var romanizedLines by remember(song.id, savedLyrics, isRomanized, lyricsConfig) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(song.id, savedLyrics, isRomanized, lyricsConfig) {
         if (!isRomanized || savedLyrics.isNullOrBlank() || savedLyrics == "LOADING_LYRICS_STATE") {
             romanizedLines = null
         } else {
@@ -710,7 +711,7 @@ fun LyricsFullScreenOverlay(
                     val strict = parseLytrixLrcStrict(raw)
                     if (strict.isNotEmpty()) strict.map { it.text } else raw.lines().map { it.trim() }
                 }
-                com.musicplayer.lytrix.lyrics.romanization.LyricsRomanizer.romanizeLines(sourceLines)
+                com.musicplayer.lytrix.lyrics.romanization.LyricsRomanizer.romanizeLines(sourceLines, lyricsConfig)
             }
             romanizedLines = generated.takeIf { list -> list.any { it.isNotBlank() } }
         }
@@ -1058,7 +1059,8 @@ fun LyricsFullScreenOverlay(
                         isSelectionActive = isSelectionModeActive,
                         onLineClickInSelection = handleLineClickInSelection,
                         selectedIndices = selectedIndices,
-                        accentColor = effectiveTint
+                        accentColor = effectiveTint,
+                        lyricsConfig = lyricsConfig,
                     )
                 }
             }
@@ -1735,7 +1737,9 @@ fun LytrixPremiumLyricsEngine(
     isSelectionActive: Boolean = false,
     onLineClickInSelection: ((Int) -> Unit)? = null,
     selectedIndices: List<Int> = emptyList(),
-    accentColor: Color = Color(0xFF4FD1C5)
+    accentColor: Color = Color(0xFF4FD1C5),
+    lyricsConfig: com.musicplayer.lytrix.data.preferences.LyricsConfig = com.musicplayer.lytrix.data.preferences.LyricsConfig(),
+    isCompactPreview: Boolean = false,
 ) {
     val parsedLyrics = remember(rawLrcData, translatedLines) {
         val base = try {
@@ -1819,7 +1823,7 @@ fun LytrixPremiumLyricsEngine(
         val providerTranslationY = -progress * 24f
 
         Column(modifier = modifier.fillMaxSize()) {
-            if (providerAlpha > 0.02f && !providerName.isNullOrBlank()) {
+            if (!isCompactPreview && lyricsConfig.showProviderBadge && providerAlpha > 0.02f && !providerName.isNullOrBlank()) {
                 Text(
                     text = "Lyrics from $providerName",
                     fontSize = 12.sp,
@@ -1836,16 +1840,26 @@ fun LytrixPremiumLyricsEngine(
                 )
             }
 
+            val resolvedTextAlign = when (lyricsConfig.textAlign) {
+                com.musicplayer.lytrix.data.preferences.LyricsTextAlignOption.LEFT -> TextAlign.Start
+                com.musicplayer.lytrix.data.preferences.LyricsTextAlignOption.CENTER -> TextAlign.Center
+                com.musicplayer.lytrix.data.preferences.LyricsTextAlignOption.RIGHT -> TextAlign.End
+            }
+            val normalFontSp = lyricsConfig.fontSizeSp.sp
+            val normalLineHeightSp = (lyricsConfig.fontSizeSp + lyricsConfig.lineSpacing.extraSp).sp
+            val accompFontSp = (lyricsConfig.fontSizeSp - 5).coerceAtLeast(16).sp
+            val accompLineHeightSp = (lyricsConfig.fontSizeSp - 5 + lyricsConfig.lineSpacing.extraSp).coerceAtLeast(24).sp
+
             KaraokeLyricsView(
                 listState = listState,
                 lyrics = parsedLyrics,
-                currentPosition = { latestSmoothPosition.value.toInt() },
+                currentPosition = { (latestSmoothPosition.value + lyricsConfig.globalOffsetMs).toInt() },
                 onLineClicked = { line ->
                     if (isSelectionActive) {
                         val idx = parsedLyrics.lines.indexOf(line)
                         if (idx >= 0) onLineClickInSelection?.invoke(idx)
-                    } else {
-                        onSeekTo(line.start.toLong())
+                    } else if (lyricsConfig.clickToSeek) {
+                        onSeekTo((line.start.toLong() - lyricsConfig.globalOffsetMs).coerceAtLeast(0L))
                     }
                 },
                 onLinePressed = { line ->
@@ -1855,21 +1869,23 @@ fun LytrixPremiumLyricsEngine(
                     }
                 },
                 normalLineTextStyle = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 26.sp,
+                    fontSize = normalFontSp,
                     fontWeight = FontWeight.Bold,
-                    lineHeight = 36.sp
+                    lineHeight = normalLineHeightSp,
+                    textAlign = resolvedTextAlign,
                 ),
                 accompanimentLineTextStyle = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 21.sp,
+                    fontSize = accompFontSp,
                     fontWeight = FontWeight.SemiBold,
-                    lineHeight = 30.sp
+                    lineHeight = accompLineHeightSp,
+                    textAlign = resolvedTextAlign,
                 ),
                 textColor = Color.White,
                 blendMode = BlendMode.SrcOver,
-                useBlurEffect = true,
-                anchor = LyricsAnchor.Fraction(0.30f),
-                topFade = LyricsFade.Fraction(0.12f),
-                bottomFade = LyricsFade.Fraction(0.20f),
+                useBlurEffect = lyricsConfig.useBlurEffect,
+                anchor = LyricsAnchor.Fraction(if (isCompactPreview) 0.38f else 0.30f),
+                topFade = LyricsFade.Fraction(if (isCompactPreview) 0.16f else 0.12f),
+                bottomFade = LyricsFade.Fraction(if (isCompactPreview) 0.24f else 0.20f),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -1908,7 +1924,9 @@ fun SmoothStandardLrcEngine(
     isSelectionActive: Boolean = false,
     onLineClickInSelection: ((Int) -> Unit)? = null,
     selectedIndices: List<Int> = emptyList(),
-    accentColor: Color = Color(0xFF4FD1C5)
+    accentColor: Color = Color(0xFF4FD1C5),
+    lyricsConfig: com.musicplayer.lytrix.data.preferences.LyricsConfig = com.musicplayer.lytrix.data.preferences.LyricsConfig(),
+    isCompactPreview: Boolean = false,
 ) {
     val listState = rememberLazyListState()
     val lyrics = remember(lyricsList, rawLrcData) {

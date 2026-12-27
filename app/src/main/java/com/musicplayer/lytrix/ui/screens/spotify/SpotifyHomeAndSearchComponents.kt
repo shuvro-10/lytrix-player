@@ -62,6 +62,12 @@ import com.musicplayer.lytrix.spotify.SpotifyCatalogCard
 import com.musicplayer.lytrix.spotify.SpotifyHomeShelf
 import com.musicplayer.lytrix.spotify.SpotifySearchCatalog
 import com.musicplayer.lytrix.ui.LytrixSongListShimmer
+import com.musicplayer.lytrix.ui.MetroSectionTitle
+import com.musicplayer.lytrix.ui.screens.search.MetroSearchListItemRow
+import com.musicplayer.lytrix.ui.screens.search.MetroSearchRowData
+import com.musicplayer.lytrix.ui.screens.search.MetroSearchSectionHeader
+import com.musicplayer.lytrix.ui.screens.search.MetroSearchSummaryShimmer
+import com.musicplayer.lytrix.ui.screens.search.MetroSearchTopResultCard
 import com.musicplayer.lytrix.ui.icons.LytrixIcons
 import com.musicplayer.lytrix.ui.screens.library.DiscoverGroupedOnlineSongRow
 import com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme
@@ -268,6 +274,7 @@ fun SpotifySearchResultsContent(
     onLoginClick: () -> Unit,
     onTrackClick: (JioSaavnSong, List<JioSaavnSong>) -> Unit,
     onTrackMoreClick: (JioSaavnSong) -> Unit,
+    onTrackAddToPlaylistClick: (JioSaavnSong) -> Unit = onTrackMoreClick,
     onCardClick: (SpotifyCatalogCard) -> Unit,
     onCardLongClick: (SpotifyCatalogCard) -> Unit = {},
 ) {
@@ -283,28 +290,12 @@ fun SpotifySearchResultsContent(
         ) {
             items(SpotifySearchCategory.entries) { category ->
                 val isSelected = selectedCategory == category
-                val chipBg = if (isSelected) {
-                    if (isDark) Color.White else MaterialTheme.colorScheme.primary
-                } else {
-                    if (isDark) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh
-                }
-                val chipBorder = if (!isSelected) {
-                    Modifier.border(
-                        1.dp,
-                        if (isDark) Color.White.copy(alpha = 0.2f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                        RoundedCornerShape(24.dp),
-                    )
-                } else Modifier
-                val chipText = if (isSelected) {
-                    if (isDark) Color.Black else MaterialTheme.colorScheme.onPrimary
-                } else {
-                    if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
-                }
+                val chipBg = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+                val chipText = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(24.dp))
                         .background(chipBg)
-                        .then(chipBorder)
                         .clickable { selectedCategory = category }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
@@ -312,7 +303,7 @@ fun SpotifySearchResultsContent(
                         text = category.label,
                         color = chipText,
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     )
                 }
             }
@@ -346,7 +337,9 @@ fun SpotifySearchResultsContent(
                 }
             }
 
-            isLoading -> LytrixSongListShimmer()
+            isLoading -> MetroSearchSummaryShimmer(
+                sectioned = selectedCategory == SpotifySearchCategory.ALL,
+            )
 
             searchQuery.trim().length <= 2 -> {
                 Box(
@@ -382,34 +375,97 @@ fun SpotifySearchResultsContent(
                 val previewLimit = if (selectedCategory == SpotifySearchCategory.ALL) 4 else Int.MAX_VALUE
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomListPadding),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    contentPadding = PaddingValues(bottom = bottomListPadding),
                 ) {
-                    val showTracks = selectedCategory == SpotifySearchCategory.ALL || selectedCategory == SpotifySearchCategory.SONGS
-                    if (showTracks && catalog.tracks.isNotEmpty()) {
-                        val tracks = catalog.tracks.take(previewLimit)
-                        if (selectedCategory == SpotifySearchCategory.ALL) {
-                            item(key = "sp_header_songs") {
-                                SpotifySearchSectionHeader(
-                                    title = "Songs",
-                                    onClick = { selectedCategory = SpotifySearchCategory.SONGS },
+                    if (selectedCategory == SpotifySearchCategory.ALL) {
+                        val topTrack = catalog.tracks.firstOrNull()
+                        val topCard = if (topTrack == null) {
+                            catalog.artists.firstOrNull() ?: catalog.albums.firstOrNull() ?: catalog.playlists.firstOrNull()
+                        } else null
+                        if (topTrack != null) {
+                            val isActive = topTrack.id == activeSongId
+                            item(key = "sp_top_header") {
+                                MetroSearchSectionHeader(title = "Top result")
+                            }
+                            item(key = "sp_top_track_${topTrack.id}") {
+                                MetroSearchTopResultCard(
+                                    title = topTrack.name,
+                                    subtitle = topTrack.artist,
+                                    badgeText = "Song",
+                                    thumbnailUrl = topTrack.imageUrl,
+                                    isCurrent = isActive,
+                                    isPlaying = isActive && isPlaying,
+                                    primaryLabel = "Play",
+                                    secondaryLabel = "Save",
+                                    accentColor = SpotifyGreen,
+                                    onPrimaryClick = { onTrackClick(topTrack, catalog.tracks) },
+                                    onSecondaryClick = { onTrackAddToPlaylistClick(topTrack) },
+                                    onMoreClick = { onTrackMoreClick(topTrack) },
+                                    onLongClick = { onTrackMoreClick(topTrack) },
                                 )
                             }
+                            item(key = "sp_top_gap") { Spacer(Modifier.height(16.dp)) }
+                        } else if (topCard != null) {
+                            item(key = "sp_top_header") {
+                                MetroSearchSectionHeader(title = "Top result")
+                            }
+                            item(key = "sp_top_card_${topCard.id}") {
+                                MetroSearchTopResultCard(
+                                    title = topCard.title,
+                                    subtitle = topCard.subtitle,
+                                    badgeText = topCard.type.name.lowercase().replaceFirstChar { it.uppercase() },
+                                    thumbnailUrl = topCard.imageUrl,
+                                    isCircle = topCard.type == SpotifyCardType.ARTIST,
+                                    primaryLabel = "Play",
+                                    secondaryLabel = if (topCard.type == SpotifyCardType.ARTIST) null else "Save",
+                                    accentColor = SpotifyGreen,
+                                    onPrimaryClick = { onCardClick(topCard) },
+                                    onSecondaryClick = if (topCard.type == SpotifyCardType.ARTIST) null else { { onCardLongClick(topCard) } },
+                                    onMoreClick = { onCardLongClick(topCard) },
+                                    onLongClick = { onCardLongClick(topCard) },
+                                )
+                            }
+                            item(key = "sp_top_gap") { Spacer(Modifier.height(16.dp)) }
                         }
-                        itemsIndexed(
-                            items = tracks,
-                            key = { idx, t -> "sp_track_${t.id}_$idx" },
-                        ) { idx, song ->
-                            val isActive = song.id == activeSongId
-                            DiscoverGroupedOnlineSongRow(
-                                index = idx,
-                                count = tracks.size,
-                                song = song,
-                                isCurrent = isActive,
-                                isPlaying = isActive && isPlaying,
-                                onClick = { onTrackClick(song, catalog.tracks) },
-                                onMoreClick = { onTrackMoreClick(song) },
-                            )
+                    }
+
+                    val showTracks = selectedCategory == SpotifySearchCategory.ALL || selectedCategory == SpotifySearchCategory.SONGS
+                    if (showTracks && catalog.tracks.isNotEmpty()) {
+                        val tracks = if (selectedCategory == SpotifySearchCategory.ALL) {
+                            catalog.tracks.drop(1).take(previewLimit)
+                        } else {
+                            catalog.tracks
+                        }
+                        if (tracks.isNotEmpty()) {
+                            if (selectedCategory == SpotifySearchCategory.ALL) {
+                                item(key = "sp_header_songs") {
+                                    MetroSearchSectionHeader(
+                                        title = "Songs",
+                                        onClick = { selectedCategory = SpotifySearchCategory.SONGS },
+                                    )
+                                }
+                            }
+                            itemsIndexed(
+                                items = tracks,
+                                key = { idx, t -> "sp_track_${t.id}_$idx" },
+                            ) { _, song ->
+                                val isActive = song.id == activeSongId
+                                MetroSearchListItemRow(
+                                    item = MetroSearchRowData(
+                                        id = song.id,
+                                        title = song.name,
+                                        subtitle = song.artist,
+                                        thumbnailUrl = song.imageUrl,
+                                        isCurrent = isActive,
+                                        isPlaying = isActive && isPlaying,
+                                    ),
+                                    onClick = { onTrackClick(song, catalog.tracks) },
+                                    onMoreClick = { onTrackMoreClick(song) },
+                                )
+                            }
+                            if (selectedCategory == SpotifySearchCategory.ALL) {
+                                item(key = "sp_songs_gap") { Spacer(Modifier.height(16.dp)) }
+                            }
                         }
                     }
 
@@ -418,18 +474,26 @@ fun SpotifySearchResultsContent(
                         val albums = catalog.albums.take(previewLimit)
                         if (selectedCategory == SpotifySearchCategory.ALL) {
                             item(key = "sp_header_albums") {
-                                SpotifySearchSectionHeader(
+                                MetroSearchSectionHeader(
                                     title = "Albums",
                                     onClick = { selectedCategory = SpotifySearchCategory.ALBUMS },
                                 )
                             }
                         }
                         items(albums, key = { "sp_alb_${it.id}" }) { card ->
-                            SpotifyCatalogListRow(
-                                card = card,
+                            MetroSearchListItemRow(
+                                item = MetroSearchRowData(
+                                    id = card.id,
+                                    title = card.title,
+                                    subtitle = card.subtitle,
+                                    thumbnailUrl = card.imageUrl,
+                                ),
                                 onClick = { onCardClick(card) },
-                                onLongClick = { onCardLongClick(card) },
+                                onMoreClick = { onCardLongClick(card) },
                             )
+                        }
+                        if (selectedCategory == SpotifySearchCategory.ALL) {
+                            item(key = "sp_albums_gap") { Spacer(Modifier.height(16.dp)) }
                         }
                     }
 
@@ -438,18 +502,27 @@ fun SpotifySearchResultsContent(
                         val artists = catalog.artists.take(previewLimit)
                         if (selectedCategory == SpotifySearchCategory.ALL) {
                             item(key = "sp_header_artists") {
-                                SpotifySearchSectionHeader(
+                                MetroSearchSectionHeader(
                                     title = "Artists",
                                     onClick = { selectedCategory = SpotifySearchCategory.ARTISTS },
                                 )
                             }
                         }
                         items(artists, key = { "sp_art_${it.id}" }) { card ->
-                            SpotifyCatalogListRow(
-                                card = card,
+                            MetroSearchListItemRow(
+                                item = MetroSearchRowData(
+                                    id = card.id,
+                                    title = card.title,
+                                    subtitle = card.subtitle,
+                                    thumbnailUrl = card.imageUrl,
+                                    isCircle = true,
+                                ),
                                 onClick = { onCardClick(card) },
-                                onLongClick = { onCardLongClick(card) },
+                                onMoreClick = { onCardLongClick(card) },
                             )
+                        }
+                        if (selectedCategory == SpotifySearchCategory.ALL) {
+                            item(key = "sp_artists_gap") { Spacer(Modifier.height(16.dp)) }
                         }
                     }
 
@@ -458,21 +531,97 @@ fun SpotifySearchResultsContent(
                         val playlists = catalog.playlists.take(previewLimit)
                         if (selectedCategory == SpotifySearchCategory.ALL) {
                             item(key = "sp_header_playlists") {
-                                SpotifySearchSectionHeader(
+                                MetroSearchSectionHeader(
                                     title = "Playlists",
                                     onClick = { selectedCategory = SpotifySearchCategory.PLAYLISTS },
                                 )
                             }
                         }
                         items(playlists, key = { "sp_pl_${it.id}" }) { card ->
-                            SpotifyCatalogListRow(
-                                card = card,
+                            MetroSearchListItemRow(
+                                item = MetroSearchRowData(
+                                    id = card.id,
+                                    title = card.title,
+                                    subtitle = card.subtitle,
+                                    thumbnailUrl = card.imageUrl,
+                                ),
                                 onClick = { onCardClick(card) },
-                                onLongClick = { onCardLongClick(card) },
+                                onMoreClick = { onCardLongClick(card) },
                             )
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SpotifySearchHorizontalCarousel(
+    cards: List<SpotifyCatalogCard>,
+    onCardClick: (SpotifyCatalogCard) -> Unit,
+    onCardLongClick: (SpotifyCatalogCard) -> Unit,
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(cards, key = { "sp_car_${it.id}" }) { card ->
+            val isArtist = card.type == SpotifyCardType.ARTIST
+            Column(
+                modifier = Modifier
+                    .width(135.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        onClick = { onCardClick(card) },
+                        onLongClick = { onCardLongClick(card) },
+                    ),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(135.dp)
+                        .clip(if (isArtist) CircleShape else RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = when (card.type) {
+                            SpotifyCardType.ARTIST -> TablerIcons.User
+                            SpotifyCardType.ALBUM -> LytrixIcons.Outlined.Album
+                            SpotifyCardType.PLAYLIST -> TablerIcons.Playlist
+                            SpotifyCardType.TRACK -> TablerIcons.Music
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    if (card.imageUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = card.imageUrl,
+                            contentDescription = card.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    text = card.title,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = card.subtitle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

@@ -129,6 +129,8 @@ fun DiscoverHomeTab(
         }
     }
 
+    val sectionConfig by com.musicplayer.lytrix.data.preferences.DiscoverSectionPreferences.observe(context).collectAsState()
+
     LazyColumn(
         state = homeListState,
         modifier = Modifier
@@ -137,7 +139,7 @@ fun DiscoverHomeTab(
         contentPadding = PaddingValues(top = topContentPadding, bottom = bottomListPadding),
     ) {
         val ads = BannerCounter()
-        item(key = "home_mood_chips") {
+        if (sectionConfig.showHomeMoodChips) item(key = "home_mood_chips") {
             if (archiveToonMoods.isNotEmpty()) {
                 LazyRow(
                     modifier = Modifier
@@ -206,7 +208,7 @@ fun DiscoverHomeTab(
                 )
             }
         }
-        item {
+        if (sectionConfig.showHomeAtmosphereCard) item {
             AtmosphericMoodCard(
                 activeMood = activeMood,
                 isLoading = isAtmosphereLoading,
@@ -216,7 +218,7 @@ fun DiscoverHomeTab(
         val currentMoodInfo = getEffectiveMoodInfo(activeMood)
         val visibleMoodSongs = moodSongs.filterNot { notInterestedSongIds.contains(it.id) }
 
-        if (visibleMoodSongs.isNotEmpty()) {
+        if (sectionConfig.showHomeMoodTracks && visibleMoodSongs.isNotEmpty()) {
             rowWithBanner(ads) {
                 MetroHomeShelfRenderer(
                     section = PlayerViewModel.YtMusicSection(
@@ -234,7 +236,7 @@ fun DiscoverHomeTab(
             }
         }
 
-        if (moodPlaylists.isNotEmpty()) {
+        if (sectionConfig.showHomeMoodPlaylists && moodPlaylists.isNotEmpty()) {
             rowWithBanner(ads) {
                 MetroHomeShelfRenderer(
                     section = PlayerViewModel.YtMusicSection(
@@ -252,7 +254,7 @@ fun DiscoverHomeTab(
             }
         }
 
-        if (moodPodcasts.isNotEmpty()) {
+        if (sectionConfig.showHomeMoodPodcasts && moodPodcasts.isNotEmpty()) {
             val moodPodSection = MediaHubSection(
                 id = "home_mood_podcasts_${currentMoodInfo.title}",
                 title = "${currentMoodInfo.title} Podcasts",
@@ -280,7 +282,7 @@ fun DiscoverHomeTab(
             }
         }
 
-        if (moodAudiobooks.isNotEmpty()) {
+        if (sectionConfig.showHomeMoodAudiobooks && moodAudiobooks.isNotEmpty()) {
             val moodAbSection = MediaHubSection(
                 id = "home_mood_audiobooks_${currentMoodInfo.title}",
                 title = "${currentMoodInfo.title} Audiobooks",
@@ -308,7 +310,7 @@ fun DiscoverHomeTab(
             }
         }
 
-        homeSaavnShelves.forEach { (title, songs) ->
+        if (sectionConfig.showHomeJioSaavn) homeSaavnShelves.forEach { (title, songs) ->
             val homeSaavnSection = SaavnHomeSection(
                 id = "home_$title",
                 title = title,

@@ -324,6 +324,34 @@ class PlayerViewModel : ViewModel() {
         loadSpeedDial()
     }
 
+    fun getPinnedSpeedDialTracks(): List<YtMusicTrack> {
+        val pinnedJson = speedDialPrefs?.getString("speed_dial_list", "[]") ?: "[]"
+        return runCatching {
+            val arr = org.json.JSONArray(pinnedJson)
+            List(arr.length()) { i ->
+                val obj = arr.getJSONObject(i)
+                YtMusicTrack(
+                    id = obj.optString("id", ""),
+                    title = obj.optString("title", ""),
+                    artist = obj.optString("artist", ""),
+                    thumbnailUrl = obj.optString("thumbnailUrl", ""),
+                    playCount = obj.optString("playCount", ""),
+                )
+            }.filter { it.id.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    fun movePinnedSpeedDialTrack(trackId: String, direction: Int) {
+        val current = getPinnedSpeedDialTracks()
+        val idx = current.indexOfFirst { it.id == trackId }
+        if (idx < 0) return
+        val reordered = com.musicplayer.lytrix.data.preferences.SpeedDialReorderMath.moveItem(current, idx, direction)
+        if (reordered == current) return
+        saveSpeedDial(reordered)
+        _pinnedIds.value = reordered.map { it.id }.toSet()
+        loadSpeedDial()
+    }
+
     private fun saveSpeedDial(list: List<YtMusicTrack>) {
         val jsonArray = org.json.JSONArray()
         list.forEach { track ->
@@ -4739,6 +4767,11 @@ class PlayerViewModel : ViewModel() {
     internal val _lastCompletedInnerTubeSearchKey = kotlinx.coroutines.flow.MutableStateFlow("")
     val lastCompletedInnerTubeSearchKey = _lastCompletedInnerTubeSearchKey.asStateFlow()
     internal var innerTubeSearchJob: Job? = null
+    internal var innerTubeSearchContinuation: String? = null
+    internal var innerTubeSearchActiveFilter: String = "All"
+    internal val _isLoadingMoreInnerTubeSearch = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val isLoadingMoreInnerTubeSearch = _isLoadingMoreInnerTubeSearch.asStateFlow()
+    internal var innerTubeLoadMoreJob: Job? = null
 
 
 
