@@ -180,8 +180,6 @@ dependencies {
   // ðŸ”¥ NewPipe Extractor (à¦²à§‡à¦Ÿà§‡à¦¸à§à¦Ÿ v0.26.5)
   implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
   implementation("org.mozilla:rhino:1.7.14")
-  implementation("com.mocharealm.accompanist:lyrics-core:0.5.0")
-  implementation("com.mocharealm.accompanist:lyrics-ui:2.0.0-rc.2")
   implementation("com.jakewharton.timber:timber:5.0.1")
   implementation("androidx.webkit:webkit:1.18.0")
   implementation(libs.androidx.glance)

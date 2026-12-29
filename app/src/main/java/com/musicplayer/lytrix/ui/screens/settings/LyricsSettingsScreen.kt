@@ -62,12 +62,13 @@ import com.musicplayer.lytrix.ui.LytrixPremiumLyricsEngine
 import com.musicplayer.lytrix.ui.PlayerViewModel
 import kotlinx.coroutines.delay
 
-private const val DEMO_SYNCED_LRC = """[00:00.00]When the night turns quiet
-[00:03.20]And the city lights fade slow
-[00:06.40]Every melody stays with you
-[00:09.60]Every word begins to glow
-[00:12.80]Hold on to the rhythm tonight
-[00:16.00]Let the music carry you home"""
+private const val DEMO_SYNCED_LRC = """[lyrics]
+[00:00.00|v1]<00:00.00>When <00:00.40>the <00:00.70>night <00:01.15>turns <00:01.70>quiet
+[00:03.20|v2]<00:03.20>And <00:03.55>the <00:03.90>city <00:04.40>lights <00:04.95>fade <00:05.45>slow
+[00:06.40|v1]<00:06.40>Every <00:07.00>melody <00:07.75>stays <00:08.35>with <00:08.85>you
+[00:09.60|v2]<00:09.60>Every <00:10.15>word <00:10.65>begins <00:11.35>to <00:11.80>glow
+[00:12.80|v1]<00:12.80>Hold <00:13.25>on <00:13.60>to <00:13.95>the <00:14.30>rhythm <00:14.95>tonight
+[00:16.00|v2]<00:16.00>Let <00:16.40>the <00:16.75>music <00:17.30>carry <00:17.90>you <00:18.30>home"""
 
 /**
  * 1:1 port of Metrolist `LyricsSettingsRegistration.kt` structure (Alignment, Behavior, Display,
@@ -88,8 +89,8 @@ fun LyricsSettingsScreen(
     var targetLangCode by remember { mutableStateOf(AiConstants.getTranslateLanguage(context)) }
 
     var showAlignDialog by remember { mutableStateOf(false) }
-    var showActiveAlignDialog by remember { mutableStateOf(false) }
     var showSpacingDialog by remember { mutableStateOf(false) }
+    var showAnimationDialog by remember { mutableStateOf(false) }
     var showRomanizeScriptsDialog by remember { mutableStateOf(false) }
     var showProvidersDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
@@ -124,33 +125,34 @@ fun LyricsSettingsScreen(
         )
     }
 
-    if (showActiveAlignDialog) {
+    if (showAnimationDialog) {
+        val styleChoices = listOf("Apple", "Braccato", "Expressive", "Simple", "None")
         AlertDialog(
-            onDismissRequest = { showActiveAlignDialog = false },
+            onDismissRequest = { showAnimationDialog = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Active lyrics alignment", fontWeight = FontWeight.Bold) },
+            title = { Text("Animation style", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LyricsTextAlignOption.entries.forEach { opt ->
-                        val selected = cfg.activeTextAlign == opt
+                    styleChoices.forEach { opt ->
+                        val selected = cfg.animationStyle.equals(opt, ignoreCase = true)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    LyricsPreferences.setActiveTextAlign(context, opt)
-                                    showActiveAlignDialog = false
+                                    LyricsPreferences.setAnimationStyle(context, opt)
+                                    showAnimationDialog = false
                                 }
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(opt.label, modifier = Modifier.weight(1f), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                            Text(opt, modifier = Modifier.weight(1f), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
                             if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showActiveAlignDialog = false }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { showAnimationDialog = false }) { Text("Close") } },
         )
     }
 
@@ -438,6 +440,12 @@ fun LyricsSettingsScreen(
                     description = cfg.textAlign.label,
                     onClick = { showAlignDialog = true },
                 ),
+                switchSettingsItem(
+                    title = "Respect singer positioning",
+                    description = "Place duet singers on left and right sides",
+                    checked = cfg.respectAgentPositioning,
+                    onCheckedChange = { LyricsPreferences.setBoolean(context, LyricsPreferences.KEY_RESPECT_AGENT_POSITIONING, it) },
+                ),
             ),
         )
 
@@ -450,6 +458,12 @@ fun LyricsSettingsScreen(
                     description = "Tap any synced lyric line to jump to that timestamp",
                     checked = cfg.clickToSeek,
                     onCheckedChange = { LyricsPreferences.setBoolean(context, LyricsPreferences.KEY_CLICK_TO_SEEK, it) },
+                ),
+                switchSettingsItem(
+                    title = "Auto-scroll lyrics",
+                    description = "Automatically follow the currently playing lyric line",
+                    checked = cfg.autoScroll,
+                    onCheckedChange = { LyricsPreferences.setBoolean(context, LyricsPreferences.KEY_AUTO_SCROLL, it) },
                 ),
                 switchSettingsItem(
                     title = "Show provider badge",
@@ -465,13 +479,18 @@ fun LyricsSettingsScreen(
             title = "Display",
             items = listOf(
                 SettingsSubScreenItem(
+                    title = "Animation style",
+                    description = cfg.animationStyle,
+                    onClick = { showAnimationDialog = true },
+                ),
+                SettingsSubScreenItem(
                     title = "Line spacing",
                     description = cfg.lineSpacing.label,
                     onClick = { showSpacingDialog = true },
                 ),
                 switchSettingsItem(
                     title = "Blur inactive lines",
-                    description = "Keep focus on the currently playing lyric line",
+                    description = "Progressive blur keeps focus on active lines",
                     checked = cfg.useBlurEffect,
                     onCheckedChange = { LyricsPreferences.setBoolean(context, LyricsPreferences.KEY_USE_BLUR, it) },
                 ),

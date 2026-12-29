@@ -2,6 +2,8 @@
 
 package com.musicplayer.lytrix.ui.screens.settings
 
+import com.musicplayer.lytrix.ui.loadArchiveToonData
+import com.musicplayer.lytrix.ui.loadExploreMoods
 import com.musicplayer.lytrix.ui.setStickyVideoModePref
 import com.musicplayer.lytrix.ui.setVideoPreloadEnabled
 
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -176,6 +179,9 @@ fun OnlineSettingsScreen(
     var showSpotifyLogoutDialog by remember { mutableStateOf(false) }
     var showSponsorBlockCategoriesDialog by remember { mutableStateOf(false) }
     var showNewReleasesDialog by remember { mutableStateOf(false) }
+    val playbackLocaleCfg by com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.observe(context).collectAsState()
+    var showContentLanguageDialog by remember { mutableStateOf(false) }
+    var showContentCountryDialog by remember { mutableStateOf(false) }
 
     var autoExportToStorage by remember {
         mutableStateOf(downloadPrefs.getBoolean("auto_export_to_storage", false))
@@ -466,6 +472,20 @@ fun OnlineSettingsScreen(
                                     keywords = "next stream preloader video buffer preload sponsorblock auto skip intro outro toast categories",
                                     onClick = { activeSubPage = OnlineSettingsSubPage.STREAMING },
                                 ),
+                                MetrolistSettingsEntry(
+                                    icon = TablerIcons.Language,
+                                    title = "Content language",
+                                    subtitle = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.languageLabel(playbackLocaleCfg.contentLanguage),
+                                    keywords = "content language locale hl youtube music home explore charts",
+                                    onClick = { showContentLanguageDialog = true },
+                                ),
+                                MetrolistSettingsEntry(
+                                    icon = TablerIcons.Home,
+                                    title = "Content country",
+                                    subtitle = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.countryLabel(playbackLocaleCfg.contentCountry),
+                                    keywords = "content country region locale gl youtube music home explore charts",
+                                    onClick = { showContentCountryDialog = true },
+                                ),
                             ),
                         )
                     )
@@ -548,6 +568,8 @@ fun OnlineSettingsScreen(
                     MetrolistSettingsEntry(TablerIcons.Bell, "Artist New Release Alerts & Feed", "Releases & Auto-Export • Notify when artists drop music", "artist new release alerts feed notify", onClick = { activeSubPage = OnlineSettingsSubPage.RELEASES_DOWNLOADS }),
                     MetrolistSettingsEntry(TablerIcons.Download, "Auto Export to Music/Lytrix", "Releases & Auto-Export • Save ID3-tagged MP3 automatically", "auto export storage mp3 id3 download", onClick = { activeSubPage = OnlineSettingsSubPage.RELEASES_DOWNLOADS }),
                     MetrolistSettingsEntry(TablerIcons.Home, "Customize Home & Explore", "Show/hide sections & reorder Speed dial", "customize home explore sections hide show speed dial reorder atmosphere mixes community", onClick = { activeSubPage = OnlineSettingsSubPage.CUSTOMIZE_HOME }),
+                    MetrolistSettingsEntry(TablerIcons.Language, "Content language", "Preferred language for YouTube Music results", "content language locale hl youtube music", onClick = { showContentLanguageDialog = true }),
+                    MetrolistSettingsEntry(TablerIcons.Home, "Content country", "Region for Home, Explore & Charts", "content country region locale gl youtube charts", onClick = { showContentCountryDialog = true }),
                     MetrolistSettingsEntry(TablerIcons.Home, "Reorder pinned Speed dial", "Customize Home & Explore • Move pinned tiles up or down", "speed dial reorder pin order arrange explore", onClick = { activeSubPage = OnlineSettingsSubPage.CUSTOMIZE_HOME }),
                 )
             }
@@ -887,6 +909,42 @@ fun OnlineSettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showTokenDialog = false }) { Text("Cancel") }
             },
+        )
+    }
+
+    if (showContentLanguageDialog) {
+        SearchableLocalePickerDialog(
+            title = "Content language",
+            choices = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.contentLanguageChoices,
+            selectedCode = playbackLocaleCfg.contentLanguage,
+            onSelect = { code ->
+                com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setContentLanguage(context, code)
+                playerViewModel?.let { vm ->
+                    vm.loadArchiveToonData()
+                    vm.loadExploreMoods()
+                }
+                showContentLanguageDialog = false
+                Toast.makeText(context, "Content language updated — refreshing YouTube Music", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showContentLanguageDialog = false },
+        )
+    }
+
+    if (showContentCountryDialog) {
+        SearchableLocalePickerDialog(
+            title = "Content country",
+            choices = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.contentCountryChoices,
+            selectedCode = playbackLocaleCfg.contentCountry,
+            onSelect = { code ->
+                com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setContentCountry(context, code)
+                playerViewModel?.let { vm ->
+                    vm.loadArchiveToonData()
+                    vm.loadExploreMoods()
+                }
+                showContentCountryDialog = false
+                Toast.makeText(context, "Content country updated — refreshing YouTube Music", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showContentCountryDialog = false },
         )
     }
 
@@ -2018,4 +2076,72 @@ private fun CustomizeHomeExploreSubPage(
             ),
         )
     }
+}
+
+@Composable
+internal fun SearchableLocalePickerDialog(
+    title: String,
+    choices: List<com.musicplayer.lytrix.data.preferences.LocaleChoice>,
+    selectedCode: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(query, choices) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) choices else choices.filter {
+            it.label.lowercase().contains(q) || it.code.lowercase().contains(q)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp),
+                ) {
+                    items(filtered.size, key = { idx -> filtered[idx].code }) { idx ->
+                        val choice = filtered[idx]
+                        val selected = choice.code.equals(selectedCode, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelect(choice.code) }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.RadioButton(
+                                selected = selected,
+                                onClick = { onSelect(choice.code) },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = choice.label,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }

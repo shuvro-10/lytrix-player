@@ -7,5 +7,6 @@ data class JioSaavnSong(
     val imageUrl: String,
     val downloadUrl: String,
     val albumId: String? = null,
-    val albumName: String? = null
+    val albumName: String? = null,
+    val artistId: String? = null,
 )

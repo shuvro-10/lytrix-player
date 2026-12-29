@@ -1,10 +1,12 @@
 package com.musicplayer.lytrix.ui
 
+import com.musicplayer.lytrix.ui.display.supportedRefreshRatesLabel
 import com.musicplayer.lytrix.ui.screens.rewards.ReferralScreen
 import com.musicplayer.lytrix.ui.screens.rewards.ShopScreen
 import com.musicplayer.lytrix.ui.screens.settings.HiddenFilesScreen
 import com.musicplayer.lytrix.ui.screens.settings.OnlineSettingsScreen
 import com.musicplayer.lytrix.ui.screens.settings.OnlineSettingsSubPage
+import com.musicplayer.lytrix.ui.screens.settings.SearchableLocalePickerDialog
 import com.musicplayer.lytrix.ui.screens.trash.TrashScreen
 
 import com.musicplayer.lytrix.backup.BackupSyncState
@@ -129,6 +131,8 @@ fun SettingsNavGraph(
     onNavigateToSwitchChannel: () -> Unit = {},
     onNavigateToAiSettings: () -> Unit = {},
     onNavigateToPrivacySettings: () -> Unit = {},
+    onNavigateToBlockedArtists: () -> Unit = onNavigateToPrivacySettings,
+    onNavigateToNotInterested: () -> Unit = onNavigateToPrivacySettings,
     onNavigateToSpotifyLogin: () -> Unit = {},
     onNavigateToArtworkSettings: () -> Unit = {},
     onOpenSleepTimer: () -> Unit
@@ -149,6 +153,8 @@ fun SettingsNavGraph(
                 onNavigateToOnlineSettings = onNavigateToOnlineSettings,
                 onNavigateToAiSettings = onNavigateToAiSettings,
                 onNavigateToPrivacySettings = onNavigateToPrivacySettings,
+                onNavigateToBlockedArtists = onNavigateToBlockedArtists,
+                onNavigateToNotInterested = onNavigateToNotInterested,
                 onNavigateToArtworkSettings = onNavigateToArtworkSettings,
                 onOpenSleepTimer = onOpenSleepTimer
             )
@@ -252,6 +258,12 @@ fun SettingsNavGraph(
                 onNavigateBack = { navController.popBackStack() }
             )
         }
+        composable("settings_content_locale") {
+            ContentRegionSettingsScreen(
+                onNavigateBack = { navController.popBackStack() },
+                playerViewModel = playerViewModel,
+            )
+        }
         composable("settings_playtime") {
             PlaytimeScreen(
                 viewModel = viewModel,
@@ -351,6 +363,8 @@ fun SettingsMainScreen(
     onNavigateToOnlineSettings: () -> Unit = {},
     onNavigateToAiSettings: () -> Unit = {},
     onNavigateToPrivacySettings: () -> Unit = {},
+    onNavigateToBlockedArtists: () -> Unit = onNavigateToPrivacySettings,
+    onNavigateToNotInterested: () -> Unit = onNavigateToPrivacySettings,
     onNavigateToArtworkSettings: () -> Unit = {},
     onOpenSleepTimer: () -> Unit
 ) {
@@ -614,6 +628,13 @@ fun SettingsMainScreen(
                         keywords = "lyrics translation ai gemini free language romanize font size align blur providers betterlyrics lrclib",
                         onClick = { navController.navigate("settings_lyrics") },
                     ),
+                    MetrolistSettingsEntry(
+                        icon = TablerIcons.Language,
+                        title = "Content language & country",
+                        subtitle = "Region for YouTube Music Home, Explore & Charts",
+                        keywords = "content language country region locale gl hl youtube music charts",
+                        onClick = { navController.navigate("settings_content_locale") },
+                    ),
                 ),
             ),
             MetrolistSettingsSection(
@@ -711,17 +732,45 @@ fun SettingsMainScreen(
             add(MetrolistSettingsEntry(TablerIcons.PlayerPlay, "Continuous Background Play & Wake Lock", "Preferences • Prevent background interruption & task clear", "continuous background play battery optimization cpu awake stop music task clear play together", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Bolt, "Gapless Playback & Crossfade", "Preferences • Smooth transitions between tracks", "gapless playback crossfade fade duration", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.AdjustmentsHorizontal, "Parametric Equalizer & AutoEq", "Preferences • 10-band EQ & headphone profiles", "equalizer eq bass boost autoeq parametric audio", onClick = { navController.navigate("settings_preference") }))
-            add(MetrolistSettingsEntry(TablerIcons.Volume, "Volume normalization", "Preferences • Balance loudness & target loudness level", "volume normalization loudness balance", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Volume, "Target loudness level", "Preferences • Adjust volume normalization dB target", "target loudness level db normalization volume", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.PlayerTrackNext, "Skip silence", "Preferences • Trim silent passages & dead air", "skip silence dead air trim podcast", onClick = { navController.navigate("settings_preference") }))
-            add(MetrolistSettingsEntry(TablerIcons.Clock, "Always-On Display (AOD) & Pocket Lock", "Preferences • AMOLED clock, burn-in pixel shift, proximity & quick tile", "aod always on display dream service screensaver pocket lock proximity pixel shift quick tile", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerTrackNext, "Instant skip long silences", "Preferences • Jump directly over extended silent gaps", "instant skip long silences dead air", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Bolt, "Refresh rate", "Preferences • System, Maximum, 90, 120, 144Hz", "refresh rate hz 90 120 144 165 display smoothness", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerSkipForward, "Seek duration", "Preferences • Skip forward/back increment (5–30s)", "seek duration skip increment seconds 5 10 15 30", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerTrackNext, "Auto-skip on error", "Preferences • Skip broken tracks automatically", "auto skip next error playback fail", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Playlist, "Prevent duplicate songs in queue", "Preferences • Avoid duplicate entries when queueing", "prevent duplicate songs queue play next", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Headphones, "Resume on Bluetooth connect", "Preferences • Auto-resume when earbuds connect", "resume bluetooth connect headphones earbuds speaker", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Volume, "Pause when media is muted", "Preferences • Pause on zero volume & resume on unmute", "pause mute zero volume silent auto resume", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerPlay, "Play together with other apps", "Preferences • Allow audio mixing with other apps", "play together other apps audio focus mix", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerPause, "Stop music on task clear", "Preferences • Stop playback when swiping app away", "stop music task clear swipe close kill", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Bolt, "Keep CPU awake during playback", "Preferences • Hold wake lock to prevent stuttering", "keep cpu awake wake lock playback stutter", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerPause, "Keep paused on song change", "Preferences • Stay paused when skipping while paused", "keep paused song change skip", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Refresh, "Remember shuffle & repeat", "Preferences • Restore shuffle & repeat across restarts", "remember shuffle repeat persistent", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Clock, "Always-On Display (AOD) & Pocket Lock", "Preferences • AMOLED clock, burn-in pixel shift, proximity & quick tile", "aod always on display dream service screensaver pocket lock proximity pixel shift quick tile burn in", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.Lock, "Pocket Touch Lock", "Preferences • Prevent accidental touches in pocket", "pocket touch lock proximity blackout unlock gesture", onClick = { navController.navigate("settings_preference") }))
+            add(MetrolistSettingsEntry(TablerIcons.DeviceMobile, "System Screensaver (DreamService)", "Preferences • Use Lytrix AOD as system screensaver", "system screensaver dreamservice daydream aod", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Bell, "Music Alarm Clock", "Preferences • Wake up with your favorite song", "alarm clock wake music", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Users, "Artist Separators", "Preferences • Configure multi-artist split tokens", "artist separators split feat", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Apps, "App Icon Style", "Themes & Floating • Change launcher icon appearance", "app icon launcher logo style winter christmas classic", onClick = { navController.navigate("settings_theme") }))
+            add(MetrolistSettingsEntry(TablerIcons.Clock, "Sleep timer", "Player • Stop playback after a set duration", "sleep timer stop auto off minutes", onClick = onOpenSleepTimer))
+
+            // Content Language, Country & Filtering
+            add(MetrolistSettingsEntry(TablerIcons.Language, "Content language", "Content language & country • YouTube Music UI & feed language", "content language hl youtube music region locale", onClick = { navController.navigate("settings_content_locale") }))
+            add(MetrolistSettingsEntry(TablerIcons.Home, "Content country", "Content language & country • YouTube Music region & charts", "content country gl youtube music region charts locale", onClick = { navController.navigate("settings_content_locale") }))
+            add(MetrolistSettingsEntry(TablerIcons.EyeOff, "Hide explicit", "Content language & country • Hide explicit tracks from shelves & search", "hide explicit filter clean songs albums videos", onClick = { navController.navigate("settings_content_locale") }))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerSkipForward, "Hide short songs", "Content language & country • Filter out short clips & intros", "hide short songs filter clips intros duration", onClick = { navController.navigate("settings_content_locale") }))
+            add(MetrolistSettingsEntry(TablerIcons.Clock, "Minimum song duration", "Content language & country • Minimum track length (15–180s)", "minimum song duration short seconds length filter", onClick = { navController.navigate("settings_content_locale") }))
 
             // Privacy inner items (Online + Local separated clearly)
-            add(MetrolistSettingsEntry(TablerIcons.PlayerPause, "Pause & Clear Online Listen History", "Privacy • Separate controls for YouTube, JioSaavn & online tracks", "pause clear online listen history youtube jiosaavn", onClick = onNavigateToPrivacySettings))
-            add(MetrolistSettingsEntry(TablerIcons.Search, "Pause & Clear Online Search History", "Privacy • Manage online music search query history", "pause clear online search history query", onClick = onNavigateToPrivacySettings))
-            add(MetrolistSettingsEntry(TablerIcons.EyeOff, "Not Interested Songs", "Privacy • Manage hidden recommendations", "not interested hidden songs hide recommendations", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.EyeOff, "Blocked artists", "Privacy • View, open & unblock blocked artists", "blocked artists block unblock hide artist filter", onClick = onNavigateToBlockedArtists))
+            add(MetrolistSettingsEntry(TablerIcons.EyeOff, "Not interested songs", "Privacy • Manage hidden recommendations", "not interested hidden songs hide recommendations", onClick = onNavigateToNotInterested))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerPause, "Pause online listen history", "Privacy • Stop recording YouTube & online plays", "pause online listen history youtube jiosaavn", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.CloudUpload, "Queue YouTube history when offline", "Privacy • Sync YouTube listen history once back online", "queue youtube history offline sync listen", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.Clock, "History duration", "Privacy • Minimum playtime before counting history (5–60s)", "history duration seconds threshold playtime count", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.Trash, "Clear online listen history", "Privacy • Delete saved online playback history", "clear online listen history delete youtube jiosaavn", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.Search, "Pause online search history", "Privacy • Stop saving music search queries", "pause online search history query", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.EyeOff, "Hide recent searches", "Privacy • Hide recent searches UI without deleting", "hide recent searches history search ui", onClick = onNavigateToPrivacySettings))
+            add(MetrolistSettingsEntry(TablerIcons.Trash, "Clear online search history", "Privacy • Delete saved search queries", "clear online search history delete query", onClick = onNavigateToPrivacySettings))
             add(MetrolistSettingsEntry(TablerIcons.History, "Pause & Clear Local Listen History", "Privacy • Separate controls for local device songs", "pause clear local offline listen history device recently most played", onClick = onNavigateToPrivacySettings))
             add(MetrolistSettingsEntry(TablerIcons.Video, "Local Video Playback History", "Privacy • Keep track of recently watched device videos", "local video playback history videos tab", onClick = onNavigateToPrivacySettings))
             add(MetrolistSettingsEntry(TablerIcons.Shield, "Disable Screenshot & Crash Reporting", "Privacy • Screen security & anonymous crash reports", "disable screenshot secure flag crash reporting diagnostics", onClick = onNavigateToPrivacySettings))
@@ -729,19 +778,42 @@ fun SettingsMainScreen(
             // Streaming, Online & Storage inner items
             add(MetrolistSettingsEntry(Icons.Rounded.DirectionsCar, "Android Auto Driving Playlists & Voice Search", "Android Auto • Quick add playlist, pinned playlists & song mode", "android auto car driving pinned playlists quick add voice search conflict song playback mode", onClick = { navController.navigate("settings_android_auto") }))
             add(MetrolistSettingsEntry(TablerIcons.Login, "YouTube Login & Cookie Token", "YouTube Account • Sign in or edit SAPISID token", "youtube login cookie sapisid token", onClick = { navController.navigate("settings_youtube") }))
+            add(MetrolistSettingsEntry(TablerIcons.Users, "Switch YouTube channel", "YouTube Account • Choose active brand or personal channel", "switch youtube channel brand account", onClick = { navController.navigate("settings_youtube") }))
             add(MetrolistSettingsEntry(TablerIcons.Refresh, "More content & Auto-sync", "YouTube Account • Personalized browse & library sync", "more content auto sync youtube", onClick = { navController.navigate("settings_youtube") }))
+            add(MetrolistSettingsEntry(TablerIcons.Refresh, "Sync now", "YouTube Account • Manually sync library with YouTube", "sync now youtube library refresh", onClick = { navController.navigate("settings_youtube") }))
+            add(MetrolistSettingsEntry(TablerIcons.CloudUpload, "Upload pre-login saves to YouTube", "YouTube Account • Push local likes & saves to YouTube", "upload pre login saves youtube migrate", onClick = { navController.navigate("settings_youtube") }))
             add(MetrolistSettingsEntry(TablerIcons.Music, "Enable Spotify Lyrics & Playlists", "Spotify Integration • Synced lyrics & Discover playlists", "spotify lyrics playlists discover sp_dc", onClick = { navController.navigate("settings_spotify") }))
+            add(MetrolistSettingsEntry(TablerIcons.Home, "Show Spotify in Library & Explore", "Spotify Integration • Toggle Spotify tabs & row order", "show spotify library explore order rows android auto", onClick = { navController.navigate("settings_spotify") }))
+            add(MetrolistSettingsEntry(TablerIcons.Heart, "Like on Spotify & Sync Likes", "Spotify Integration • Mirror likes & transfer between Spotify & YouTube", "like on spotify bring transfer send likes youtube music report", onClick = { navController.navigate("settings_spotify") }))
             add(MetrolistSettingsEntry(TablerIcons.PlayerSkipForward, "Next Stream Preloader", "Streaming & SponsorBlock • Pre-resolve upcoming tracks", "preloader next stream gapless youtube", onClick = { navController.navigate("settings_streaming") }))
-            add(MetrolistSettingsEntry(TablerIcons.Video, "Smart Video Pre-loading & Sticky Video Mode", "Streaming & SponsorBlock • Background video buffer & sticky video", "smart video preload buffer sticky video mode", onClick = { navController.navigate("settings_streaming") }))
-            add(MetrolistSettingsEntry(TablerIcons.Cut, "SponsorBlock Auto-Skip & Categories", "Streaming & SponsorBlock • Auto-skip sponsors, intros, outros & toast", "sponsorblock skip intro outro segments category", onClick = { navController.navigate("settings_streaming") }))
+            add(MetrolistSettingsEntry(TablerIcons.Video, "Smart Video Pre-loading & Sticky Video Mode", "Streaming & SponsorBlock • Background video buffer & sticky video", "smart video preload buffer sticky video mode keep video across tracks", onClick = { navController.navigate("settings_streaming") }))
+            add(MetrolistSettingsEntry(TablerIcons.Cut, "SponsorBlock Auto-Skip & Categories", "Streaming & SponsorBlock • Auto-skip sponsors, intros, outros & toast", "sponsorblock skip intro outro segments category toast", onClick = { navController.navigate("settings_streaming") }))
             add(MetrolistSettingsEntry(TablerIcons.BellRinging, "Artist New Release Alerts & Feed", "Releases & Auto-Export • Notify when subscribed artists drop music", "release alerts notification subscribe artist feed", onClick = { navController.navigate("settings_releases_downloads") }))
-            add(MetrolistSettingsEntry(TablerIcons.Download, "Auto Export to Music/Lytrix", "Releases & Auto-Export • Save ID3-tagged MP3 automatically", "download export id3 mp3 auto", onClick = { navController.navigate("settings_releases_downloads") }))
-            add(MetrolistSettingsEntry(TablerIcons.Home, "Customize Home & Explore", "Streaming & Online • Show/hide Home & Explore sections", "customize home explore sections hide show speed dial atmosphere mixes community online discover", onClick = { navController.navigate("settings_customize_home") }))
+            add(MetrolistSettingsEntry(TablerIcons.Download, "Auto Export to Music/Lytrix", "Releases & Auto-Export • Save ID3-tagged MP3 automatically", "download export id3 mp3 auto storage", onClick = { navController.navigate("settings_releases_downloads") }))
+            add(MetrolistSettingsEntry(TablerIcons.Home, "Customize Home & Explore", "Streaming & Online • Show/hide Home & Explore sections", "customize home explore sections hide show speed dial atmosphere mixes community online discover reset", onClick = { navController.navigate("settings_customize_home") }))
             add(MetrolistSettingsEntry(TablerIcons.Home, "Reorder pinned Speed dial", "Customize Home & Explore • Arrange pinned Speed dial tiles", "speed dial reorder pin order arrange explore", onClick = { navController.navigate("settings_customize_home") }))
-            add(MetrolistSettingsEntry(TablerIcons.Wand, "Lyrics Customization & Romanization", "Lyrics & Translation • Font size, alignment, blur & romanize scripts", "lyrics customization romanization hangul korean japanese hindi bengali align font size blur provider priority betterlyrics lrclib", onClick = { navController.navigate("settings_lyrics") }))
-            add(MetrolistSettingsEntry(TablerIcons.Wand, "AI & Gemini Settings", "Lyrics & Translation • Free & AI translation providers", "ai gemini assistant recommendations lyrics translation free language", onClick = onNavigateToAiSettings))
-            add(MetrolistSettingsEntry(TablerIcons.Photo, "Artwork, Canvas & Artist Motion", "Artwork & Canvas • Animated covers, Spotify Canvas & Apple artist visuals", "artwork cover album metadata canvas apple motion artist images videos", onClick = onNavigateToArtworkSettings))
-            add(MetrolistSettingsEntry(TablerIcons.Database, "Song, Image & Canvas Cache Limits", "Storage • Manage limits (0 Disable / Unlimited), clear caches & downloads", "storage song cache image cache canvas cache clear downloads disable unlimited", onClick = { navController.navigate("settings_storage") }))
+
+            // Lyrics & Translation inner items
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Lyrics alignment", "Lyrics & Translation • Align lyrics left, center or right", "lyrics alignment align left center right", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.Users, "Respect singer positioning", "Lyrics & Translation • Duet singer left/right alignment", "respect singer positioning duet alignment vocalists", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Click line to seek", "Lyrics & Translation • Tap any lyric line to jump playback", "click line seek tap lyrics jump", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.PlayerTrackNext, "Auto-scroll lyrics", "Lyrics & Translation • Automatically follow the active lyric line", "auto scroll lyrics follow active line", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.InfoCircle, "Show provider badge", "Lyrics & Translation • Display active lyrics source badge", "show provider badge source lyrics", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Lyrics animation style", "Lyrics & Translation • Choose karaoke/highlight animation style", "lyrics animation style highlight glow karaoke", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.AdjustmentsHorizontal, "Lyrics line spacing", "Lyrics & Translation • Adjust vertical gap between lyric lines", "lyrics line spacing gap vertical", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.EyeOff, "Blur inactive lines", "Lyrics & Translation • Progressive blur on non-active lyrics", "blur inactive lines lyrics focus fade", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.Search, "Lyrics source preference", "Lyrics & Translation • Provider priority (BetterLyrics, LRCLIB, etc.)", "lyrics source preference provider priority betterlyrics lrclib paxsenix simpmusic", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.Language, "Translation target language", "Lyrics & Translation • Choose target language for lyric translations", "translation target language lyrics translate", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.Language, "Auto-romanize & Romanize languages", "Lyrics & Translation • Convert Korean, Japanese, Hindi, Bengali scripts", "auto romanize romanization languages hangul korean japanese hindi bengali cyrillic", onClick = { navController.navigate("settings_lyrics") }))
+            add(MetrolistSettingsEntry(TablerIcons.Refresh, "Reset lyrics defaults", "Lyrics & Translation • Reset display & provider defaults", "reset lyrics display provider defaults", onClick = { navController.navigate("settings_lyrics") }))
+
+            // AI & Artwork inner items
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "AI & Free lyrics translation", "AI & Gemini • Provider, API key, DeepL, model & system prompt", "ai gemini deepl free translation provider api key base url formality model mode system prompt", onClick = onNavigateToAiSettings))
+            add(MetrolistSettingsEntry(TablerIcons.Photo, "Animated covers & Spotify Canvas", "Artwork & Canvas • Enable animated covers, mobile data & resolution", "animated covers spotify canvas disable mobile data resolution playback", onClick = onNavigateToArtworkSettings))
+            add(MetrolistSettingsEntry(TablerIcons.Video, "YouTube video canvas", "Artwork & Canvas • Quality & display mode for video canvas", "youtube video canvas quality mode", onClick = onNavigateToArtworkSettings))
+            add(MetrolistSettingsEntry(TablerIcons.Users, "Apple Music artist images & videos", "Artwork & Canvas • High-res artist hero visuals & motion quality", "apple music artist images videos motion quality", onClick = onNavigateToArtworkSettings))
+
+            add(MetrolistSettingsEntry(TablerIcons.Database, "Song, Image & Canvas Cache Limits", "Storage • Manage limits (0 Disable / Unlimited), clear caches & downloads", "storage song cache image cache animated artwork canvas cache clear downloads disable unlimited", onClick = { navController.navigate("settings_storage") }))
 
             // Backup, Feedback, Updates & About
             add(MetrolistSettingsEntry(TablerIcons.CloudUpload, "Cloud Sync & JSON Backup", "Backup & restore • Save or restore playlists & history", "cloud firebase json export import restore", onClick = { navController.navigate("settings_backup") }))
@@ -752,25 +824,23 @@ fun SettingsMainScreen(
     }
 
     val filteredSections = remember(sections, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) sections
+        val tokens = searchQuery.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) sections
         else sections.mapNotNull { sec ->
             val matched = sec.items.filter { item ->
-                item.title.lowercase().contains(q) ||
-                    item.subtitle.lowercase().contains(q) ||
-                    item.keywords.lowercase().contains(q)
+                val haystack = "${item.title} ${item.subtitle} ${item.keywords}".lowercase()
+                tokens.all { token -> haystack.contains(token) }
             }
             if (matched.isEmpty()) null else sec.copy(items = matched)
         }
     }
 
     val matchedDeepSettings = remember(deepIndex, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) emptyList()
+        val tokens = searchQuery.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) emptyList()
         else deepIndex.filter { item ->
-            item.title.lowercase().contains(q) ||
-                item.subtitle.lowercase().contains(q) ||
-                item.keywords.lowercase().contains(q)
+            val haystack = "${item.title} ${item.subtitle} ${item.keywords}".lowercase()
+            tokens.all { token -> haystack.contains(token) }
         }
     }
 
@@ -1253,6 +1323,8 @@ fun PreferenceScreen(
     var loudnessLevel by remember { mutableStateOf(com.musicplayer.lytrix.service.audio.LoudnessLevel.fromStored(prefs.getString("loudness_level", null))) }
     var skipSilence by remember { mutableStateOf(prefs.getBoolean("skip_silence", false)) }
     var skipSilenceInstant by remember { mutableStateOf(prefs.getBoolean("skip_silence_instant", false)) }
+    val playbackLocaleCfg by com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.observe(context).collectAsState()
+    var showRefreshRateDialog by remember { mutableStateOf(false) }
     var aodConfig by remember { mutableStateOf(com.musicplayer.lytrix.aod.AodPreferences.read(context)) }
     var showLoudnessDialog by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
@@ -1356,6 +1428,16 @@ fun PreferenceScreen(
                     checked = nextSongTransitionAnimation,
                     onCheckedChange = { coroutineScope.launch { dataStoreManager.setNextSongTransitionAnimation(it) } },
                 ),
+                preferenceActionItem(
+                    title = "Refresh rate",
+                    description = run {
+                        val supported = (context as? android.app.Activity)?.supportedRefreshRatesLabel().orEmpty()
+                        if (supported.isNotBlank()) "${playbackLocaleCfg.refreshRateMode.label} • Device: $supported"
+                        else playbackLocaleCfg.refreshRateMode.label
+                    },
+                    icon = TablerIcons.Bolt,
+                    onClick = { showRefreshRateDialog = true },
+                ),
             ),
         )
 
@@ -1376,7 +1458,7 @@ fun PreferenceScreen(
             add(
                 preferenceSwitchItem(
                     title = "Player gestures",
-                    description = "Double tap cover to seek 5s / play-pause, swipe to change track",
+                    description = "Double tap cover to seek ${playbackLocaleCfg.seekDurationSeconds}s / play-pause, swipe to change track",
                     icon = Icons.Rounded.TouchApp,
                     checked = playerGesturesEnabled,
                     onCheckedChange = { coroutineScope.launch { dataStoreManager.setPlayerGesturesEnabled(it) } },
@@ -1547,13 +1629,155 @@ fun PreferenceScreen(
                         description = "Jump ahead when dead air exceeds 2 seconds",
                         icon = TablerIcons.Bolt,
                         checked = skipSilenceInstant,
-                        onCheckedChange = { isChecked ->
-                            skipSilenceInstant = isChecked
-                            prefs.edit().putBoolean("skip_silence_instant", isChecked).apply()
-                        },
-                    )
+                    onCheckedChange = { isChecked ->
+                        skipSilenceInstant = isChecked
+                        prefs.edit().putBoolean("skip_silence_instant", isChecked).apply()
+                    },
                 )
-            }
+            )
+        }
+            add(
+                preferenceSwitchItem(
+                    title = "Auto-skip on error",
+                    description = "Automatically skip to the next track when playback fails",
+                    icon = TablerIcons.PlayerTrackNext,
+                    checked = playbackLocaleCfg.autoSkipNextOnError,
+                    onCheckedChange = { isChecked ->
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setBoolean(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.KEY_AUTO_SKIP_ON_ERROR,
+                            isChecked,
+                        )
+                    },
+                )
+            )
+            add(
+                SettingsSubScreenItem(
+                    title = "Seek duration",
+                    description = "Skip forward and backward increment (${playbackLocaleCfg.seekDurationSeconds}s)",
+                    icon = TablerIcons.PlayerSkipForward,
+                    trailingContent = {
+                        Text(
+                            text = "${playbackLocaleCfg.seekDurationSeconds}s",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    bottomContent = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                        ) {
+                            Slider(
+                                value = playbackLocaleCfg.seekDurationSeconds.toFloat(),
+                                onValueChange = { raw ->
+                                    com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setSeekDurationSeconds(
+                                        context,
+                                        raw.toInt(),
+                                    )
+                                },
+                                valueRange = 5f..30f,
+                                steps = 4,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = accentColor,
+                                    activeTrackColor = accentColor,
+                                ),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("5s", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("10s (default)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("30s", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    },
+                    onClick = {
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setSeekDurationSeconds(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.DEFAULT_SEEK_DURATION_SECONDS,
+                        )
+                    },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Prevent duplicate songs in queue",
+                    description = "Remove existing copies before adding a track to the queue",
+                    icon = TablerIcons.Playlist,
+                    checked = playbackLocaleCfg.preventDuplicateTracksInQueue,
+                    onCheckedChange = { isChecked ->
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setBoolean(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.KEY_PREVENT_DUPLICATES,
+                            isChecked,
+                        )
+                    },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Resume on Bluetooth connect",
+                    description = "Resume paused playback when headphones or Bluetooth speakers connect",
+                    icon = TablerIcons.Headphones,
+                    checked = playbackLocaleCfg.resumeOnBluetoothConnect,
+                    onCheckedChange = { isChecked ->
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setBoolean(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.KEY_RESUME_ON_BT_CONNECT,
+                            isChecked,
+                        )
+                    },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Pause when media is muted",
+                    description = "Pause when media volume hits zero and resume when unmuted",
+                    icon = TablerIcons.Volume,
+                    checked = playbackLocaleCfg.pauseOnMute,
+                    onCheckedChange = { isChecked ->
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setBoolean(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.KEY_PAUSE_ON_MUTE,
+                            isChecked,
+                        )
+                    },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Keep paused on song change",
+                    description = "Stay paused when skipping to the next or previous song while paused",
+                    icon = TablerIcons.PlayerPause,
+                    checked = playbackLocaleCfg.keepPausedOnSongChange,
+                    onCheckedChange = { isChecked ->
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setBoolean(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.KEY_KEEP_PAUSED_ON_SONG_CHANGE,
+                            isChecked,
+                        )
+                    },
+                )
+            )
+            add(
+                preferenceSwitchItem(
+                    title = "Remember shuffle & repeat",
+                    description = "Restore your last shuffle and repeat mode after restarting the app",
+                    icon = TablerIcons.Refresh,
+                    checked = playbackLocaleCfg.rememberShuffleAndRepeat,
+                    onCheckedChange = { isChecked ->
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setBoolean(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.KEY_REMEMBER_SHUFFLE_REPEAT,
+                            isChecked,
+                        )
+                    },
+                )
+            )
         }
         SettingsSubScreenGroup(
             title = "Playback settings",
@@ -1690,6 +1914,57 @@ fun PreferenceScreen(
             accentColor = accentColor,
             onDismiss = { showSeparatorsDialog = false },
             onSaved = { updated -> separatorsPreview = updated.joinToString("  ") }
+        )
+    }
+
+    if (showRefreshRateDialog) {
+        val supportedRatesText = (context as? android.app.Activity)?.supportedRefreshRatesLabel()
+        AlertDialog(
+            onDismissRequest = { showRefreshRateDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Refresh rate", fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    if (!supportedRatesText.isNullOrBlank()) {
+                        Text(
+                            text = "Device supports: $supportedRatesText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
+                    com.musicplayer.lytrix.data.preferences.AndroidRefreshRateMode.entries.forEach { mode ->
+                        val selected = playbackLocaleCfg.refreshRateMode == mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setRefreshRateMode(context, mode)
+                                    showRefreshRateDialog = false
+                                }
+                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setRefreshRateMode(context, mode)
+                                    showRefreshRateDialog = false
+                                },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = mode.label,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRefreshRateDialog = false }) { Text("Close") }
+            },
         )
     }
 
@@ -5446,5 +5721,151 @@ object BackupTrigger {
             BackupSyncState.lastSyncTime = 0L
             performSilentSync(app)
         }
+    }
+}
+
+@Composable
+fun ContentRegionSettingsScreen(
+    onNavigateBack: () -> Unit,
+    playerViewModel: PlayerViewModel? = null,
+) {
+    val context = LocalContext.current
+    val cfg by com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.observe(context).collectAsState()
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    var showCountryDialog by remember { mutableStateOf(false) }
+
+    if (showLanguageDialog) {
+        SearchableLocalePickerDialog(
+            title = "Content language",
+            choices = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.contentLanguageChoices,
+            selectedCode = cfg.contentLanguage,
+            onSelect = { code ->
+                com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setContentLanguage(context, code)
+                playerViewModel?.loadArchiveToonData()
+                playerViewModel?.loadExploreMoods()
+                showLanguageDialog = false
+                Toast.makeText(context, "Content language updated — refreshing YouTube Music", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showLanguageDialog = false },
+        )
+    }
+
+    if (showCountryDialog) {
+        SearchableLocalePickerDialog(
+            title = "Content country",
+            choices = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.contentCountryChoices,
+            selectedCode = cfg.contentCountry,
+            onSelect = { code ->
+                com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setContentCountry(context, code)
+                playerViewModel?.loadArchiveToonData()
+                playerViewModel?.loadExploreMoods()
+                showCountryDialog = false
+                Toast.makeText(context, "Content country updated — refreshing YouTube Music", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showCountryDialog = false },
+        )
+    }
+
+    SettingsSubScreen(
+        title = "Content language & country",
+        onNavigateBack = onNavigateBack,
+    ) {
+        SettingsSubScreenGroup(
+            title = "Localization",
+            items = listOf(
+                SettingsSubScreenItem(
+                    title = "Content language",
+                    description = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.languageLabel(cfg.contentLanguage),
+                    icon = TablerIcons.Language,
+                    onClick = { showLanguageDialog = true },
+                ),
+                SettingsSubScreenItem(
+                    title = "Content country",
+                    description = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.countryLabel(cfg.contentCountry),
+                    icon = TablerIcons.Home,
+                    onClick = { showCountryDialog = true },
+                ),
+            ),
+        )
+        SettingsSubScreenGroup(
+            title = "Content filtering",
+            items = listOf(
+                SettingsSubScreenItem(
+                    title = "Hide explicit",
+                    description = "Hide explicit tracks from YouTube Music shelves & search",
+                    icon = TablerIcons.EyeOff,
+                    checked = cfg.hideExplicit,
+                    trailingContent = {
+                        ExpressiveSwitch(
+                            checked = cfg.hideExplicit,
+                            onCheckedChange = null,
+                            modifier = Modifier.clearAndSetSemantics { },
+                        )
+                    },
+                    onClick = {
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setBoolean(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.KEY_HIDE_EXPLICIT,
+                            !cfg.hideExplicit,
+                        )
+                    },
+                ),
+                SettingsSubScreenItem(
+                    title = "Hide short songs",
+                    description = "Filter out short clips & intros below minimum duration",
+                    icon = TablerIcons.PlayerSkipForward,
+                    checked = cfg.hideShortSongs,
+                    trailingContent = {
+                        ExpressiveSwitch(
+                            checked = cfg.hideShortSongs,
+                            onCheckedChange = null,
+                            modifier = Modifier.clearAndSetSemantics { },
+                        )
+                    },
+                    onClick = {
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setBoolean(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.KEY_HIDE_SHORT_SONGS,
+                            !cfg.hideShortSongs,
+                        )
+                    },
+                ),
+                SettingsSubScreenItem(
+                    title = "Minimum song duration",
+                    description = if (cfg.hideShortSongs) {
+                        "Hide songs shorter than ${cfg.minSongDurationSeconds}s"
+                    } else {
+                        "Requires Hide short songs enabled"
+                    },
+                    icon = TablerIcons.Clock,
+                    trailingContent = {
+                        Text(
+                            text = "${cfg.minSongDurationSeconds}s",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    bottomContent = {
+                        Slider(
+                            value = cfg.minSongDurationSeconds.toFloat(),
+                            onValueChange = { raw ->
+                                com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+                                    .setMinSongDurationSeconds(context, raw.toInt())
+                            },
+                            valueRange = 15f..180f,
+                            steps = 10,
+                            enabled = cfg.hideShortSongs,
+                        )
+                    },
+                    onClick = {
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setMinSongDurationSeconds(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.DEFAULT_MIN_SONG_DURATION_SECONDS,
+                        )
+                    },
+                ),
+            ),
+        )
     }
 }

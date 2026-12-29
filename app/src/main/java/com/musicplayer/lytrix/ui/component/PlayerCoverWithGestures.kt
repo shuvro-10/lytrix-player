@@ -83,6 +83,7 @@ fun PlayerCoverWithGestures(
     var seekBasePosition by remember { mutableLongStateOf(0L) }
 
     val density = LocalDensity.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val swipeThresholdPx = remember(density) { with(density) { 64.dp.toPx() } }
 
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -164,7 +165,10 @@ fun PlayerCoverWithGestures(
                                 lastTapTime = now
                                 lastTapDirection = "backward"
 
-                                val skipSec = 5 * seekMultiplier
+                                val seekStepSec = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+                                    .read(context)
+                                    .seekDurationSeconds
+                                val skipSec = seekStepSec * seekMultiplier
                                 val targetPos = (seekBasePosition - (skipSec * 1000L)).coerceAtLeast(0L)
                                 onSeekState.value(targetPos)
 
@@ -186,7 +190,10 @@ fun PlayerCoverWithGestures(
                                 lastTapTime = now
                                 lastTapDirection = "forward"
 
-                                val skipSec = 5 * seekMultiplier
+                                val seekStepSec = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+                                    .read(context)
+                                    .seekDurationSeconds
+                                val skipSec = seekStepSec * seekMultiplier
                                 val maxDur = if (durationState.value > 0L) durationState.value else Long.MAX_VALUE
                                 val targetPos = (seekBasePosition + (skipSec * 1000L)).coerceAtMost(maxDur)
                                 onSeekState.value(targetPos)

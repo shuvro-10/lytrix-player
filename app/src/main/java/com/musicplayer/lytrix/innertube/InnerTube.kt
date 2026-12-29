@@ -204,6 +204,8 @@ class InnerTube {
         val requestReferer = client.requestReferer()
         contentType(ContentType.Application.Json)
         headers {
+            val langTag = locale.hl.takeIf { it.isNotBlank() && it != "und" } ?: "en"
+            append(HTTP_HEADER_ACCEPT_LANGUAGE, langTag)
             append("X-Goog-Api-Format-Version", "1")
             append("X-YouTube-Client-Name", client.clientId)
             append("X-YouTube-Client-Version", client.clientVersion)

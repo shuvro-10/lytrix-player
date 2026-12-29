@@ -2477,6 +2477,13 @@ class PlayerViewModel : ViewModel() {
             }
             controller.play()
             _isPlaying.value = true
+        } else {
+            val ctx = appContext
+            val keepPaused = ctx != null && com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+                .read(ctx).keepPausedOnSongChange
+            if (keepPaused && !_isPlaying.value && !controller.playWhenReady) {
+                controller.pause()
+            }
         }
     }
 
@@ -4920,6 +4927,7 @@ class PlayerViewModel : ViewModel() {
         val itemType: String = "",
         val explicit: Boolean = false,
         val setVideoId: String? = null,
+        val primaryArtistId: String? = null,
     )
 
     data class YtMusicSection(
@@ -6005,14 +6013,18 @@ class PlayerViewModel : ViewModel() {
 }
 
 fun cleanArtistDisplayName(raw: String): String {
+    val artistNameClean = raw.trim()
+    val looksLikePlayCount = Regex("""^[\d.,\s]+(?:[kmbKMB]|কো|কোটি|লক্ষ|লাখ|হাজার)?\s*(?:বার|views?|plays?|subscribers?|subs?|likes?|চালানো|reproducciones|vues|aufrufe).*""", RegexOption.IGNORE_CASE)
+        .matches(artistNameClean)
+    if (looksLikePlayCount) return ""
     var cleaned = raw
-        .replace(Regex("""\s*[•·∙․|\-–—,]\s*\d+[\d.,]*\s*[kmbKMB]?\s*(?:views?|plays?|subscribers?|subs?|likes?)?.*""", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("""\s*[•·∙․|\-–—,]\s*(?:views?|plays?|subscribers?|subs?|likes?).*""", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("""\s*\d+[\d.,]*\s*[kmbKMB]?\s*(?:views?|plays?).*""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s*[•·∙․|\-–—]\s*\d+[\d.,]*\s*[kmbKMB]?\s*(?:views?|plays?|subscribers?|subs?|likes?)\b.*""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s*[•·∙․|\-–—]\s*(?:views?|plays?|subscribers?|subs?|likes?)\b.*""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s*\d+[\d.,]*\s*[kmbKMB]?\s*(?:views?|plays?)\b.*""", RegexOption.IGNORE_CASE), "")
         .replace(Regex("""\s*[•·∙․|\-–—,]\s*(?:streamed\s+|premiered\s+)?\d+\s*(?:days?|weeks?|months?|years?|hours?|mins?|minutes?|secs?|seconds?)\s*ago.*""", RegexOption.IGNORE_CASE), "")
         .replace(Regex("""\s*[•·∙․|\-–—,]\s*(?:\d{1,2}\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b[,\s\d]*.*""", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("""\s*[•·∙․|\-–—,]\s*(?:19\d\d|20\d\d)\b.*""", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("""\s*[•·∙․|\-–—,]\s*\d{1,4}[/-]\d{1,2}[/-]\d{2,4}.*""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s*[•·∙․|\-–—]\s*(?:19\d\d|20\d\d)\b.*""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s*[•·∙․|\-–—]\s*\d{1,4}[/-]\d{1,2}[/-]\d{2,4}.*""", RegexOption.IGNORE_CASE), "")
         .trim()
     val separators = charArrayOf('•', '·', '∙', '․', '|', '-', '–', '—', ',')
     while (cleaned.isNotEmpty() && cleaned.last() in separators) {

@@ -22,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +61,7 @@ fun PrivacySettingsScreen(
     viewModel: PlayerViewModel? = null,
     onNavigateBack: () -> Unit,
     onNavigateToNotInterested: () -> Unit = {},
+    onNavigateToBlockedArtists: () -> Unit = {},
 ) {
     BackHandler { onNavigateBack() }
     val context = LocalContext.current
@@ -94,6 +96,8 @@ fun PrivacySettingsScreen(
     var showClearSearchDialog by remember { mutableStateOf(false) }
 
     val hiddenCount = viewModel?.notInterestedSongs?.collectAsState()?.value?.size ?: 0
+    val playbackLocaleCfg by com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.observe(context).collectAsState()
+    val blockedArtistsCount = playbackLocaleCfg.blockedArtists.size
 
     @Composable
     fun privacySwitchItem(
@@ -249,6 +253,37 @@ fun PrivacySettingsScreen(
                         scope.launch { privacyManager.setQueueYouTubeHistoryWhenOffline(checked) }
                     },
                 ),
+                SettingsSubScreenItem(
+                    title = "History duration",
+                    description = "Minimum seconds played before counting in history (${playbackLocaleCfg.historyDurationSeconds}s)",
+                    icon = TablerIcons.History,
+                    trailingContent = {
+                        Text(
+                            text = "${playbackLocaleCfg.historyDurationSeconds}s",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    bottomContent = {
+                        Slider(
+                            value = playbackLocaleCfg.historyDurationSeconds.toFloat(),
+                            onValueChange = { raw ->
+                                com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+                                    .setHistoryDurationSeconds(context, raw.toInt())
+                            },
+                            valueRange = 5f..60f,
+                            steps = 10,
+                            enabled = !pauseLocalListenHistory,
+                        )
+                    },
+                    onClick = {
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setHistoryDurationSeconds(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.DEFAULT_HISTORY_DURATION_SECONDS,
+                        )
+                    },
+                ),
                 privacyActionItem(
                     title = "Clear online listen history",
                     description = "Clear recently played online tracks",
@@ -264,6 +299,19 @@ fun PrivacySettingsScreen(
                         scope.launch { privacyManager.setPauseSearchHistory(checked) }
                     },
                 ),
+                privacySwitchItem(
+                    title = "Hide recent searches",
+                    description = "Hide recent search queries & cards without deleting history",
+                    icon = TablerIcons.EyeOff,
+                    checked = playbackLocaleCfg.hideRecentSearches,
+                    onCheckedChange = { checked ->
+                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.setBoolean(
+                            context,
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.KEY_HIDE_RECENT_SEARCHES,
+                            checked,
+                        )
+                    },
+                ),
                 privacyActionItem(
                     title = "Clear online search history",
                     description = "Delete saved online search suggestions",
@@ -276,6 +324,13 @@ fun PrivacySettingsScreen(
                     icon = TablerIcons.EyeOff,
                     trailingIcon = TablerIcons.ChevronRight,
                     onClick = onNavigateToNotInterested,
+                ),
+                privacyActionItem(
+                    title = "Blocked artists",
+                    description = if (blockedArtistsCount > 0) "$blockedArtistsCount artists blocked" else "No artists blocked",
+                    icon = TablerIcons.EyeOff,
+                    trailingIcon = TablerIcons.ChevronRight,
+                    onClick = onNavigateToBlockedArtists,
                 ),
             ),
         )

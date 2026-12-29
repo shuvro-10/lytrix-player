@@ -95,9 +95,15 @@ fun PlayerViewModel.loadArtistPage(artistQuery: String, context: Context) {
             var finalArtistId: String? = null
 
             val curSong = _currentSong.value
-            val isPodcastOrAb = _currentMediaCategory.value in listOf("PODCAST", "AUDIOBOOK") ||
-                    curSong?.mediaType in listOf("PODCAST", "AUDIOBOOK") ||
-                    curSong?.filePath in listOf("ONLINE_PODCAST", "ONLINE_AUDIOBOOK")
+            val curIsPodcastOrAb = curSong?.mediaType in listOf("PODCAST", "AUDIOBOOK") ||
+                curSong?.filePath in listOf("ONLINE_PODCAST", "ONLINE_AUDIOBOOK")
+            val queryExplicitlyPodcastOrAb =
+                cleanQuery.startsWith("PODCAST_") || cleanQuery.startsWith("AUDIOBOOK_")
+            val matchesCurrentPodcastOrAb = curIsPodcastOrAb && curSong != null && (
+                curSong.artist.equals(cleanQuery, ignoreCase = true) ||
+                    cleanQuery.equals(curSong.channelId, ignoreCase = true)
+                )
+            val isPodcastOrAb = queryExplicitlyPodcastOrAb || matchesCurrentPodcastOrAb
 
             if ((cleanQuery.startsWith("UC") || cleanQuery.startsWith("HC")) && cleanQuery.length >= 20) {
                 finalArtistId = cleanQuery
@@ -292,6 +298,33 @@ fun PlayerViewModel.loadArtistPage(artistQuery: String, context: Context) {
 }
 
 fun PlayerViewModel.clearArtistPage() { _artistPage.value = null }
+
+fun PlayerViewModel.resolveAndOpenArtistForVideo(
+    videoId: String,
+    context: Context,
+    onNavigateToArtist: (String) -> Unit,
+) {
+    val cleanId = videoId.trim()
+    if (cleanId.isBlank() || cleanId.startsWith("spotify_")) {
+        Toast.makeText(context, "Artist not found", Toast.LENGTH_SHORT).show()
+        return
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+        val player = com.musicplayer.lytrix.innertube.YouTube.player(
+            videoId = cleanId,
+            client = com.musicplayer.lytrix.innertube.models.YouTubeClient.WEB_REMIX,
+        ).getOrNull()
+        val target = player?.videoDetails?.channelId?.takeIf { it.startsWith("UC") }
+            ?: player?.videoDetails?.author?.takeIf { it.isNotBlank() }
+        withContext(Dispatchers.Main) {
+            if (!target.isNullOrBlank()) {
+                onNavigateToArtist(target)
+            } else {
+                Toast.makeText(context, "Artist not found", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}
 
 fun PlayerViewModel.loadArtistItems(browseId: String, params: String?) {
     viewModelScope.launch(Dispatchers.IO) {

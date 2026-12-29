@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -90,12 +91,12 @@ fun DiscoverHomeTab(
     onOpenMediaHubSection: (MediaHubSection) -> Unit,
     onSongMoreClick: (JioSaavnSong) -> Unit,
     onOpenSaavnSection: (SaavnHomeSection) -> Unit,
+    homeListState: LazyListState = rememberLazyListState(),
 ) {
     val context = LocalContext.current
     val archiveToonMoods by viewModel.archiveToonMoods.collectAsState()
     val homeYtMusicSections by viewModel.homeYtMusicSections.collectAsState()
     val notInterestedSongIds by viewModel.notInterestedSongIds.collectAsState()
-    val homeListState = rememberLazyListState()
     val wrappedEligibleHistory by WrappedHomeCardPrefs.hasEligibleHistoryFlow.collectAsState()
     var hasUserScrolledHome by remember { mutableStateOf(false) }
 
@@ -107,7 +108,7 @@ fun DiscoverHomeTab(
         }
     }
     LaunchedEffect(archiveToonMoods.isNotEmpty(), wrappedEligibleHistory) {
-        if (!hasUserScrolledHome) {
+        if (!hasUserScrolledHome && homeListState.firstVisibleItemIndex == 0 && homeListState.firstVisibleItemScrollOffset == 0) {
             homeListState.scrollToItem(0)
         }
     }

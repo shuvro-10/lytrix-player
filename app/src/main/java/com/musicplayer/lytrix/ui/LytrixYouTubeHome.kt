@@ -322,6 +322,19 @@ fun MetroHomeShelfRenderer(
     onNavigateToArtist: (String) -> Unit,
     onOpenSectionDetail: (MetroSectionNavPayload) -> Unit,
 ) {
+    val shelfContext = androidx.compose.ui.platform.LocalContext.current
+    val filterCfg by com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+        .observe(shelfContext).collectAsState()
+    val section = remember(section, filterCfg) {
+        val visibleTracks = section.tracks.filterNot { track ->
+            com.musicplayer.lytrix.data.preferences.ContentFilterHelper.shouldHideTrack(
+                artist = track.artist,
+                explicit = track.explicit,
+                config = filterCfg,
+            )
+        }
+        section.copy(tracks = visibleTracks)
+    }
     if (section.tracks.isEmpty()) return
     val isExplicitVideoTitle = section.title.contains("video", ignoreCase = true) ||
         section.title.contains("live", ignoreCase = true) ||

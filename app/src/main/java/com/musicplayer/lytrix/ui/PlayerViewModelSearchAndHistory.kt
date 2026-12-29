@@ -396,6 +396,7 @@ private fun PlayerViewModel.mapYtSearchItemToTrack(
                 playCount = meta,
                 itemType = if (isVideo) "Video" else "Song",
                 explicit = item.explicit,
+                primaryArtistId = item.artists.firstOrNull { !it.id.isNullOrBlank() }?.id,
             )
         }
     }
@@ -512,19 +513,26 @@ fun PlayerViewModel.searchInnerTube(query: String, filterContext: String, deboun
                 kotlinx.coroutines.delay(debounceMs)
             }
             if (filterContext == "All") {
+                val filterCfg = appContext?.let {
+                    com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(it)
+                }
                 val result = com.musicplayer.lytrix.innertube.YouTube.searchSummary(query, useAccountContext = false).getOrNull()
                 val sections = result?.summaries?.mapNotNull { summary ->
                     val isEpisodeSummary = summary.title.equals("Episodes", ignoreCase = true)
                     val isProfileSummary = summary.title.equals("Profiles", ignoreCase = true)
                     val isVideoSummary = summary.title.equals("Videos", ignoreCase = true)
-                    val tracks = summary.items.mapNotNull { item ->
-                        mapYtSearchItemToTrack(
-                            item,
-                            isEpisodeContext = isEpisodeSummary,
-                            isProfileContext = isProfileSummary,
-                            isVideoContext = isVideoSummary,
-                        )
-                    }
+                    val tracks = summary.items
+                        .filterNot { item ->
+                            filterCfg != null && shouldFilterSearchItem(item, filterCfg)
+                        }
+                        .mapNotNull { item ->
+                            mapYtSearchItemToTrack(
+                                item,
+                                isEpisodeContext = isEpisodeSummary,
+                                isProfileContext = isProfileSummary,
+                                isVideoContext = isVideoSummary,
+                            )
+                        }
                     if (tracks.isEmpty()) null else PlayerViewModel.YtMusicSection(summary.title, tracks)
                 } ?: emptyList()
                 _innerTubeSearchResults.value = sections
@@ -545,11 +553,18 @@ fun PlayerViewModel.searchInnerTube(query: String, filterContext: String, deboun
 
                 val isEp = filterContext.equals("Episodes", ignoreCase = true)
                 val isProf = filterContext.equals("Profiles", ignoreCase = true)
+                val filterCfg = appContext?.let {
+                    com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(it)
+                }
                 val result = com.musicplayer.lytrix.innertube.YouTube.search(query, ytFilter, useAccountContext = false).getOrNull()
                 innerTubeSearchContinuation = result?.continuation
-                val tracks = result?.items?.mapNotNull { item ->
-                    mapYtSearchItemToTrack(item, isEpisodeContext = isEp, isProfileContext = isProf)
-                } ?: emptyList()
+                val tracks = result?.items
+                    ?.filterNot { item ->
+                        filterCfg != null && shouldFilterSearchItem(item, filterCfg)
+                    }
+                    ?.mapNotNull { item ->
+                        mapYtSearchItemToTrack(item, isEpisodeContext = isEp, isProfileContext = isProf)
+                    } ?: emptyList()
                 _innerTubeSearchResults.value = if (tracks.isEmpty()) emptyList() else listOf(PlayerViewModel.YtMusicSection(filterContext, tracks))
                 _lastCompletedInnerTubeSearchKey.value = "$query|$filterContext"
             }
@@ -570,6 +585,25 @@ fun PlayerViewModel.searchInnerTube(query: String, filterContext: String, deboun
     innerTubeSearchJob = launchedJob
 }
 
+private fun shouldFilterSearchItem(
+    item: com.musicplayer.lytrix.innertube.models.YTItem,
+    cfg: com.musicplayer.lytrix.data.preferences.PlaybackAndLocaleConfig,
+): Boolean {
+    val artistText = when (item) {
+        is com.musicplayer.lytrix.innertube.models.SongItem -> item.artists.joinToString(", ") { it.name }
+        is com.musicplayer.lytrix.innertube.models.AlbumItem -> item.artists?.joinToString(", ") { it.name }.orEmpty()
+        is com.musicplayer.lytrix.innertube.models.ArtistItem -> item.title
+        else -> ""
+    }
+    val durationMs = (item as? com.musicplayer.lytrix.innertube.models.SongItem)?.duration?.let { it * 1000L } ?: 0L
+    return com.musicplayer.lytrix.data.preferences.ContentFilterHelper.shouldHideTrack(
+        artist = artistText,
+        explicit = item.explicit,
+        durationMs = durationMs,
+        config = cfg,
+    )
+}
+
 fun PlayerViewModel.loadMoreInnerTubeSearch() {
     val cont = innerTubeSearchContinuation?.takeIf { it.isNotBlank() } ?: return
     val filterContext = innerTubeSearchActiveFilter
@@ -580,11 +614,18 @@ fun PlayerViewModel.loadMoreInnerTubeSearch() {
         try {
             val isEp = filterContext.equals("Episodes", ignoreCase = true)
             val isProf = filterContext.equals("Profiles", ignoreCase = true)
+            val filterCfg = appContext?.let {
+                com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(it)
+            }
             val page = com.musicplayer.lytrix.innertube.YouTube.searchContinuation(cont, useAccountContext = false).getOrNull()
             innerTubeSearchContinuation = page?.continuation
-            val more = page?.items?.mapNotNull { item ->
-                mapYtSearchItemToTrack(item, isEpisodeContext = isEp, isProfileContext = isProf)
-            }.orEmpty()
+            val more = page?.items
+                ?.filterNot { item ->
+                    filterCfg != null && shouldFilterSearchItem(item, filterCfg)
+                }
+                ?.mapNotNull { item ->
+                    mapYtSearchItemToTrack(item, isEpisodeContext = isEp, isProfileContext = isProf)
+                }.orEmpty()
             if (more.isNotEmpty()) {
                 val current = _innerTubeSearchResults.value.firstOrNull()?.tracks.orEmpty()
                 val merged = (current + more).distinctBy { "${it.itemType}:${it.id}" }

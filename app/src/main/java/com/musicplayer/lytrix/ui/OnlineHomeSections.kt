@@ -440,6 +440,8 @@ internal fun YtSongMenuBody(
     onPinToSpeedDial: () -> Unit,
     onReorderSpeedDial: (() -> Unit)? = null,
     onNotInterested: () -> Unit = {},
+    isArtistBlocked: Boolean = false,
+    onBlockArtist: (() -> Unit)? = null,
     isMetroGuest: Boolean = false,
     onSuggestToHost: () -> Unit = {},
     onExportToStorage: (() -> Unit)? = null
@@ -495,7 +497,7 @@ internal fun YtSongMenuBody(
                 )
             }
         }
-        if (showPinToSpeedDial || showNotInterested) {
+        if (showPinToSpeedDial || showNotInterested || onBlockArtist != null) {
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 if (showPinToSpeedDial) {
                     LytrixBottomSheetListItem(
@@ -516,6 +518,13 @@ internal fun YtSongMenuBody(
                         icon = Icons.Default.Block,
                         text = "Not interested",
                         onClick = onNotInterested
+                    )
+                }
+                if (onBlockArtist != null) {
+                    LytrixBottomSheetListItem(
+                        icon = Icons.Default.Block,
+                        text = if (isArtistBlocked) "Unblock artist" else "Block artist",
+                        onClick = onBlockArtist
                     )
                 }
             }

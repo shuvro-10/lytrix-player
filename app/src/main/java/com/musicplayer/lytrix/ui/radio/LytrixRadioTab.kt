@@ -33,9 +33,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -157,7 +159,8 @@ internal fun LytrixRadioTab(
     bottomListPadding: Dp,
     topContentPadding: Dp = 0.dp,
     nestedScrollConnection: NestedScrollConnection,
-    exploreChipsRow: @Composable () -> Unit
+    exploreChipsRow: @Composable () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -269,6 +272,7 @@ internal fun LytrixRadioTab(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(nestedScrollConnection),

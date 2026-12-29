@@ -34,7 +34,17 @@ import com.musicplayer.lytrix.ui.PlayerViewModel
 import com.musicplayer.lytrix.ui.SharedSongBottomSheet
 import com.musicplayer.lytrix.ui.SharedYtPlaylistBottomSheet
 
+import android.content.Context
 import android.content.Intent
+import android.widget.Toast
+import com.musicplayer.lytrix.ui.enqueueOnlineSongs
+import com.musicplayer.lytrix.ui.startSongRadio
+import compose.icons.tablericons.Ban
+import compose.icons.tablericons.Bell
+import compose.icons.tablericons.Check
+import compose.icons.tablericons.Copy
+import compose.icons.tablericons.EyeOff
+import compose.icons.tablericons.InfoCircle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -56,6 +66,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -68,10 +79,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
@@ -387,6 +401,7 @@ fun ArtistProfileScreen(
                                 downloadUrl = "",
                                 albumId = item.album?.id,
                                 albumName = resolvedAlbum ?: item.album?.name,
+                                artistId = item.artists.firstOrNull()?.id ?: page.artist.id,
                             )
                         }
                         is VideoItem -> {
@@ -398,11 +413,21 @@ fun ArtistProfileScreen(
                                 imageUrl = item.thumbnail.orEmpty(),
                                 downloadUrl = "",
                                 albumName = resolvedAlbum,
+                                artistId = item.authors?.firstOrNull()?.id ?: page.artist.id,
                             )
                         }
                         else -> Unit
                     }
                 }
+
+                val blockedCfg by com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+                    .observe(context).collectAsState()
+                val isArtistBlocked = com.musicplayer.lytrix.data.preferences.ContentFilterHelper.isArtistBlocked(
+                    artistText = page.artist.title,
+                    blockedArtists = blockedCfg.blockedArtists,
+                    artistId = page.artist.id,
+                    blockedEntries = blockedCfg.blockedArtistEntries,
+                )
 
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val headerImageHeight = minOf(maxWidth, 380.dp)
@@ -509,45 +534,62 @@ fun ArtistProfileScreen(
 
                                     Spacer(Modifier.height(16.dp))
 
-                                    // Exact MetroList Expressive Action Row (Subscribe + Radio + Shuffle + Play)
-                                    MetroArtistActionRow(
-                                        isSubscribed = isSubscribed,
-                                        onSubscribeClick = {
-                                            if (isAudiobookAuthor) {
-                                                viewModel.toggleAudiobookAuthorSubscribe(context, page.artist.id, page.artist.title, page.artist.thumbnail)
-                                            } else if (isPodcastChannel) {
-                                                viewModel.togglePodcastChannelSubscribe(context, page.artist.id, page.artist.title, page.artist.thumbnail)
-                                            } else {
-                                                viewModel.toggleArtistSubscribe(
-                                                    context = context,
-                                                    artistId = page.artist.id,
-                                                    artistName = page.artist.title,
-                                                    artistThumb = page.artist.thumbnail,
-                                                    channelId = page.artist.channelId,
-                                                )
-                                            }
-                                            isSubscribed = !isSubscribed
-                                            CoroutineScope(Dispatchers.IO).launch {
-                                                delay(2000)
-                                                performSilentSync(context)
-                                            }
-                                        },
-                                        onRadioClick = {
-                                            if (topSongs.isNotEmpty()) {
-                                                playArtistQueue(topSongs.shuffled(), 0)
-                                            }
-                                        },
-                                        onShuffleClick = {
-                                            if (topSongs.isNotEmpty()) {
-                                                playArtistQueue(topSongs.shuffled(), 0)
-                                            }
-                                        },
-                                        onPlayAllClick = {
-                                            if (topSongs.isNotEmpty()) {
-                                                playArtistQueue(topSongs, 0)
-                                            }
-                                        },
-                                    )
+                                    // Exact MetroList Expressive Action Row (Unblock pill when blocked; otherwise Subscribe + Radio + Shuffle + Play)
+                                    if (isArtistBlocked && !isPodcastChannel && !isAudiobookAuthor) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+                                                    .removeBlockedArtist(context, page.artist.title, id = page.artist.id)
+                                                Toast.makeText(context, "Unblocked \"${page.artist.title}\"", Toast.LENGTH_SHORT).show()
+                                            },
+                                            modifier = Modifier.height(48.dp),
+                                            contentPadding = PaddingValues(horizontal = 20.dp),
+                                            shapes = ButtonDefaults.shapes(),
+                                        ) {
+                                            Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(20.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Unblock", fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                    } else {
+                                        MetroArtistActionRow(
+                                            isSubscribed = isSubscribed,
+                                            onSubscribeClick = {
+                                                if (isAudiobookAuthor) {
+                                                    viewModel.toggleAudiobookAuthorSubscribe(context, page.artist.id, page.artist.title, page.artist.thumbnail)
+                                                } else if (isPodcastChannel) {
+                                                    viewModel.togglePodcastChannelSubscribe(context, page.artist.id, page.artist.title, page.artist.thumbnail)
+                                                } else {
+                                                    viewModel.toggleArtistSubscribe(
+                                                        context = context,
+                                                        artistId = page.artist.id,
+                                                        artistName = page.artist.title,
+                                                        artistThumb = page.artist.thumbnail,
+                                                        channelId = page.artist.channelId,
+                                                    )
+                                                }
+                                                isSubscribed = !isSubscribed
+                                                CoroutineScope(Dispatchers.IO).launch {
+                                                    delay(2000)
+                                                    performSilentSync(context)
+                                                }
+                                            },
+                                            onRadioClick = {
+                                                if (topSongs.isNotEmpty()) {
+                                                    playArtistQueue(topSongs.shuffled(), 0)
+                                                }
+                                            },
+                                            onShuffleClick = {
+                                                if (topSongs.isNotEmpty()) {
+                                                    playArtistQueue(topSongs.shuffled(), 0)
+                                                }
+                                            },
+                                            onPlayAllClick = {
+                                                if (topSongs.isNotEmpty()) {
+                                                    playArtistQueue(topSongs, 0)
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -587,8 +629,30 @@ fun ArtistProfileScreen(
                         }
 
                         // Artist Sections (Top Tracks, Albums, Singles, Videos, Live performances, Fans might also like)
-                        page.sections.forEachIndexed { secIdx, section ->
-                            if (section.items.isEmpty()) return@forEachIndexed
+                        // Keep the artist's own page browsable even when blocked (matching Metrolist),
+                        // while still applying explicit and minimum-duration filters.
+                        val artistFilterCfg = blockedCfg.copy(
+                            blockedArtists = emptyList(),
+                            blockedArtistEntries = emptyList(),
+                        )
+                        page.sections.forEachIndexed { secIdx, rawSection ->
+                            val filteredItems = rawSection.items.filterNot { item ->
+                                val durationMs = (item as? SongItem)?.duration?.let { it * 1000L } ?: 0L
+                                val artistText = when (item) {
+                                    is SongItem -> item.artists.joinToString(", ") { it.name }
+                                    is AlbumItem -> item.artists?.joinToString(", ") { it.name }.orEmpty()
+                                    is ArtistItem -> item.title
+                                    else -> ""
+                                }
+                                com.musicplayer.lytrix.data.preferences.ContentFilterHelper.shouldHideTrack(
+                                    artist = artistText,
+                                    explicit = item.explicit,
+                                    durationMs = durationMs,
+                                    config = artistFilterCfg,
+                                )
+                            }
+                            if (filteredItems.isEmpty()) return@forEachIndexed
+                            val section = rawSection.copy(items = filteredItems)
                             if (section.title.contains("latest", ignoreCase = true) && section.items.singleOrNull() is AlbumItem) {
                                 return@forEachIndexed
                             }
@@ -743,46 +807,15 @@ fun ArtistProfileScreen(
                             }
                         },
                         actions = {
-                            Box {
-                                IconButton(
-                                    onClick = { showTopMenu = true },
-                                    modifier = buttonHaloModifier,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MoreVert,
-                                        contentDescription = "More options",
-                                        tint = iconColor,
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showTopMenu,
-                                    onDismissRequest = { showTopMenu = false },
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Share artist") },
-                                        leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                                        onClick = {
-                                            showTopMenu = false
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(
-                                                    Intent.EXTRA_TEXT,
-                                                    "Listen to ${page.artist.title} on YouTube Music: https://music.youtube.com/channel/${page.artist.id}",
-                                                )
-                                            }
-                                            context.startActivity(Intent.createChooser(shareIntent, "Share Artist"))
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Refresh") },
-                                        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                                        onClick = {
-                                            showTopMenu = false
-                                            viewModel.loadArtistPage(artistName, context)
-                                        },
-                                    )
-                                }
+                            IconButton(
+                                onClick = { showTopMenu = true },
+                                modifier = buttonHaloModifier,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "More options",
+                                    tint = iconColor,
+                                )
                             }
                         },
                         modifier = Modifier
@@ -791,6 +824,281 @@ fun ArtistProfileScreen(
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                         windowInsets = WindowInsets.statusBars,
                     )
+                }
+
+                // 1:1 Metrolist Artist 3-dot Bottom Sheet (matching Post Malone reference screenshot!)
+                if (showTopMenu) {
+                    val artistUrl = "https://music.youtube.com/channel/${page.artist.id}"
+                    val pinnedIds by viewModel.pinnedIds.collectAsState()
+                    val isArtistPinned = pinnedIds.contains(page.artist.id)
+                    val cookieShape = remember {
+                        com.musicplayer.lytrix.ui.component.MorphingScallopShape(
+                            morphProgress = 0.85f,
+                            cornerRadiusPx = 44f,
+                            numLobes = 9,
+                            amplitude = 0.08f,
+                        )
+                    }
+                    com.musicplayer.lytrix.ui.component.LytrixFluidBottomSheet(
+                        onDismissRequest = { showTopMenu = false },
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        containerColor = Color(0xFF0A0A0C),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 20.dp)
+                                .padding(bottom = 20.dp),
+                        ) {
+                            // Header: Cookie-shaped avatar + Artist Title + monthly audience
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AsyncImage(
+                                    model = heroThumb,
+                                    contentDescription = page.artist.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(cookieShape),
+                                )
+                                Spacer(Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = page.artist.title,
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val subMeta = page.artist.monthlyListenerCountText
+                                        ?: page.artist.subscriberCountText
+                                        ?: if (isPodcastChannel) "Podcast Channel" else if (isAudiobookAuthor) "Author" else "Artist"
+                                    Text(
+                                        text = subMeta,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            // Bio preview + "Show more"
+                            if (!page.description.isNullOrBlank()) {
+                                Spacer(Modifier.height(18.dp))
+                                Text(
+                                    text = page.description!!,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    lineHeight = 20.sp,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Show more",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            showTopMenu = false
+                                            showAboutOverlay = true
+                                        }
+                                        .padding(vertical = 2.dp),
+                                )
+                            }
+
+                            Spacer(Modifier.height(18.dp))
+
+                            // Two side-by-side primaryContainer buttons: Shuffle | Share
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        showTopMenu = false
+                                        if (topSongs.isNotEmpty()) {
+                                            playArtistQueue(topSongs.shuffled(), 0)
+                                        }
+                                    },
+                                    enabled = topSongs.isNotEmpty(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f).height(82.dp),
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(26.dp))
+                                        Spacer(Modifier.height(6.dp))
+                                        Text("Shuffle", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                Surface(
+                                    onClick = {
+                                        showTopMenu = false
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, "Listen to ${page.artist.title} on YouTube Music: $artistUrl")
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share Artist"))
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f).height(82.dp),
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(26.dp))
+                                        Spacer(Modifier.height(6.dp))
+                                        Text("Share", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(14.dp))
+
+                            // Flat Metrolist action rows
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        showTopMenu = false
+                                        viewModel.toggleSpeedDial(
+                                            PlayerViewModel.YtMusicTrack(
+                                                id = page.artist.id,
+                                                title = page.artist.title,
+                                                artist = "Artist",
+                                                thumbnailUrl = heroThumb,
+                                                itemType = "Artist",
+                                            )
+                                        )
+                                        Toast.makeText(
+                                            context,
+                                            if (isArtistPinned) "Unpinned from Speed dial" else "Pinned to Speed dial",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = if (isArtistPinned) Icons.Rounded.Close else Icons.Rounded.PushPin,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                                Spacer(Modifier.width(18.dp))
+                                Text(
+                                    text = if (isArtistPinned) "Unpin from Speed dial" else "Pin to Speed dial",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White,
+                                )
+                            }
+
+                            if (!isPodcastChannel && !isAudiobookAuthor) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            showTopMenu = false
+                                            if (isArtistBlocked) {
+                                                com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.removeBlockedArtist(context, page.artist.title, id = page.artist.id)
+                                                Toast.makeText(context, "Unblocked \"${page.artist.title}\"", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.addBlockedArtist(context, page.artist.title, id = page.artist.id)
+                                                Toast.makeText(context, "Blocked \"${page.artist.title}\"", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = compose.icons.TablerIcons.Ban,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                    Spacer(Modifier.width(18.dp))
+                                    Text(
+                                        text = if (isArtistBlocked) "Unblock artist" else "Block artist",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        showTopMenu = false
+                                        viewModel.loadArtistPage(artistName, context)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                                Spacer(Modifier.width(18.dp))
+                                Text(
+                                    text = "Refresh",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White,
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        showTopMenu = false
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Artist URL", artistUrl))
+                                        Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = compose.icons.TablerIcons.Copy,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                                Spacer(Modifier.width(18.dp))
+                                Text(
+                                    text = "Copy link",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Full-screen MetroList About Artist Overlay

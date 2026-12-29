@@ -62,16 +62,12 @@ import com.musicplayer.lytrix.model.Song
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import com.mocharealm.accompanist.lyrics.core.parser.AutoParser
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeLyricsView
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.LyricsAnchor
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.LyricsFade
-import com.mocharealm.accompanist.lyrics.ui.composable.list.LyricsLazyListState
-import com.mocharealm.accompanist.lyrics.ui.composable.list.rememberLyricsLazyListState
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeSyllable
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.copy
-import com.mocharealm.accompanist.lyrics.core.model.synced.SyncedLine
+import com.musicplayer.lytrix.lyrics.metrolist.api.lyrics.parseAnyRawLyricsToMlx
+import com.musicplayer.lytrix.lyrics.metrolist.model.LyricsEntry
+import com.musicplayer.lytrix.lyrics.metrolist.model.WordTimestamp
+import com.musicplayer.lytrix.lyrics.metrolist.playback.PlaybackSeekSource
+import com.musicplayer.lytrix.lyrics.metrolist.settings.Settings as MetroLyricsSettings
+import com.musicplayer.lytrix.lyrics.metrolist.ui.components.lyrics.LyricsView as MetrolistLyricsView
 import com.musicplayer.lytrix.lyrics.ai.LyricsTranslationHelper
 import com.musicplayer.lytrix.lyrics.ai.TranslationStatus
 import com.musicplayer.lytrix.ui.component.LyricsImageShareStudioDialog
@@ -201,8 +197,8 @@ fun parseLytrixLrcStrict(lrcContent: String): List<LytrixLyricLine> {
 private data class KaraokeStripLine(
     val startMs: Long,
     val endMs: Long,
-    val syllables: List<KaraokeSyllable>,
-    val fullText: String
+    val syllables: List<WordTimestamp>,
+    val fullText: String,
 )
 
 private sealed class ParsedNowPlayingLyrics {
@@ -327,40 +323,28 @@ fun NowPlayingLiveLyricStrip(
         if (rawLyrics.isNullOrBlank() || rawLyrics == "LOADING_LYRICS_STATE") {
             ParsedNowPlayingLyrics.Empty
         } else {
-            val decoded = decodeHtmlEntities(rawLyrics)
-            val parsed = try {
-                autoParser.parse(decoded)
-            } catch (_: Throwable) {
-                null
-            }
-            val karaokeLines = parsed?.lines
-                ?.filterIsInstance<KaraokeLine>()
-                ?.filter { it.syllables.isNotEmpty() }
-                ?.mapNotNull { line ->
-                    val text = line.syllables.joinToString("") { it.content }.trim()
-                    if (text.isBlank()) return@mapNotNull null
-                    val sylMaxEnd = line.syllables.maxOfOrNull { it.end.toLong() } ?: 0L
-                    val safeEnd = maxOf(line.start.toLong() + 300L, line.end.toLong(), sylMaxEnd)
+            val doc = parseAnyRawLyricsToMlx(decodeHtmlEntities(rawLyrics))
+            val karaokeLines = doc.lines
+                .filter { !it.words.isNullOrEmpty() && it.text.isNotBlank() }
+                .map { entry ->
+                    val words = entry.words.orEmpty()
+                    val sylMaxEnd = words.maxOfOrNull { (it.endTime * 1000.0).toLong() } ?: 0L
+                    val safeEnd = maxOf(entry.time + 300L, entry.endTime ?: 0L, sylMaxEnd)
                     KaraokeStripLine(
-                        startMs = line.start.toLong(),
+                        startMs = entry.time,
                         endMs = safeEnd,
-                        syllables = line.syllables,
-                        fullText = text
+                        syllables = words,
+                        fullText = entry.text,
                     )
                 }
-                .orEmpty()
 
             if (karaokeLines.isNotEmpty()) {
                 ParsedNowPlayingLyrics.Karaoke(karaokeLines.sortedBy { it.startMs })
             } else {
-                val synced = parsed?.lines?.mapNotNull { line ->
-                    val text = when (line) {
-                        is KaraokeLine -> line.syllables.joinToString("") { it.content }
-                        is SyncedLine -> line.content
-                        else -> ""
-                    }.trim()
-                    if (text.isNotBlank()) LytrixLyricLine(line.start.toLong(), text) else null
-                }?.takeIf { it.isNotEmpty() } ?: parseLytrixLrcStrict(rawLyrics)
+                val synced = doc.lines.mapNotNull { entry ->
+                    val text = entry.text.trim()
+                    if (text.isNotBlank()) LytrixLyricLine(entry.time, text) else null
+                }.takeIf { it.isNotEmpty() } ?: parseLytrixLrcStrict(rawLyrics)
                 val hasSynced = synced.any { it.startTimeMs >= 0L }
                 ParsedNowPlayingLyrics.Standard(synced, hasSynced)
             }
@@ -498,9 +482,9 @@ fun NowPlayingLiveLyricStrip(
                             buildAnnotatedString {
                                 val syllables = line.syllables
                                 syllables.forEachIndexed { sIdx, syl ->
-                                    val sStart = syl.start.toLong()
-                                    val sEnd = if (syl.end > syl.start) syl.end.toLong() else {
-                                        syllables.getOrNull(sIdx + 1)?.start?.toLong() ?: line.endMs
+                                    val sStart = (syl.startTime * 1000.0).toLong()
+                                    val sEnd = if (syl.endTime > syl.startTime) (syl.endTime * 1000.0).toLong() else {
+                                        syllables.getOrNull(sIdx + 1)?.let { (it.startTime * 1000.0).toLong() } ?: line.endMs
                                     }
                                     val frac = when {
                                         pos >= sEnd -> 1f
@@ -514,7 +498,8 @@ fun NowPlayingLiveLyricStrip(
                                             fontWeight = FontWeight.Bold
                                         )
                                     ) {
-                                        append(syl.content)
+                                        append(syl.text)
+                                        if (syl.hasTrailingSpace && sIdx != syllables.lastIndex) append(' ')
                                     }
                                 }
                             }
@@ -684,9 +669,13 @@ fun LyricsFullScreenOverlay(
     val romanizeKey = "${song.title}_${song.artist}_romanized"
     val appPrefs = remember { context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE) }
     val lyricsConfig by com.musicplayer.lytrix.data.preferences.LyricsPreferences.observe(context).collectAsState()
-    var isRomanized by remember(song.id, romanizeKey) {
+    var isRomanized by remember(song.id, romanizeKey, lyricsConfig.autoRomanize) {
         mutableStateOf(
-            sharedPreferences.getBoolean(romanizeKey, lyricsConfig.autoRomanize)
+            if (sharedPreferences.contains(romanizeKey)) {
+                sharedPreferences.getBoolean(romanizeKey, lyricsConfig.autoRomanize)
+            } else {
+                lyricsConfig.autoRomanize
+            }
         )
     }
     var romanizedLines by remember(song.id, savedLyrics, isRomanized, lyricsConfig) { mutableStateOf<List<String>?>(null) }
@@ -696,17 +685,7 @@ fun LyricsFullScreenOverlay(
         } else {
             val raw = savedLyrics!!
             val generated = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                val baseLines = try {
-                    autoParser.parse(decodeHtmlEntities(raw)).lines.map { line ->
-                        when (line) {
-                            is KaraokeLine -> line.syllables.joinToString("") { it.content }.trim()
-                            is SyncedLine -> line.content.trim()
-                            else -> ""
-                        }
-                    }
-                } catch (_: Throwable) {
-                    emptyList()
-                }
+                val baseLines = parseAnyRawLyricsToMlx(decodeHtmlEntities(raw)).lines.map { it.text.trim() }
                 val sourceLines = if (baseLines.isNotEmpty()) baseLines else {
                     val strict = parseLytrixLrcStrict(raw)
                     if (strict.isNotEmpty()) strict.map { it.text } else raw.lines().map { it.trim() }
@@ -731,20 +710,11 @@ fun LyricsFullScreenOverlay(
     val parsedLines = remember(savedLyrics) {
         if (savedLyrics.isNullOrBlank() || savedLyrics == "LOADING_LYRICS_STATE") emptyList()
         else {
-            val parsed = try {
-                autoParser.parse(decodeHtmlEntities(savedLyrics!!))
-            } catch (e: Throwable) {
-                android.util.Log.w("LyricsSection", "AutoParser failed in overlay, falling back to strict LRC: ${e.message}")
-                null
-            }
-            if (parsed != null && parsed.lines.isNotEmpty()) {
-                parsed.lines.mapNotNull { line ->
-                    val text = when (line) {
-                        is KaraokeLine -> line.syllables.joinToString("") { it.content }
-                        is SyncedLine -> line.content
-                        else -> ""
-                    }.trim()
-                    if (text.isNotBlank()) LytrixLyricLine(line.start.toLong(), text) else null
+            val doc = parseAnyRawLyricsToMlx(decodeHtmlEntities(savedLyrics!!))
+            if (doc.lines.isNotEmpty()) {
+                doc.lines.mapNotNull { entry ->
+                    val text = entry.text.trim()
+                    if (text.isNotBlank()) LytrixLyricLine(entry.time, text) else null
                 }
             } else {
                 parseLytrixLrcStrict(savedLyrics!!)
@@ -1056,11 +1026,21 @@ fun LyricsFullScreenOverlay(
                         providerName = activeProvider,
                         translatedLines = effectiveSecondaryLines,
                         onLineLongClick = handleLineLongClick,
+                        onShareSelectedEntries = { linesToShare ->
+                            if (linesToShare.isNotEmpty()) {
+                                shareDialogLines.clear()
+                                shareDialogLines.addAll(linesToShare)
+                                showShareOptionDialog = true
+                            }
+                        },
                         isSelectionActive = isSelectionModeActive,
                         onLineClickInSelection = handleLineClickInSelection,
                         selectedIndices = selectedIndices,
                         accentColor = effectiveTint,
                         lyricsConfig = lyricsConfig,
+                        onFontSizeChanged = { newSp ->
+                            com.musicplayer.lytrix.data.preferences.LyricsPreferences.setFontSizeSp(context, newSp.coerceIn(20, 34))
+                        },
                     )
                 }
             }
@@ -1160,6 +1140,7 @@ fun LyricsFullScreenOverlay(
         if (showOffsetSheet) {
             LyricsSyncOffsetFloatingBar(
                 offsetMs = lyricsOffsetMs,
+                globalOffsetMs = lyricsConfig.globalOffsetMs,
                 hasSyncedTimestamps = hasSyncedTimestamps,
                 currentPositionMs = currentPosition,
                 accentColor = effectiveTint,
@@ -1261,11 +1242,14 @@ fun LyricsFullScreenOverlay(
                                 Toast.makeText(context, "No lyrics to translate", Toast.LENGTH_SHORT).show()
                                 return@MenuGridItem
                             }
+                            val parsedDocLines = parseAnyRawLyricsToMlx(decodeHtmlEntities(savedLyrics!!)).lines
+                                .map { it.text.trim() }
+                                .filter { it.isNotBlank() }
                             val strictLines = parseLytrixLrcStrict(savedLyrics!!)
-                            val linesToTranslate = if (strictLines.isNotEmpty()) {
-                                strictLines.map { it.text }
-                            } else {
-                                savedLyrics!!.lines().map { it.trim() }.filter { it.isNotBlank() }
+                            val linesToTranslate = when {
+                                parsedDocLines.isNotEmpty() -> parsedDocLines
+                                strictLines.isNotEmpty() -> strictLines.map { it.text }
+                                else -> savedLyrics!!.lines().map { it.trim() }.filter { it.isNotBlank() }
                             }
 
                             LyricsTranslationHelper.translateLines(
@@ -1321,9 +1305,12 @@ fun LyricsFullScreenOverlay(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // Sync Offset & Offline Romanization Action Row
+                val globalOffsetMs = lyricsConfig.globalOffsetMs
                 val offsetBadge = when {
                     lyricsOffsetMs > 0L -> "+${lyricsOffsetMs} ms"
                     lyricsOffsetMs < 0L -> "${lyricsOffsetMs} ms"
+                    globalOffsetMs > 0 -> "G+${globalOffsetMs}"
+                    globalOffsetMs < 0 -> "G${globalOffsetMs}"
                     else -> "0 ms"
                 }
                 Row(
@@ -1448,6 +1435,7 @@ fun LyricsFullScreenOverlay(
 @Composable
 private fun LyricsSyncOffsetFloatingBar(
     offsetMs: Long,
+    globalOffsetMs: Int = 0,
     hasSyncedTimestamps: Boolean,
     currentPositionMs: Long,
     accentColor: Color,
@@ -1457,11 +1445,12 @@ private fun LyricsSyncOffsetFloatingBar(
 ) {
     val formattedOffset = if (offsetMs > 0L) "+${offsetMs}ms" else "${offsetMs}ms"
     val adjustedMs = (currentPositionMs - offsetMs).coerceAtLeast(0L)
+    val globalNote = if (globalOffsetMs != 0) " (Global ${if (globalOffsetMs > 0) "+" else ""}${globalOffsetMs}ms)" else ""
     val hintText = when {
         !hasSyncedTimestamps -> "Plain text lyrics — timestamps required for sync offset"
-        offsetMs > 0L -> "Lyrics delayed (+${offsetMs / 1000f}s) · Active @ ${formatMinSecMs(adjustedMs)}"
-        offsetMs < 0L -> "Lyrics earlier (${offsetMs / 1000f}s) · Active @ ${formatMinSecMs(adjustedMs)}"
-        else -> "Synced @ ${formatMinSecMs(adjustedMs)} · Lyrics remain visible above"
+        offsetMs > 0L -> "Lyrics delayed (+${offsetMs / 1000f}s) · Active @ ${formatMinSecMs(adjustedMs)}$globalNote"
+        offsetMs < 0L -> "Lyrics earlier (${offsetMs / 1000f}s) · Active @ ${formatMinSecMs(adjustedMs)}$globalNote"
+        else -> "Synced @ ${formatMinSecMs(adjustedMs)}$globalNote · Lyrics remain visible above"
     }
 
     Surface(
@@ -1719,9 +1708,10 @@ fun MenuGridItem(icon: ImageVector, label: String, modifier: Modifier = Modifier
 }
 
 // ==========================================
-// 🔥 REAL PREMIUM ENGINE (mocharealm 2.0.0-rc.2)
+// 🔥 REAL 1:1 VERBATIM METROLIST LYRICS ENGINE
+// Uses ported Metrolist LyricsView + Lines + LyricsScrollAnimation + LyricsGlyphMaskCache
+// + Apple / Braccato / Expressive / Simple GPU Canvas word animations + TTML Duet L/R!
 // ==========================================
-private val autoParser = AutoParser()
 
 @Composable
 fun LytrixPremiumLyricsEngine(
@@ -1734,167 +1724,61 @@ fun LytrixPremiumLyricsEngine(
     providerName: String? = null,
     translatedLines: List<String>? = null,
     onLineLongClick: ((Int) -> Unit)? = null,
+    onShareSelectedEntries: ((List<SharedLyricLine>) -> Unit)? = null,
     isSelectionActive: Boolean = false,
     onLineClickInSelection: ((Int) -> Unit)? = null,
     selectedIndices: List<Int> = emptyList(),
     accentColor: Color = Color(0xFF4FD1C5),
     lyricsConfig: com.musicplayer.lytrix.data.preferences.LyricsConfig = com.musicplayer.lytrix.data.preferences.LyricsConfig(),
     isCompactPreview: Boolean = false,
+    onFontSizeChanged: ((Int) -> Unit)? = null,
 ) {
-    val parsedLyrics = remember(rawLrcData, translatedLines) {
-        val base = try {
-            autoParser.parse(decodeHtmlEntities(rawLrcData))
-        } catch (e: Throwable) {
-            android.util.Log.w("LyricsSection", "AutoParser failed in Premium Engine: ${e.message}")
-            val parsedLines = parseLytrixLrcStrict(rawLrcData)
-            val mappedLines: List<com.mocharealm.accompanist.lyrics.core.model.ISyncedLine> = parsedLines.mapIndexed { idx, lrcLine ->
-                val nextStart = parsedLines.getOrNull(idx + 1)?.startTimeMs?.toInt() ?: (lrcLine.startTimeMs.toInt() + 4000)
-                SyncedLine(
-                    content = lrcLine.text,
-                    translation = null,
-                    start = lrcLine.startTimeMs.toInt(),
-                    end = nextStart
-                )
-            }
-            com.mocharealm.accompanist.lyrics.core.model.SyncedLyrics(
-                lines = mappedLines,
-                title = "",
-                id = "",
-                artists = emptyList()
-            )
-        }
-        if (translatedLines.isNullOrEmpty()) {
-            base
-        } else {
-            val updatedLines = base.lines.mapIndexed { index, line ->
-                val trans = translatedLines.getOrNull(index)?.takeIf { it.isNotBlank() }
-                when (line) {
-                    is KaraokeLine -> line.copy(translation = trans)
-                    is SyncedLine -> line.copy(translation = trans)
-                    else -> line
-                }
-            }
-            base.copy(lines = updatedLines)
-        }
+    // Keep Metrolist's snapshot-backed Settings.shared synchronized with Lytrix's LyricsConfig
+    SideEffect {
+        MetroLyricsSettings.shared.applyConfig(
+            cfg = lyricsConfig,
+            animationStyle = lyricsConfig.animationStyle,
+            respectAgents = lyricsConfig.respectAgentPositioning,
+            autoScroll = lyricsConfig.autoScroll,
+            showTranslations = !translatedLines.isNullOrEmpty(),
+        )
+        MetroLyricsSettings.shared.onLyricsTextSizeChanged = if (!isCompactPreview) onFontSizeChanged else null
     }
-
-    val linesList = remember(lyricsList, parsedLyrics, rawLrcData) {
-        lyricsList ?: if (parsedLyrics.lines.isNotEmpty()) {
-            parsedLyrics.lines.mapNotNull { line ->
-                val text = when (line) {
-                    is KaraokeLine -> line.syllables.joinToString("") { it.content }
-                    is SyncedLine -> line.content
-                    else -> ""
-                }.trim()
-                if (text.isNotBlank()) LytrixLyricLine(line.start.toLong(), text) else null
-            }
-        } else {
-            parseLytrixLrcStrict(rawLrcData)
-        }
-    }
-
-    var smoothPositionMs by remember { mutableLongStateOf(currentPositionMs) }
-
-    LaunchedEffect(currentPositionMs, isPlaying) {
-        val anchorRealPositionMs = currentPositionMs
-        val anchorNanos = System.nanoTime()
-        smoothPositionMs = currentPositionMs
-
-        if (!isPlaying) return@LaunchedEffect
-
-        while (isActive) {
-            withFrameNanos { nowNanos ->
-                val elapsedMs = (nowNanos - anchorNanos) / 1_000_000
-                smoothPositionMs = anchorRealPositionMs + elapsedMs
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!isCompactPreview) {
+                MetroLyricsSettings.shared.onLyricsTextSizeChanged = null
             }
         }
     }
 
-    val latestSmoothPosition = rememberUpdatedState(smoothPositionMs)
-
-    if (parsedLyrics.lines.isNotEmpty() && !isSelectionActive) {
-        val listState = rememberLyricsLazyListState()
-
-        // Meld-style scroll-away: visible at the start of the song and smoothly scrolls up & fades away as lyrics advance
-        val scrollOffset = listState.firstVisibleItemScrollOffset
-        val firstItem = listState.firstVisibleItemIndex
-        val progress = if (firstItem > 0) 1f else (scrollOffset / 120f).coerceIn(0f, 1f)
-        val providerAlpha = (1f - progress) * 0.6f
-        val providerTranslationY = -progress * 24f
-
-        Column(modifier = modifier.fillMaxSize()) {
-            if (!isCompactPreview && lyricsConfig.showProviderBadge && providerAlpha > 0.02f && !providerName.isNullOrBlank()) {
-                Text(
-                    text = "Lyrics from $providerName",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = providerAlpha),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            alpha = providerAlpha
-                            translationY = providerTranslationY
-                        }
-                        .padding(top = 4.dp, bottom = 2.dp)
-                )
-            }
-
-            val resolvedTextAlign = when (lyricsConfig.textAlign) {
-                com.musicplayer.lytrix.data.preferences.LyricsTextAlignOption.LEFT -> TextAlign.Start
-                com.musicplayer.lytrix.data.preferences.LyricsTextAlignOption.CENTER -> TextAlign.Center
-                com.musicplayer.lytrix.data.preferences.LyricsTextAlignOption.RIGHT -> TextAlign.End
-            }
-            val normalFontSp = lyricsConfig.fontSizeSp.sp
-            val normalLineHeightSp = (lyricsConfig.fontSizeSp + lyricsConfig.lineSpacing.extraSp).sp
-            val accompFontSp = (lyricsConfig.fontSizeSp - 5).coerceAtLeast(16).sp
-            val accompLineHeightSp = (lyricsConfig.fontSizeSp - 5 + lyricsConfig.lineSpacing.extraSp).coerceAtLeast(24).sp
-
-            KaraokeLyricsView(
-                listState = listState,
-                lyrics = parsedLyrics,
-                currentPosition = { (latestSmoothPosition.value + lyricsConfig.globalOffsetMs).toInt() },
-                onLineClicked = { line ->
-                    if (isSelectionActive) {
-                        val idx = parsedLyrics.lines.indexOf(line)
-                        if (idx >= 0) onLineClickInSelection?.invoke(idx)
-                    } else if (lyricsConfig.clickToSeek) {
-                        onSeekTo((line.start.toLong() - lyricsConfig.globalOffsetMs).coerceAtLeast(0L))
-                    }
+    val document = remember(rawLrcData, translatedLines, lyricsList) {
+        val parsed = parseAnyRawLyricsToMlx(
+            raw = decodeHtmlEntities(rawLrcData),
+            source = providerName.orEmpty().ifBlank { "Lytrix" },
+            translatedLines = translatedLines,
+        )
+        if (parsed.lines.isNotEmpty()) {
+            parsed
+        } else if (!lyricsList.isNullOrEmpty()) {
+            parsed.copy(
+                lines = lyricsList.mapIndexed { idx, line ->
+                    LyricsEntry(
+                        time = line.startTimeMs,
+                        text = line.text,
+                        translatedText = translatedLines?.getOrNull(idx)?.takeIf { it.isNotBlank() },
+                    )
                 },
-                onLinePressed = { line ->
-                    val idx = parsedLyrics.lines.indexOf(line)
-                    if (idx >= 0) {
-                        onLineLongClick?.invoke(idx)
-                    }
-                },
-                normalLineTextStyle = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = normalFontSp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = normalLineHeightSp,
-                    textAlign = resolvedTextAlign,
-                ),
-                accompanimentLineTextStyle = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = accompFontSp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = accompLineHeightSp,
-                    textAlign = resolvedTextAlign,
-                ),
-                textColor = Color.White,
-                blendMode = BlendMode.SrcOver,
-                useBlurEffect = lyricsConfig.useBlurEffect,
-                anchor = LyricsAnchor.Fraction(if (isCompactPreview) 0.38f else 0.30f),
-                topFade = LyricsFade.Fraction(if (isCompactPreview) 0.16f else 0.12f),
-                bottomFade = LyricsFade.Fraction(if (isCompactPreview) 0.24f else 0.20f),
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
             )
+        } else {
+            parsed
         }
-    } else {
+    }
+
+    if (isSelectionActive) {
+        // Keep Lytrix's multi-line share selection studio overlay working seamlessly
         SmoothStandardLrcEngine(
-            lyricsList = linesList,
+            lyricsList = lyricsList ?: document.lines.map { LytrixLyricLine(it.time, it.text) },
             rawLrcData = rawLrcData,
             currentPositionMs = currentPositionMs,
             onSeekTo = onSeekTo,
@@ -1902,10 +1786,66 @@ fun LytrixPremiumLyricsEngine(
             providerName = providerName,
             translatedLines = translatedLines,
             onLineLongClick = onLineLongClick,
-            isSelectionActive = isSelectionActive,
+            isSelectionActive = true,
             onLineClickInSelection = onLineClickInSelection,
             selectedIndices = selectedIndices,
-            accentColor = accentColor
+            accentColor = accentColor,
+        )
+        return
+    }
+
+    val showProvider = !isCompactPreview && lyricsConfig.showProviderBadge && !providerName.isNullOrBlank()
+    val metroSongKey = if (isCompactPreview) "lyrics_preview" else rawLrcData.hashCode().toString()
+    val metroSelectionState = remember(metroSongKey, document.lines) {
+        com.musicplayer.lytrix.lyrics.metrolist.ui.components.lyrics.LyricsSelectionState()
+    }
+    val hasShareHandler = onShareSelectedEntries != null || onLineLongClick != null
+    key(
+        lyricsConfig.autoScroll,
+        lyricsConfig.animationStyle,
+        lyricsConfig.respectAgentPositioning,
+        metroSongKey,
+    ) {
+        MetrolistLyricsView(
+            noLyricsText = "No lyrics found",
+            autoScrollText = "Sync",
+            lyricsProvidedBy = { name -> "Lyrics from $name" },
+            lyrics = document.lines,
+            agents = document.agents,
+            provider = if (showProvider) providerName else null,
+            currentPosition = currentPositionMs,
+            playbackSpeed = 1f,
+            timingOffsetMs = 0, // Settings.shared.globalLyricsOffsetMs already applies lyricsConfig.globalOffsetMs
+            isPlaying = isPlaying,
+            isVisible = true,
+            selectionState = metroSelectionState,
+            onSeek = { targetMs, _ ->
+                if (lyricsConfig.clickToSeek) {
+                    onSeekTo(targetMs)
+                }
+            },
+            onShareSelection = if (hasShareHandler) {
+                { _ ->
+                    val chosen = metroSelectionState.selectedIndices.sorted()
+                    metroSelectionState.clear()
+                    if (onShareSelectedEntries != null && chosen.isNotEmpty()) {
+                        val shared = chosen.mapNotNull { idx ->
+                            val entry = document.lines.getOrNull(idx) ?: return@mapNotNull null
+                            val orig = entry.text.trim()
+                            if (orig.isNotBlank()) {
+                                val trans = entry.translatedText?.trim()?.takeIf { it.isNotBlank() }
+                                SharedLyricLine(orig, trans)
+                            } else null
+                        }
+                        if (shared.isNotEmpty()) onShareSelectedEntries(shared)
+                    } else if (chosen.isNotEmpty()) {
+                        onLineLongClick?.invoke(chosen.first())
+                    }
+                }
+            } else null,
+            textColor = Color.White,
+            songId = if (isCompactPreview) "preview" else rawLrcData.hashCode().toString(),
+            modifier = modifier,
         )
     }
 }

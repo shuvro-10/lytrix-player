@@ -39,6 +39,8 @@ data class LyricsConfig(
     val clickToSeek: Boolean = true,
     val autoScroll: Boolean = true,
     val showProviderBadge: Boolean = true,
+    val animationStyle: String = "Apple",
+    val respectAgentPositioning: Boolean = true,
     val globalOffsetMs: Int = 0,
     val autoRomanize: Boolean = false,
     val romanizeKorean: Boolean = true,
@@ -97,6 +99,8 @@ object LyricsPreferences {
     const val KEY_CLICK_TO_SEEK = "lyrics_click_to_seek"
     const val KEY_AUTO_SCROLL = "lyrics_auto_scroll"
     const val KEY_SHOW_PROVIDER_BADGE = "lyrics_show_provider_badge"
+    const val KEY_ANIMATION_STYLE = "lyrics_animation_style"
+    const val KEY_RESPECT_AGENT_POSITIONING = "lyrics_respect_agent_positioning"
     const val KEY_GLOBAL_OFFSET_MS = "lyrics_global_offset_ms"
 
     // Reuses existing key already read by LyricsSection.kt
@@ -134,6 +138,8 @@ object LyricsPreferences {
             clickToSeek = sp.getBoolean(KEY_CLICK_TO_SEEK, true),
             autoScroll = sp.getBoolean(KEY_AUTO_SCROLL, true),
             showProviderBadge = sp.getBoolean(KEY_SHOW_PROVIDER_BADGE, true),
+            animationStyle = sp.getString(KEY_ANIMATION_STYLE, "Apple").orEmpty().ifBlank { "Apple" },
+            respectAgentPositioning = sp.getBoolean(KEY_RESPECT_AGENT_POSITIONING, true),
             globalOffsetMs = sp.getInt(KEY_GLOBAL_OFFSET_MS, 0).coerceIn(-2000, 2000),
             autoRomanize = sp.getBoolean(KEY_AUTO_ROMANIZE, false),
             romanizeKorean = sp.getBoolean(KEY_ROM_KOREAN, true),
@@ -193,6 +199,11 @@ object LyricsPreferences {
         stateFlow?.value = read(context)
     }
 
+    fun setAnimationStyle(context: Context, styleId: String) {
+        prefs(context).edit().putString(KEY_ANIMATION_STYLE, styleId).apply()
+        stateFlow?.value = read(context)
+    }
+
     fun setGlobalOffsetMs(context: Context, offsetMs: Int) {
         prefs(context).edit().putInt(KEY_GLOBAL_OFFSET_MS, offsetMs.coerceIn(-2000, 2000)).apply()
         stateFlow?.value = read(context)
@@ -230,6 +241,8 @@ object LyricsPreferences {
             .remove(KEY_CLICK_TO_SEEK)
             .remove(KEY_AUTO_SCROLL)
             .remove(KEY_SHOW_PROVIDER_BADGE)
+            .remove(KEY_ANIMATION_STYLE)
+            .remove(KEY_RESPECT_AGENT_POSITIONING)
             .remove(KEY_GLOBAL_OFFSET_MS)
             .remove(KEY_PROVIDER_ORDER)
             .remove(KEY_DISABLED_PROVIDERS)

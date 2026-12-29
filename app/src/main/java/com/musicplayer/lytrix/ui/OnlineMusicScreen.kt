@@ -309,6 +309,14 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     var exploreTopChip by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("YouTube Music") }
     var selectedMoodChip by remember { mutableStateOf<com.musicplayer.lytrix.innertube.pages.HomePage.Chip?>(null) }
 
+    // Hoisted scroll states so switching bottom tabs or Explore chips preserves exact scroll positions
+    val homeListState = rememberLazyListState()
+    val ytExploreListState = rememberLazyListState()
+    val spotifyExploreListState = rememberLazyListState()
+    val saavnExploreListState = rememberLazyListState()
+    val showsExploreListState = rememberLazyListState()
+    val radioExploreListState = rememberLazyListState()
+
     // 🔥 Search Screen States
     var currentSearchTab by remember { mutableStateOf("EXPLORE") }
     var searchFilterContext by remember { mutableStateOf("All") }
@@ -382,7 +390,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     var showSpeedDialReorderDialog by remember { mutableStateOf(false) }
     var selectedBottomSong by remember { mutableStateOf<JioSaavnSong?>(null) }
     var selectedBottomPodcast by remember { mutableStateOf<com.musicplayer.lytrix.PodcastEpisode?>(null) }
-    val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var detailsSong by remember { mutableStateOf<JioSaavnSong?>(null) }
     detailsSong?.let { YtSongDetailsSheet(song = it, onDismiss = { detailsSong = null }) }
 
@@ -648,14 +656,15 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     val tabKeyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     fun loadSaavnLiveHome(langKey: String = saavnLanguageKey, forceRefresh: Boolean = false) {
         val cached = com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.getCachedHomeData(context, langKey)
-            ?: com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.getCachedHomeData(context, "all")
         if (cached != null) {
-            saavnHomeData = cached
-            if (cached.trendingSongs.isNotEmpty()) {
+            if (saavnLanguageKey == langKey) {
+                saavnHomeData = cached
+            }
+            if (saavnLanguageKey == langKey && cached.trendingSongs.isNotEmpty()) {
                 trendingList = cached.trendingSongs
                 cachedTrendingList = cached.trendingSongs
             }
-            if (cached.newReleaseSongs.isNotEmpty()) {
+            if (saavnLanguageKey == langKey && cached.newReleaseSongs.isNotEmpty()) {
                 newReleasesList = cached.newReleaseSongs
                 cachedNewReleasesList = cached.newReleaseSongs
             }
@@ -666,7 +675,12 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
             viewModel.setExploreState(PlayerViewModel.OnlineUiState.Success)
             return
         }
-        if (cached == null) isSaavnLoading = true
+        if (cached == null) {
+            if (saavnLanguageKey == langKey) {
+                saavnHomeData = null
+            }
+            isSaavnLoading = true
+        }
         scope.launch(Dispatchers.IO) {
             try {
                 val fresh = com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.fetchHomeData(
@@ -675,29 +689,40 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                     forceRefresh = forceRefresh,
                 )
                 withContext(Dispatchers.Main) {
+                    val isCurrent = saavnLanguageKey == langKey
                     if (fresh != null) {
-                        if (saavnLanguageKey == langKey || saavnHomeData == null) {
+                        if (isCurrent) {
                             saavnHomeData = fresh
+                            if (fresh.trendingSongs.isNotEmpty()) {
+                                trendingList = fresh.trendingSongs
+                                cachedTrendingList = fresh.trendingSongs
+                            }
+                            if (fresh.newReleaseSongs.isNotEmpty()) {
+                                newReleasesList = fresh.newReleaseSongs
+                                cachedNewReleasesList = fresh.newReleaseSongs
+                            }
+                            viewModel.setExploreState(PlayerViewModel.OnlineUiState.Success)
                         }
-                        if (fresh.trendingSongs.isNotEmpty()) {
-                            trendingList = fresh.trendingSongs
-                            cachedTrendingList = fresh.trendingSongs
+                    } else if (isCurrent && saavnHomeData == null) {
+                        val fallbackAll = com.musicplayer.lytrix.saavn.JioSaavnLiveRepository.getCachedHomeData(context, "all")
+                        if (fallbackAll != null && langKey == "all") {
+                            saavnHomeData = fallbackAll
+                            viewModel.setExploreState(PlayerViewModel.OnlineUiState.Success)
+                        } else {
+                            viewModel.setExploreState(PlayerViewModel.OnlineUiState.Error("Server is busy or temporarily closed.", false))
                         }
-                        if (fresh.newReleaseSongs.isNotEmpty()) {
-                            newReleasesList = fresh.newReleaseSongs
-                            cachedNewReleasesList = fresh.newReleaseSongs
-                        }
-                        viewModel.setExploreState(PlayerViewModel.OnlineUiState.Success)
-                    } else if (saavnHomeData == null) {
-                        viewModel.setExploreState(PlayerViewModel.OnlineUiState.Error("Server is busy or temporarily closed.", false))
                     }
-                    isSaavnLoading = false
-                    isSaavnRefreshing = false
+                    if (isCurrent) {
+                        isSaavnLoading = false
+                        isSaavnRefreshing = false
+                    }
                 }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    isSaavnLoading = false
-                    isSaavnRefreshing = false
+                    if (saavnLanguageKey == langKey) {
+                        isSaavnLoading = false
+                        isSaavnRefreshing = false
+                    }
                 }
             }
         }
@@ -1254,6 +1279,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                 "HOME" -> {
                     DiscoverHomeTab(
                         viewModel = viewModel,
+                        homeListState = homeListState,
                         selectedMoodChip = selectedMoodChip,
                         onSelectMoodChip = { selectedMoodChip = it },
                         activeMood = activeMood,
@@ -1290,6 +1316,11 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                 "EXPLORE" -> {
                     DiscoverExploreTab(
                         viewModel = viewModel,
+                        ytExploreListState = ytExploreListState,
+                        spotifyExploreListState = spotifyExploreListState,
+                        saavnExploreListState = saavnExploreListState,
+                        showsExploreListState = showsExploreListState,
+                        radioExploreListState = radioExploreListState,
                         exploreTopChip = exploreTopChip,
                         onExploreTopChipChange = { exploreTopChip = it },
                         onBgColor = onBgColor,
@@ -2998,11 +3029,37 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (isSong) {
+                        val menuPrimaryArtist = selectedBottomSong?.artist
+                            ?.let { com.musicplayer.lytrix.utils.ArtistSeparatorManager.splitArtists(context, it).firstOrNull() }
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                        val menuBlockedCfg = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(context)
+                        val menuArtistId = selectedBottomSong?.artistId?.takeIf { it.isNotBlank() }
+                        val menuArtistBlocked = menuPrimaryArtist != null &&
+                            com.musicplayer.lytrix.data.preferences.ContentFilterHelper.isArtistBlocked(
+                                artistText = menuPrimaryArtist,
+                                blockedArtists = menuBlockedCfg.blockedArtists,
+                                artistId = menuArtistId,
+                                blockedEntries = menuBlockedCfg.blockedArtistEntries,
+                            )
                         YtSongMenuBody(
                             isDownloadedLocally = isDownloadedLocally,
                             isPinnedToSpeedDial = pinnedIds.contains(selectedBottomSong?.id ?: ""),
                             showPinToSpeedDial = !isJioSaavn && !isSpotifyTrack,
                             showNotInterested = !isSpotifyTrack,
+                            isArtistBlocked = menuArtistBlocked,
+                            onBlockArtist = menuPrimaryArtist?.let { targetArtist ->
+                                {
+                                    if (menuArtistBlocked) {
+                                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.removeBlockedArtist(context, targetArtist, id = menuArtistId)
+                                        Toast.makeText(context, "Unblocked \"$targetArtist\"", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.addBlockedArtist(context, targetArtist, id = menuArtistId)
+                                        Toast.makeText(context, "Blocked \"$targetArtist\"", Toast.LENGTH_SHORT).show()
+                                    }
+                                    showBottomSheet = false
+                                }
+                            },
                             onPlaylist = {
                                 showPlaylistDialogForSong = selectedBottomSong
                                 showBottomSheet = false
@@ -3070,16 +3127,27 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                                 showBottomSheet = false
                             },
                             onGoToArtist = {
-                                val cleanArtist = viewModel.cleanArtistDisplayName(selectedBottomSong!!.artist)
+                                val targetSong = selectedBottomSong!!
+                                val directArtistId = targetSong.artistId?.takeIf { it.startsWith("UC") || it.startsWith("HC") }
+                                val cleanArtist = viewModel.cleanArtistDisplayName(targetSong.artist)
                                 val parsedArtists = cleanArtist.split(",", " & ").map { it.trim() }.filter { it.isNotBlank() }
-                                if (parsedArtists.size == 1) {
+                                if (directArtistId != null && parsedArtists.size <= 1) {
+                                    showBottomSheet = false
+                                    onNavigateToArtist(directArtistId)
+                                } else if (parsedArtists.size == 1) {
                                     showBottomSheet = false
                                     onNavigateToArtist(parsedArtists.first())
                                 } else if (parsedArtists.size > 1) {
                                     showBottomSheet = false
                                     artistsListForDialog = parsedArtists
+                                } else if (directArtistId != null) {
+                                    showBottomSheet = false
+                                    onNavigateToArtist(directArtistId)
                                 } else {
-                                    Toast.makeText(context, "Artist not found", Toast.LENGTH_SHORT).show()
+                                    // Fallback when artist text was a localized play count (e.g. Bengali "306 কো বার চালানো হয়েছে"):
+                                    // Resolve the real YouTube channel ID directly from InnerTube player metadata instead of searching play count text!
+                                    showBottomSheet = false
+                                    viewModel.resolveAndOpenArtistForVideo(targetSong.id, context, onNavigateToArtist)
                                 }
                             },
                             onViewAlbum = if (!isJioSaavn) {

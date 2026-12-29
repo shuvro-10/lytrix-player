@@ -46,7 +46,14 @@ class PlaybackTracker(
         }
         if (lastPlayStartTime > 0) {
             val durationPlayedMs = now - lastPlayStartTime
-            if (durationPlayedMs > 1000) { // Only track if played for > 1 sec
+            val minDurationMs = if (context != null) {
+                com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+                    .read(context)
+                    .historyDurationSeconds * 1000L
+            } else {
+                1000L
+            }
+            if (durationPlayedMs >= minDurationMs) {
                 CoroutineScope(Dispatchers.IO).launch {
                     playtimeDao.insertPlaytime(PlaytimeEntity(durationPlayedMs = durationPlayedMs))
                 }

@@ -371,6 +371,34 @@ fun SharedSongBottomSheet(
                             Text("Go to Artist", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp)
                         }
 
+                        val shPrimaryArtist = com.musicplayer.lytrix.utils.ArtistSeparatorManager.splitArtists(context, song.artist)
+                            .firstOrNull()?.trim()
+                            ?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                        if (shPrimaryArtist != null) {
+                            val shBlockedCfg = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(context)
+                            val shArtistId = song.artistId?.takeIf { it.isNotBlank() }
+                            val shArtistBlocked = com.musicplayer.lytrix.data.preferences.ContentFilterHelper.isArtistBlocked(
+                                artistText = shPrimaryArtist,
+                                blockedArtists = shBlockedCfg.blockedArtists,
+                                artistId = shArtistId,
+                                blockedEntries = shBlockedCfg.blockedArtistEntries,
+                            )
+                            Row(modifier = Modifier.fillMaxWidth().clickable {
+                                if (shArtistBlocked) {
+                                    com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.removeBlockedArtist(context, shPrimaryArtist, id = shArtistId)
+                                    Toast.makeText(context, "Unblocked \"$shPrimaryArtist\"", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.addBlockedArtist(context, shPrimaryArtist, id = shArtistId)
+                                    Toast.makeText(context, "Blocked \"$shPrimaryArtist\"", Toast.LENGTH_SHORT).show()
+                                }
+                                onDismiss()
+                            }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Block, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Text(if (shArtistBlocked) "Unblock artist" else "Block artist", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp)
+                            }
+                        }
+
                         if (!isJioSaavnItem) {
                             Row(modifier = Modifier.fillMaxWidth().clickable {
                                 onDismiss()

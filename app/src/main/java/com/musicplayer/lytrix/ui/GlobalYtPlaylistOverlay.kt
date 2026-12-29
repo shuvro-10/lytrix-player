@@ -706,11 +706,37 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                             selectedBottomSong!!.imageUrl.contains("saavn", ignoreCase = true)
                         val isSpotifyOverlaySong = selectedBottomSong!!.id.startsWith("spotify_") ||
                             selectedBottomSong!!.imageUrl.contains("scdn.co", ignoreCase = true)
+                        val ovPrimaryArtist = selectedBottomSong?.artist
+                            ?.let { com.musicplayer.lytrix.utils.ArtistSeparatorManager.splitArtists(context, it).firstOrNull() }
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                        val ovBlockedCfg = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(context)
+                        val ovArtistId = selectedBottomSong?.artistId?.takeIf { it.isNotBlank() }
+                        val ovArtistBlocked = ovPrimaryArtist != null &&
+                            com.musicplayer.lytrix.data.preferences.ContentFilterHelper.isArtistBlocked(
+                                artistText = ovPrimaryArtist,
+                                blockedArtists = ovBlockedCfg.blockedArtists,
+                                artistId = ovArtistId,
+                                blockedEntries = ovBlockedCfg.blockedArtistEntries,
+                            )
                         YtSongMenuBody(
                             isDownloadedLocally = isDownloadedLocally,
                             isPinnedToSpeedDial = pinnedIds.contains(selectedBottomSong?.id ?: ""),
                             showPinToSpeedDial = !isJioSaavnItem && !isSpotifyOverlaySong,
                             showNotInterested = !isSpotifyOverlaySong,
+                            isArtistBlocked = ovArtistBlocked,
+                            onBlockArtist = ovPrimaryArtist?.let { targetArtist ->
+                                {
+                                    if (ovArtistBlocked) {
+                                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.removeBlockedArtist(context, targetArtist, id = ovArtistId)
+                                        Toast.makeText(context, "Unblocked \"$targetArtist\"", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.addBlockedArtist(context, targetArtist, id = ovArtistId)
+                                        Toast.makeText(context, "Blocked \"$targetArtist\"", Toast.LENGTH_SHORT).show()
+                                    }
+                                    showBottomSheet = false
+                                }
+                            },
                             isMetroGuest = isRoomGuest,
                             onSuggestToHost = {
                                 selectedBottomSong?.let { jio ->

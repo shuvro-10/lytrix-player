@@ -1,5 +1,6 @@
 package com.musicplayer.lytrix
 
+import com.musicplayer.lytrix.ui.display.applyRefreshRatePreference
 import com.musicplayer.lytrix.ui.getVideoPlayer
 import com.musicplayer.lytrix.ui.loadArchiveToonData
 import com.musicplayer.lytrix.ui.onAppForegrounded
@@ -469,6 +470,13 @@ class MainActivity : ComponentActivity() {
 
         }
 
+        // Apply Metrolist-style content locale (gl / hl) & display refresh rate preference
+        runCatching {
+            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.applyContentLocale(this)
+            val initRefreshMode = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(this).refreshRateMode
+            applyRefreshRatePreference(initRefreshMode)
+        }
+
         val cachedTheme = com.musicplayer.lytrix.db.ThemePreferencesManager.getCachedThemeMode(this)
         if (cachedTheme == "Light") {
             window.decorView.setBackgroundColor(android.graphics.Color.WHITE)
@@ -489,6 +497,18 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
 
             val activity = context as? android.app.Activity
+
+            // Reactively apply Metrolist-style Android refresh rate preference
+            val playbackLocaleCfg by com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+                .observe(context)
+                .collectAsState()
+            LaunchedEffect(playbackLocaleCfg.refreshRateMode, activity) {
+                if (activity != null) {
+                    runCatching {
+                        activity.applyRefreshRatePreference(playbackLocaleCfg.refreshRateMode)
+                    }
+                }
+            }
 
 
 
@@ -1503,6 +1523,8 @@ class MainActivity : ComponentActivity() {
                                         onNavigateToSwitchChannel = { navController.navigate("login_switch") },
                                         onNavigateToAiSettings = { navController.navigate("ai_settings") },
                                         onNavigateToPrivacySettings = { navController.navigate("privacy_settings") },
+                                        onNavigateToBlockedArtists = { navController.navigate("blocked_artists_settings") },
+                                        onNavigateToNotInterested = { navController.navigate("not_interested_settings") },
                                         onNavigateToSpotifyLogin = { navController.navigate("spotify_login") },
                                         onNavigateToArtworkSettings = { navController.navigate("artwork_settings") },
                                         onOpenSleepTimer = {
@@ -1560,10 +1582,20 @@ class MainActivity : ComponentActivity() {
                                             }
                                         },
 
-                                        onNavigateToNotInterested = { navController.navigate("not_interested_settings") }
+                                        onNavigateToNotInterested = { navController.navigate("not_interested_settings") },
+                                        onNavigateToBlockedArtists = { navController.navigate("blocked_artists_settings") }
 
                                     )
 
+                                }
+
+                                composable("blocked_artists_settings") {
+                                    com.musicplayer.lytrix.ui.screens.settings.BlockedArtistsSettingsScreen(
+                                        onNavigateBack = { navController.popBackStack() },
+                                        onNavigateToArtist = { target ->
+                                            navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(target)}")
+                                        },
+                                    )
                                 }
 
                                 composable("not_interested_settings") {
@@ -1668,6 +1700,10 @@ class MainActivity : ComponentActivity() {
                                         onNavigateToAiSettings = { navController.navigate("ai_settings") },
 
                                         onNavigateToPrivacySettings = { navController.navigate("privacy_settings") },
+
+                                        onNavigateToBlockedArtists = { navController.navigate("blocked_artists_settings") },
+
+                                        onNavigateToNotInterested = { navController.navigate("not_interested_settings") },
 
                                         onNavigateToSpotifyLogin = { navController.navigate("spotify_login") },
 
@@ -3269,8 +3305,14 @@ class MainActivity : ComponentActivity() {
 
 
 
+    override fun onStart() {
+        super.onStart()
+        com.musicplayer.lytrix.service.PlaybackService.onHostForegrounded()
+    }
+
     override fun onStop() {
         super.onStop()
+        com.musicplayer.lytrix.service.PlaybackService.onHostBackgrounded()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && isInPictureInPictureMode) {
             return
         }

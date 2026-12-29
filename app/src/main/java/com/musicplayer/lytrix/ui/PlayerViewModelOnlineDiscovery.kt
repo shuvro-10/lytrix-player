@@ -352,8 +352,18 @@ fun PlayerViewModel.loadArchiveToonData(chip: com.musicplayer.lytrix.innertube.p
                     } catch (_: Exception) {}
                 }
 
+                val filterCfg = appContext?.let {
+                    com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(it)
+                }
                 val filteredSections = finalSections.map { sec ->
-                    sec.copy(tracks = sec.tracks.filterNot { _notInterestedSongIds.value.contains(it.id) })
+                    sec.copy(tracks = sec.tracks.filterNot { track ->
+                        _notInterestedSongIds.value.contains(track.id) ||
+                            (filterCfg != null && com.musicplayer.lytrix.data.preferences.ContentFilterHelper.shouldHideTrack(
+                                artist = track.artist,
+                                explicit = track.explicit,
+                                config = filterCfg,
+                            ))
+                    })
                 }.filter { it.tracks.isNotEmpty() }.toMutableList()
                 if (chip == null) {
                     _exploreYtMusicSections.value = filteredSections
@@ -403,17 +413,32 @@ fun PlayerViewModel.loadArchiveToonData(chip: com.musicplayer.lytrix.innertube.p
                     }
 
                     if (moreStandard.isNotEmpty()) {
+                        val contFilterCfg = appContext?.let {
+                            com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(it)
+                        }
+                        val notInterested = _notInterestedSongIds.value
+                        val cleanedMore = moreStandard.mapNotNull { sec ->
+                            val cleanTracks = sec.tracks.filterNot { track ->
+                                notInterested.contains(track.id) ||
+                                    (contFilterCfg != null && com.musicplayer.lytrix.data.preferences.ContentFilterHelper.shouldHideTrack(
+                                        artist = track.artist,
+                                        explicit = track.explicit,
+                                        config = contFilterCfg,
+                                    ))
+                            }
+                            if (cleanTracks.isEmpty()) null else sec.copy(tracks = cleanTracks)
+                        }
                         if (chip == null) {
                             val current = _exploreYtMusicSections.value
                             val existingTitles = current.map { it.title.trim().lowercase() }.toSet()
-                            val deduped = moreStandard.filterNot { it.title.trim().lowercase() in existingTitles }
+                            val deduped = cleanedMore.filterNot { it.title.trim().lowercase() in existingTitles }
                             if (deduped.isNotEmpty()) {
                                 _exploreYtMusicSections.value = current + deduped
                             }
                         } else {
                             val current = _homeYtMusicSections.value
                             val existingTitles = current.map { it.title.trim().lowercase() }.toSet()
-                            val deduped = moreStandard.filterNot { it.title.trim().lowercase() in existingTitles }
+                            val deduped = cleanedMore.filterNot { it.title.trim().lowercase() in existingTitles }
                             if (deduped.isNotEmpty()) {
                                 _homeYtMusicSections.value = current + deduped
                             }
@@ -743,8 +768,25 @@ fun PlayerViewModel.loadNowPlayingRecommendations(song: Song, forceRefresh: Bool
             }
 
             val notInterested = _notInterestedSongIds.value
-            val finalMoreTracks = moreTracks.filterNot { notInterested.contains(it.id) }
-            val finalSimilarTracks = similarTracks.filterNot { notInterested.contains(it.id) }
+            val recFilterCfg = appContext?.let { com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(it) }
+            val finalMoreTracks = moreTracks.filterNot { track ->
+                notInterested.contains(track.id) ||
+                    (recFilterCfg != null && com.musicplayer.lytrix.data.preferences.ContentFilterHelper.shouldHideTrack(
+                        artist = track.artist,
+                        explicit = track.explicit,
+                        config = recFilterCfg,
+                        artistId = track.primaryArtistId,
+                    ))
+            }
+            val finalSimilarTracks = similarTracks.filterNot { track ->
+                notInterested.contains(track.id) ||
+                    (recFilterCfg != null && com.musicplayer.lytrix.data.preferences.ContentFilterHelper.shouldHideTrack(
+                        artist = track.artist,
+                        explicit = track.explicit,
+                        config = recFilterCfg,
+                        artistId = track.primaryArtistId,
+                    ))
+            }
             val data = PlayerViewModel.NowPlayingRelatedData(
                 artistName = targetArtistName,
                 artistThumbnail = finalArtistThumbnail,
@@ -792,7 +834,15 @@ internal suspend fun PlayerViewModel.buildSimilarSection(videoId: String, label:
         val relatedEndpoint = nextResult.relatedEndpoint ?: return null
         val related = com.musicplayer.lytrix.innertube.YouTube.related(relatedEndpoint).getOrNull() ?: return null
         val tracks = mutableListOf<PlayerViewModel.YtMusicTrack>()
-        tracks += related.songs.map { PlayerViewModel.YtMusicTrack(it.id, it.title, it.artists?.joinToString(", ") { a -> a.name } ?: "Unknown", it.thumbnail ?: "") }
+        tracks += related.songs.map {
+            PlayerViewModel.YtMusicTrack(
+                id = it.id,
+                title = it.title,
+                artist = it.artists?.joinToString(", ") { a -> a.name } ?: "Unknown",
+                thumbnailUrl = it.thumbnail ?: "",
+                explicit = it.explicit,
+            )
+        }
         tracks += related.artists.map { PlayerViewModel.YtMusicTrack(it.id, it.title, "Artist", it.thumbnail ?: "") }
         tracks += related.albums.map { PlayerViewModel.YtMusicTrack(it.browseId, it.title, "Album • " + (it.artists?.joinToString(", ") { a -> a.name } ?: ""), it.thumbnail ?: "") }
         tracks += related.playlists.map { PlayerViewModel.YtMusicTrack(it.id, it.title, "Playlist", it.thumbnail ?: "") }
@@ -823,7 +873,18 @@ internal fun PlayerViewModel.loadMultipleSimilarSections() {
 
             picks.forEach { (id, title) ->
                 buildSimilarSection(id, title)?.let { section ->
-                    _exploreYtMusicSections.value = _exploreYtMusicSections.value + section
+                    val simFilterCfg = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(context)
+                    val cleanTracks = section.tracks.filterNot { track ->
+                        _notInterestedSongIds.value.contains(track.id) ||
+                            com.musicplayer.lytrix.data.preferences.ContentFilterHelper.shouldHideTrack(
+                                artist = track.artist,
+                                explicit = track.explicit,
+                                config = simFilterCfg,
+                            )
+                    }
+                    if (cleanTracks.isNotEmpty()) {
+                        _exploreYtMusicSections.value = _exploreYtMusicSections.value + section.copy(tracks = cleanTracks)
+                    }
                 }
             }
 
@@ -991,10 +1052,18 @@ internal fun PlayerViewModel.loadExpandedExploreSections() {
         val currentSections = _exploreYtMusicSections.value
         val currentTitles = currentSections.map { it.title.trim().lowercase() }.toMutableSet()
         val notInterested = _notInterestedSongIds.value
+        val expFilterCfg = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(context)
         val filteredNewSections = newSections.mapNotNull { sec ->
             val titleKey = sec.title.trim().lowercase()
             if (!currentTitles.add(titleKey)) return@mapNotNull null
-            val cleanTracks = sec.tracks.distinctBy { it.id }.filterNot { notInterested.contains(it.id) }
+            val cleanTracks = sec.tracks.distinctBy { it.id }.filterNot { track ->
+                notInterested.contains(track.id) ||
+                    com.musicplayer.lytrix.data.preferences.ContentFilterHelper.shouldHideTrack(
+                        artist = track.artist,
+                        explicit = track.explicit,
+                        config = expFilterCfg,
+                    )
+            }
             if (cleanTracks.isEmpty()) null else sec.copy(tracks = cleanTracks)
         }
         if (filteredNewSections.isNotEmpty()) {
@@ -2030,15 +2099,27 @@ fun PlayerViewModel.startSongRadio(context: Context, song: com.musicplayer.lytri
                 playlistId = "RDAMVM$rawId"
             )
         ).getOrNull()
+        val radioFilterCfg = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(context)
         val mixTracks = nextResult?.items.orEmpty().map { item ->
+            val artistId = item.artists?.firstOrNull { !it.id.isNullOrBlank() }?.id
             PlayerViewModel.YtMusicTrack(
                 id = item.id,
                 title = item.title,
                 artist = item.artists?.joinToString(", ") { it.name } ?: "Unknown",
                 thumbnailUrl = item.thumbnail ?: song.imageUrl,
                 playCount = "",
-                itemType = "Song"
+                itemType = "Song",
+                explicit = item.explicit,
+                primaryArtistId = artistId,
             )
+        }.filterNot { track ->
+            _notInterestedSongIds.value.contains(track.id) ||
+                com.musicplayer.lytrix.data.preferences.ContentFilterHelper.shouldHideTrack(
+                    artist = track.artist,
+                    explicit = track.explicit,
+                    config = radioFilterCfg,
+                    artistId = track.primaryArtistId,
+                )
         }.distinctBy { it.id }
 
         withContext(Dispatchers.Main) {
@@ -2133,12 +2214,36 @@ fun PlayerViewModel.playNextYtPlaylist(context: Context, id: String, type: Strin
                 return@withContext
             }
             val currentList = _currentQueueList.value.toMutableList()
-            val insertAt = (controller.currentMediaItemIndex + 1).coerceIn(0, currentList.size)
-            val items = songs.map { s -> buildSongMediaItem(s) }
-            currentList.addAll(insertAt, songs)
-            _currentQueueList.value = currentList
-            controller.addMediaItems(insertAt, items)
-            Toast.makeText(context, "Added ${songs.size} tracks to Play Next!", Toast.LENGTH_SHORT).show()
+            val currentIndex = controller.currentMediaItemIndex
+            val preventDuplicates = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.isPreventDuplicates(context)
+            if (preventDuplicates) {
+                val plan = com.musicplayer.lytrix.data.preferences.QueueDeduplicationHelper.plan(
+                    existing = currentList,
+                    currentIndex = currentIndex,
+                    incoming = songs,
+                )
+                for (rmIdx in plan.indicesToRemove.asReversed()) {
+                    currentList.removeAt(rmIdx)
+                    if (rmIdx < controller.mediaItemCount) controller.removeMediaItem(rmIdx)
+                }
+                if (plan.filteredAdditions.isNotEmpty()) {
+                    val insertAt = (plan.adjustedCurrentIndex + 1).coerceIn(0, currentList.size)
+                    val items = plan.filteredAdditions.map { s -> buildSongMediaItem(s) }
+                    currentList.addAll(insertAt, plan.filteredAdditions)
+                    controller.addMediaItems(insertAt, items)
+                }
+                _currentQueueList.value = currentList
+                val added = plan.filteredAdditions.size
+                val msg = if (added > 0) "Added $added tracks to Play Next!" else "Already playing or in queue"
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            } else {
+                val insertAt = (currentIndex + 1).coerceIn(0, currentList.size)
+                val items = songs.map { s -> buildSongMediaItem(s) }
+                currentList.addAll(insertAt, songs)
+                _currentQueueList.value = currentList
+                controller.addMediaItems(insertAt, items)
+                Toast.makeText(context, "Added ${songs.size} tracks to Play Next!", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 }
@@ -2329,7 +2434,25 @@ fun PlayerViewModel.playNextOnline(context: Context, jioSong: com.musicplayer.ly
                 val mediaItem = buildSongMediaItem(appSong)
                 val currentList = _currentQueueList.value.toMutableList()
                 val currentIndex = controller.currentMediaItemIndex
-                if (currentIndex >= 0 && currentIndex < currentList.size) {
+                val preventDuplicates = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.isPreventDuplicates(context)
+                if (preventDuplicates) {
+                    val plan = com.musicplayer.lytrix.data.preferences.QueueDeduplicationHelper.plan(
+                        existing = currentList,
+                        currentIndex = currentIndex,
+                        incoming = listOf(appSong),
+                    )
+                    if (plan.filteredAdditions.isEmpty()) {
+                        Toast.makeText(context, "Track is already playing", Toast.LENGTH_SHORT).show()
+                        return@withContext
+                    }
+                    for (rmIdx in plan.indicesToRemove.asReversed()) {
+                        currentList.removeAt(rmIdx)
+                        if (rmIdx < controller.mediaItemCount) controller.removeMediaItem(rmIdx)
+                    }
+                    val insertAt = if (plan.adjustedCurrentIndex in currentList.indices) plan.adjustedCurrentIndex + 1 else currentList.size
+                    currentList.add(insertAt, appSong)
+                    controller.addMediaItem(insertAt, mediaItem)
+                } else if (currentIndex >= 0 && currentIndex < currentList.size) {
                     currentList.add(currentIndex + 1, appSong)
                     controller.addMediaItem(currentIndex + 1, mediaItem)
                 } else {
@@ -2394,18 +2517,45 @@ fun PlayerViewModel.enqueueOnlineSongs(
             withContext(Dispatchers.Main) {
                 val controller = mediaController ?: return@withContext
                 val currentList = _currentQueueList.value.toMutableList()
-                val mediaItems = validSongs.map { buildSongMediaItem(it) }
-                if (playNext) {
-                    val insertAt = (controller.currentMediaItemIndex + 1 + insertOffset).coerceIn(0, currentList.size)
-                    currentList.addAll(insertAt, validSongs)
-                    controller.addMediaItems(insertAt, mediaItems)
-                    insertOffset += validSongs.size
+                val preventDuplicates = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.isPreventDuplicates(context)
+                val itemsToAdd = if (preventDuplicates) {
+                    val plan = com.musicplayer.lytrix.data.preferences.QueueDeduplicationHelper.plan(
+                        existing = currentList,
+                        currentIndex = controller.currentMediaItemIndex,
+                        incoming = validSongs,
+                    )
+                    for (rmIdx in plan.indicesToRemove.asReversed()) {
+                        currentList.removeAt(rmIdx)
+                        if (rmIdx < controller.mediaItemCount) controller.removeMediaItem(rmIdx)
+                    }
+                    if (plan.filteredAdditions.isNotEmpty()) {
+                        val mediaItems = plan.filteredAdditions.map { buildSongMediaItem(it) }
+                        if (playNext) {
+                            val insertAt = (plan.adjustedCurrentIndex + 1 + insertOffset).coerceIn(0, currentList.size)
+                            currentList.addAll(insertAt, plan.filteredAdditions)
+                            controller.addMediaItems(insertAt, mediaItems)
+                            insertOffset += plan.filteredAdditions.size
+                        } else {
+                            currentList.addAll(plan.filteredAdditions)
+                            controller.addMediaItems(mediaItems)
+                        }
+                    }
+                    plan.filteredAdditions
                 } else {
-                    currentList.addAll(validSongs)
-                    controller.addMediaItems(mediaItems)
+                    val mediaItems = validSongs.map { buildSongMediaItem(it) }
+                    if (playNext) {
+                        val insertAt = (controller.currentMediaItemIndex + 1 + insertOffset).coerceIn(0, currentList.size)
+                        currentList.addAll(insertAt, validSongs)
+                        controller.addMediaItems(insertAt, mediaItems)
+                        insertOffset += validSongs.size
+                    } else {
+                        currentList.addAll(validSongs)
+                        controller.addMediaItems(mediaItems)
+                    }
+                    validSongs
                 }
                 _currentQueueList.value = currentList
-                addedCount += validSongs.size
+                addedCount += itemsToAdd.size
             }
         }
 

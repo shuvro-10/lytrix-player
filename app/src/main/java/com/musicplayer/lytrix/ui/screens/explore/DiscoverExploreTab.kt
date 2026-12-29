@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -133,6 +134,11 @@ fun DiscoverExploreTab(
     onOpenSpotifyCard: (SpotifyCatalogCard) -> Unit = {},
     onLongClickSpotifyCard: (SpotifyCatalogCard) -> Unit = {},
     onOpenSpotifySettings: () -> Unit = {},
+    ytExploreListState: LazyListState = rememberLazyListState(),
+    spotifyExploreListState: LazyListState = rememberLazyListState(),
+    saavnExploreListState: LazyListState = rememberLazyListState(),
+    showsExploreListState: LazyListState = rememberLazyListState(),
+    radioExploreListState: LazyListState = rememberLazyListState(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -193,6 +199,7 @@ fun DiscoverExploreTab(
                         }
                     } else {
                         LazyColumn(
+                            state = spotifyExploreListState,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .nestedScroll(nestedScrollConnection),
@@ -232,7 +239,6 @@ fun DiscoverExploreTab(
             }
             "YouTube Music" -> {
                 var isYtMusicRefreshing by remember { mutableStateOf(false) }
-                val ytExploreListState = rememberLazyListState()
                 val combinedMoodItems = remember(exploreMoodSections, explorePageMoods) {
                     (exploreMoodSections.flatMap { it.items }.ifEmpty { explorePageMoods })
                         .distinctBy { it.title.trim().lowercase() }
@@ -419,6 +425,29 @@ fun DiscoverExploreTab(
                 LaunchedEffect(saavnLanguageKey) {
                     onLoadSaavnLiveHome(saavnLanguageKey, false)
                 }
+                val saavnLanguageChipsRow: @Composable () -> Unit = {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(JioSaavnLiveRepository.LANGUAGE_CHIPS) { (key, label) ->
+                            val selected = saavnLanguageKey == key
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    if (saavnLanguageKey != key) {
+                                        JioSaavnLiveRepository.setSelectedLanguage(context, key)
+                                        onSaavnLanguageKeyChange(key)
+                                    }
+                                },
+                                label = { Text(label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                        }
+                    }
+                }
                 ExplorePullToRefresh(topContentPadding,
                     isRefreshing = isSaavnRefreshing,
                     onRefresh = onStartSaavnRefresh,
@@ -428,41 +457,20 @@ fun DiscoverExploreTab(
                     if (isSaavnLoading && liveSections.isEmpty()) {
                         Column(modifier = Modifier.fillMaxSize().padding(top = topContentPadding)) {
                             exploreChipsRow()
+                            saavnLanguageChipsRow()
                             LytrixHorizontalCardSectionShimmer()
                             LytrixHorizontalCardSectionShimmer()
                         }
                     } else {
                         LazyColumn(
+                            state = saavnExploreListState,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .nestedScroll(nestedScrollConnection),
                             contentPadding = PaddingValues(top = topContentPadding, bottom = bottomListPadding),
                         ) {
                             item { exploreChipsRow() }
-                            item {
-                                LazyRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    items(JioSaavnLiveRepository.LANGUAGE_CHIPS) { (key, label) ->
-                                        val selected = saavnLanguageKey == key
-                                        FilterChip(
-                                            selected = selected,
-                                            onClick = {
-                                                if (saavnLanguageKey != key) {
-                                                    onSaavnLanguageKeyChange(key)
-                                                    JioSaavnLiveRepository.setSelectedLanguage(context, key)
-                                                    onLoadSaavnLiveHome(key, false)
-                                                }
-                                            },
-                                            label = { Text(label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
-                                            shape = RoundedCornerShape(14.dp),
-                                        )
-                                    }
-                                }
-                            }
+                            item { saavnLanguageChipsRow() }
                             val ads = BannerCounter()
                             liveSections.forEach { section ->
                                 rowWithBanner(ads) {
@@ -512,6 +520,7 @@ fun DiscoverExploreTab(
                         }
                     } else {
                         LazyColumn(
+                            state = showsExploreListState,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .nestedScroll(nestedScrollConnection),
@@ -576,6 +585,7 @@ fun DiscoverExploreTab(
             "Radio" -> {
                 LytrixRadioTab(
                     playerViewModel = viewModel,
+                    listState = radioExploreListState,
                     onBgColor = onBgColor,
                     bottomListPadding = bottomListPadding,
                     topContentPadding = topContentPadding,

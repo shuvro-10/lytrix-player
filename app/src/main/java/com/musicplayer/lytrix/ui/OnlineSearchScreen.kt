@@ -500,6 +500,9 @@ fun SearchScreen(
                     val suggestions by viewModel.searchSuggestions.collectAsState()
                     val history by viewModel.searchHistory.collectAsState()
                     val searchHistoryClearedAt by viewModel.searchHistoryClearedAt.collectAsState()
+                    val hideRecentSearches by com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+                        .observe(context).collectAsState()
+                    val shouldShowRecentSearches = !hideRecentSearches.hideRecentSearches
                     val onlineHistoryDao = remember { com.musicplayer.lytrix.db.AppDatabase.getDatabase(context).onlineHistoryDao() }
                     val allOnlineHistory by onlineHistoryDao.getAllOnlineHistory().collectAsState(initial = emptyList())
                     val recentPlayedCards = remember(allOnlineHistory, searchHistoryClearedAt) {
@@ -542,11 +545,18 @@ fun SearchScreen(
                             },
                         )
                     }
+                    val recentListState = rememberLazyListState()
+                    LaunchedEffect(shouldShowRecentSearches, recentPlayedCards.isNotEmpty(), searchQuery.isBlank()) {
+                        if (shouldShowRecentSearches && searchQuery.isBlank() && recentPlayedCards.isNotEmpty() && recentListState.firstVisibleItemIndex <= 2) {
+                            recentListState.scrollToItem(0)
+                        }
+                    }
                     LazyColumn(
+                        state = recentListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(top = 6.dp, bottom = 120.dp),
                     ) {
-                        if (searchQuery.isBlank() && recentPlayedCards.isNotEmpty()) {
+                        if (shouldShowRecentSearches && searchQuery.isBlank() && recentPlayedCards.isNotEmpty()) {
                             item(key = "recent_played_header") {
                                 Row(
                                     modifier = Modifier
@@ -654,7 +664,7 @@ fun SearchScreen(
                                 }
                             }
                         }
-                        if (filteredHistory.isNotEmpty()) {
+                        if (shouldShowRecentSearches && filteredHistory.isNotEmpty()) {
                             item(key = "recent_searches_header") {
                                 Row(
                                     modifier = Modifier
@@ -819,7 +829,6 @@ fun SearchScreen(
                 }
                 "SEARCH_RESULTS" -> {
                     var localJioResults by remember { mutableStateOf<List<JioSaavnSong>>(emptyList()) }
-                    var localPodcastResults by remember { mutableStateOf<List<com.musicplayer.lytrix.PodcastEpisode>>(emptyList()) }
                     var spotifyCatalog by remember { mutableStateOf(com.musicplayer.lytrix.spotify.SpotifySearchCatalog()) }
                     val spotifyPrefs = remember { com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.getInstance(context) }
                     val isSpotifyConnected by spotifyPrefs.isLoggedIn.collectAsState(initial = false)
@@ -827,7 +836,21 @@ fun SearchScreen(
                     val isPlaybackPlaying by viewModel.isPlaying.collectAsState()
                     var isLocalSearching by remember { mutableStateOf(false) }
                     var lastCompletedLocalKey by remember { mutableStateOf("") }
-                    val innerTubeResults by viewModel.innerTubeSearchResults.collectAsState()
+                    val rawInnerTubeResults by viewModel.innerTubeSearchResults.collectAsState()
+                    val searchFilterCfg by com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
+                        .observe(context).collectAsState()
+                    val innerTubeResults = remember(rawInnerTubeResults, searchFilterCfg) {
+                        rawInnerTubeResults.mapNotNull { sec ->
+                            val clean = sec.tracks.filterNot { track ->
+                                com.musicplayer.lytrix.data.preferences.ContentFilterHelper.shouldHideTrack(
+                                    artist = track.artist,
+                                    explicit = track.explicit,
+                                    config = searchFilterCfg,
+                                )
+                            }
+                            if (clean.isEmpty()) null else sec.copy(tracks = clean)
+                        }
+                    }
                     val isSearchingInnerTube by viewModel.isSearchingInnerTube.collectAsState()
                     val lastCompletedYtKey by viewModel.lastCompletedInnerTubeSearchKey.collectAsState()
                     var previousYtQuery by remember { mutableStateOf("") }
@@ -861,7 +884,7 @@ fun SearchScreen(
                         }
                     }
                     if (globalSearchSource == "YouTube Music") {
-                        val searchChips = listOf("All", "Tracks", "Videos", "Albums", "Artists", "Featured Playlists", "Community playlists", "Episodes", "Profiles")
+                        val searchChips = listOf("All", "Tracks", "Videos", "Albums", "Artists", "Featured Playlists", "Community playlists", "Profiles")
                         val isLoadingMoreYt by viewModel.isLoadingMoreInnerTubeSearch.collectAsState()
                         val ytResultsListState = rememberLazyListState()
                         LaunchedEffect(ytResultsListState, searchFilterContext) {
@@ -1033,7 +1056,7 @@ fun SearchScreen(
                                                         related.firstOrNull { it.id == rel.id }?.let { track ->
                                                             val k = classifyYtTrack(track)
                                                             if (k == YtTrackKind.ALBUM || k == YtTrackKind.PLAYLIST || k == YtTrackKind.PODCAST) onPlaylistMoreClick(track)
-                                                            else onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = ""))
+                                                            else onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = "", artistId = track.primaryArtistId))
                                                         }
                                                     },
                                                     onPrimaryClick = {
@@ -1048,7 +1071,7 @@ fun SearchScreen(
                                                     onMoreClick = if (!heroIsArtist) {
                                                         {
                                                             if (heroIsContainer) onPlaylistMoreClick(hero)
-                                                            else onSongMoreClick(JioSaavnSong(id = hero.id, name = hero.title, artist = hero.artist, imageUrl = hero.thumbnailUrl.orEmpty(), downloadUrl = ""))
+                                                            else onSongMoreClick(JioSaavnSong(id = hero.id, name = hero.title, artist = hero.artist, imageUrl = hero.thumbnailUrl.orEmpty(), downloadUrl = "", artistId = hero.primaryArtistId))
                                                         }
                                                     } else null,
                                                 )
@@ -1059,13 +1082,23 @@ fun SearchScreen(
                                                     val kind = classifyYtTrack(track)
                                                     val isArtist = kind == YtTrackKind.ARTIST_OR_PROFILE
                                                     val isContainer = kind == YtTrackKind.ALBUM || kind == YtTrackKind.PLAYLIST || kind == YtTrackKind.PODCAST
+                                                    // Fix Bengali/localized play-count subtitles under an Artist hero card:
+                                                    // e.g. "306 কো বার চালানো হয়েছে" -> inherit hero artist name & UC ID!
+                                                    val trackArtistCleaned = cleanArtistDisplayName(track.artist)
+                                                    val looksLikeLocalizedPlayCount = track.primaryArtistId == null &&
+                                                        track.artist.trim().firstOrNull()?.isDigit() == true
+                                                    val resolvedArtist = if (heroIsArtist && (trackArtistCleaned.isBlank() || looksLikeLocalizedPlayCount)) hero.title else track.artist
+                                                    val resolvedArtistId = track.primaryArtistId ?: if (heroIsArtist) hero.id else null
+                                                    val fixedTrack = if (resolvedArtist != track.artist || resolvedArtistId != track.primaryArtistId) {
+                                                        track.copy(artist = resolvedArtist, primaryArtistId = resolvedArtistId)
+                                                    } else track
                                                     com.musicplayer.lytrix.ui.screens.search.MetroSearchListItemRow(
-                                                        item = toSearchRowData(track),
-                                                        onClick = { handleSearchYtTrackClick(track, allSearchQueue, viewModel, context, onNavigateToArtist) },
+                                                        item = toSearchRowData(fixedTrack),
+                                                        onClick = { handleSearchYtTrackClick(fixedTrack, allSearchQueue, viewModel, context, onNavigateToArtist) },
                                                         onMoreClick = if (!isArtist) {
                                                             {
-                                                                if (isContainer) onPlaylistMoreClick(track)
-                                                                else onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = ""))
+                                                                if (isContainer) onPlaylistMoreClick(fixedTrack)
+                                                                else onSongMoreClick(JioSaavnSong(id = fixedTrack.id, name = fixedTrack.title, artist = resolvedArtist, imageUrl = fixedTrack.thumbnailUrl.orEmpty(), downloadUrl = "", artistId = resolvedArtistId))
                                                             }
                                                         } else null,
                                                     )
@@ -1091,7 +1124,7 @@ fun SearchScreen(
                                                         handleSearchYtTrackClick(track, allSearchQueue, viewModel, context, onNavigateToArtist)
                                                     },
                                                     onTrackLongClick = { track ->
-                                                        onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = ""))
+                                                        onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = "", artistId = track.primaryArtistId))
                                                     },
                                                 )
                                             }
@@ -1123,7 +1156,7 @@ fun SearchScreen(
                                                                 else {
                                                                     val isEp = kind == YtTrackKind.EPISODE || section.title.equals("Episodes", ignoreCase = true)
                                                                     val albumTag = if (isEp) "Podcast" else null
-                                                                    onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = "", albumName = albumTag))
+                                                                    onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = "", albumName = albumTag, artistId = track.primaryArtistId))
                                                                 }
                                                             }
                                                         } else null,
@@ -1150,7 +1183,7 @@ fun SearchScreen(
                                                     else {
                                                         val isEp = kind == YtTrackKind.EPISODE || searchFilterContext == "Episodes"
                                                         val albumTag = if (isEp) "Podcast" else null
-                                                        onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = "", albumName = albumTag))
+                                                        onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl.orEmpty(), downloadUrl = "", albumName = albumTag, artistId = track.primaryArtistId))
                                                     }
                                                 }
                                             } else null,
@@ -1258,41 +1291,6 @@ fun SearchScreen(
                                                 )
                                             }
                                         }
-                                    }
-                                } else {
-                                    itemsWithBanner(localPodcastResults, "search") { ep ->
-                                        val isAbSearch = globalSearchSource == "Audiobooks"
-                                        val epId = ep.id.orEmpty()
-                                        var isEpLiked by remember(epId, isAbSearch) {
-                                            mutableStateOf(
-                                                if (epId.isBlank()) false
-                                                else {
-                                                    val pName = if (isAbSearch) "online_liked_audiobooks" else "online_liked_podcasts"
-                                                    context.getSharedPreferences(pName, Context.MODE_PRIVATE)
-                                                        .getStringSet("liked_ids", emptySet())?.contains(epId) == true
-                                                }
-                                            )
-                                        }
-                                        PodcastEpisodeItem(
-                                            episode = ep,
-                                            isLiked = isEpLiked,
-                                            isDownloadedView = false,
-                                            onBgColor = onBgColor,
-                                            cardBgColor = cardBgColor,
-                                            onClick = {
-                                                if (isAbSearch) viewModel.playAudiobookWithAd(context, ep, localPodcastResults)
-                                                else viewModel.playPodcastWithAd(context, ep, localPodcastResults)
-                                            },
-                                            onLikeClick = {
-                                                if (isAbSearch) toggleAudiobookFavorite(context, ep)
-                                                else togglePodcastFavorite(context, ep)
-                                                isEpLiked = !isEpLiked
-                                            },
-                                            onDownloadClick = {
-                                                if (isAbSearch) downloadAudiobookSecurely(context, ep)
-                                                else downloadPodcastSecurely(context, ep)
-                                            }
-                                        )
                                     }
                                 }
                             }
@@ -1587,7 +1585,7 @@ private fun SearchHorizontalSection(
                                 onPlaylistMoreClick(track)
                             } else if (!isArtist) {
                                 val albumTag = if (kind == YtTrackKind.EPISODE) "Podcast" else null
-                                onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl ?: "", downloadUrl = "", albumName = albumTag))
+                                onSongMoreClick(JioSaavnSong(id = track.id, name = track.title, artist = track.artist, imageUrl = track.thumbnailUrl ?: "", downloadUrl = "", albumName = albumTag, artistId = track.primaryArtistId))
                             }
                         }
                     )) {

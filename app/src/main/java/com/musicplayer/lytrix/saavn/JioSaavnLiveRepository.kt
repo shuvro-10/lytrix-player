@@ -411,12 +411,10 @@ object JioSaavnLiveRepository {
     // -------------------------------------------------------------------------
 
     private suspend fun fetchHomeFallbackFromWorker(languageKey: String): SaavnHomeData = coroutineScope {
-        val langLabel = when (languageKey.lowercase()) {
-            "bengali" -> "Bengali"
-            "english" -> "English"
-            "punjabi" -> "Punjabi"
-            else -> "Hindi"
-        }
+        val langLabel = LANGUAGE_CHIPS
+            .firstOrNull { it.first.equals(languageKey, ignoreCase = true) && it.first != "all" }
+            ?.second
+            ?: "Hindi"
         val dTrending = async { fetchWorkerSongs("Trending $langLabel", 18) }
         val dNew = async { fetchWorkerSongs("New $langLabel Songs", 18) }
         val dPlaylists = async { fetchWorkerPlaylists("Top $langLabel", 12) }

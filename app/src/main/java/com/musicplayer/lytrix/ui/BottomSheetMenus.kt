@@ -728,6 +728,34 @@ fun OnlineSongMenu(
                                 onDismiss()
                             }
                         }
+                        val blockArtistCandidate = song?.artist
+                            ?.let { com.musicplayer.lytrix.utils.ArtistSeparatorManager.splitArtists(context, it).firstOrNull() }
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) && !it.equals("Unknown Artist", ignoreCase = true) }
+                        if (blockArtistCandidate != null) {
+                            val blockedCfg = com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.read(context)
+                            val blockArtistId = song?.channelId?.takeIf { it.startsWith("UC") }
+                            val alreadyBlocked = com.musicplayer.lytrix.data.preferences.ContentFilterHelper.isArtistBlocked(
+                                artistText = blockArtistCandidate,
+                                blockedArtists = blockedCfg.blockedArtists,
+                                artistId = blockArtistId,
+                                blockedEntries = blockedCfg.blockedArtistEntries,
+                            )
+                            MeldMenuItem(
+                                icon = TablerIcons.EyeOff,
+                                title = if (alreadyBlocked) "Unblock artist" else "Block artist",
+                                subtitle = if (alreadyBlocked) "Show $blockArtistCandidate again" else "Hide $blockArtistCandidate from Home & Search"
+                            ) {
+                                if (alreadyBlocked) {
+                                    com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.removeBlockedArtist(context, blockArtistCandidate, id = blockArtistId)
+                                    android.widget.Toast.makeText(context, "Unblocked \"$blockArtistCandidate\"", android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences.addBlockedArtist(context, blockArtistCandidate, id = blockArtistId)
+                                    android.widget.Toast.makeText(context, "Blocked \"$blockArtistCandidate\"", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                                onDismiss()
+                            }
+                        }
                     }
                 }
             }

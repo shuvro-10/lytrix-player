@@ -4,8 +4,18 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.database.ContentObserver
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
+import com.musicplayer.lytrix.data.preferences.PauseOnMuteController
+import com.musicplayer.lytrix.data.preferences.PlaybackAndLocalePreferences
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -384,6 +394,18 @@ class PlaybackService : MediaLibraryService() {
         }
 
         fun isCurrentlyPlaying(): Boolean = activeInstance?.mainPlayer?.isPlaying == true
+
+        @Volatile
+        private var isHostForegrounded: Boolean = false
+
+        fun onHostForegrounded() {
+            isHostForegrounded = true
+            activeInstance?.retryPendingBluetoothResume()
+        }
+
+        fun onHostBackgrounded() {
+            isHostForegrounded = false
+        }
 
         @Volatile
         var sleepTimerGain: Float = 1f
@@ -1278,8 +1300,167 @@ class PlaybackService : MediaLibraryService() {
             )
         androidx.media3.exoplayer.source.DefaultMediaSourceFactory(conditionalCacheFactory)
     }
+    private val pauseOnMuteController = PauseOnMuteController()
+    private val connectedBtOutputIds = mutableSetOf<Int>()
+    private var pendingBtResumeOutputIds: Set<Int>? = null
+    private var pendingBtResumeMediaId: String? = null
+    private var audioManagerRef: AudioManager? = null
+    private var volumeObserver: ContentObserver? = null
+    private var btAudioDeviceCallback: AudioDeviceCallback? = null
+    private var consecutiveAutoSkips = 0
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    private fun clearPendingBluetoothResume() {
+        pendingBtResumeOutputIds = null
+        pendingBtResumeMediaId = null
+    }
+
+    private fun canResumeOnBluetoothConnect(player: Player): Boolean =
+        prefs.getBoolean(PlaybackAndLocalePreferences.KEY_RESUME_ON_BT_CONNECT, false) &&
+            player.playbackState == Player.STATE_READY &&
+            !player.playWhenReady &&
+            player.currentMediaItem != null &&
+            !isCurrentlyPlaying()
+
+    private fun attemptBluetoothResume(newOutputIds: Set<Int>) {
+        val player = mainPlayer ?: return
+        if (!canResumeOnBluetoothConnect(player)) return
+
+        // Android 15+ (API 35) only grants audio focus to a foreground service or top app;
+        // defer cleanly until host returns to foreground instead of failing silently.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && !isHostForegrounded && !isServiceExplicitlyStarted) {
+            val merged = (pendingBtResumeOutputIds.orEmpty() + newOutputIds)
+                .filterTo(mutableSetOf()) { it in connectedBtOutputIds }
+            if (merged.isNotEmpty()) {
+                pendingBtResumeOutputIds = merged
+                pendingBtResumeMediaId = player.currentMediaItem?.mediaId
+            }
+            return
+        }
+
+        clearPendingBluetoothResume()
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && isHostForegrounded && !isServiceExplicitlyStarted) {
+                startForegroundService(Intent(this, PlaybackService::class.java))
+                isServiceExplicitlyStarted = true
+            } else {
+                ensureExplicitlyStarted()
+            }
+            player.play()
+        }.onFailure {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                pendingBtResumeOutputIds = newOutputIds.filterTo(mutableSetOf()) { it in connectedBtOutputIds }
+                pendingBtResumeMediaId = player.currentMediaItem?.mediaId
+            }
+        }
+    }
+
+    private fun retryPendingBluetoothResume() {
+        val pendingIds = pendingBtResumeOutputIds ?: return
+        val expectedMediaId = pendingBtResumeMediaId
+        mainHandler.post {
+            val player = mainPlayer ?: return@post
+            val stillConnected = pendingIds.any { it in connectedBtOutputIds }
+            val sameMedia = expectedMediaId == null || player.currentMediaItem?.mediaId == expectedMediaId
+            if (!stillConnected || !sameMedia || !canResumeOnBluetoothConnect(player)) {
+                clearPendingBluetoothResume()
+                return@post
+            }
+            attemptBluetoothResume(pendingIds)
+        }
+    }
+
+    private fun isBluetoothOutputDevice(device: AudioDeviceInfo): Boolean =
+        device.isSink && (
+            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && device.type == AudioDeviceInfo.TYPE_HEARING_AID) ||
+                (
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET || device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+                    ) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && device.type == AudioDeviceInfo.TYPE_BLE_BROADCAST)
+            )
+
+    private fun handleDeviceVolumeChanged() {
+        val am = audioManagerRef ?: return
+        val muted = am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 ||
+            am.isStreamMute(AudioManager.STREAM_MUSIC)
+        val player = mainPlayer
+        val activeVp = if (is1to1VideoAudioActive) activeVideoPlayerRef else null
+        val isLocalPlaying = (activeVp?.isPlaying == true) ||
+            (player != null && (player.isPlaying || (player.playWhenReady && player.playbackState != Player.STATE_IDLE && player.playbackState != Player.STATE_ENDED)))
+        pauseOnMuteController.onVolumeChanged(
+            muted = muted,
+            enabled = prefs.getBoolean(PlaybackAndLocalePreferences.KEY_PAUSE_ON_MUTE, false),
+            playing = isLocalPlaying,
+            pause = {
+                activeVp?.pause()
+                player?.pause()
+            },
+            resume = {
+                val p = mainPlayer ?: return@onVolumeChanged
+                if (activeVp != null) {
+                    activeVp.play()
+                } else if (p.currentMediaItem != null) {
+                    p.play()
+                }
+            },
+        )
+    }
+
+    private fun registerDeviceMonitors() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        audioManagerRef = am
+        val initiallyMuted = am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 ||
+            am.isStreamMute(AudioManager.STREAM_MUSIC)
+        pauseOnMuteController.reset(initiallyMuted)
+
+        val observer = object : ContentObserver(mainHandler) {
+            override fun onChange(selfChange: Boolean) {
+                handleDeviceVolumeChanged()
+            }
+        }
+        volumeObserver = observer
+        runCatching {
+            contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
+        }
+
+        // Pre-populate currently connected outputs so already-attached headphones never auto-resume at startup
+        runCatching {
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .filter(::isBluetoothOutputDevice)
+                .forEach { connectedBtOutputIds.add(it.id) }
+        }
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                val addedBtIds = addedDevices
+                    .filter { device -> isBluetoothOutputDevice(device) && connectedBtOutputIds.add(device.id) }
+                    .mapTo(mutableSetOf()) { it.id }
+                if (addedBtIds.isEmpty()) return
+                attemptBluetoothResume(addedBtIds)
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                removedDevices.forEach { connectedBtOutputIds.remove(it.id) }
+                if (pendingBtResumeOutputIds?.none { it in connectedBtOutputIds } == true) {
+                    clearPendingBluetoothResume()
+                }
+            }
+        }
+        btAudioDeviceCallback = callback
+        runCatching {
+            am.registerAudioDeviceCallback(callback, mainHandler)
+        }
+    }
+
     private val prefsListener =
         SharedPreferences.OnSharedPreferenceChangeListener { sharedPreferences, key ->
+            if (key == PlaybackAndLocalePreferences.KEY_PAUSE_ON_MUTE) {
+                val am = audioManagerRef
+                val muted = am != null && (am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 || am.isStreamMute(AudioManager.STREAM_MUSIC))
+                pauseOnMuteController.reset(muted)
+            }
             if (key == "play_together") {
                 val playTogether = sharedPreferences.getBoolean("play_together", false)
                 mainPlayer?.setAudioAttributes(audioAttributes, !playTogether)
@@ -1632,6 +1813,18 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
+        override fun getSeekBackIncrement(): Long =
+            prefs.getInt(
+                PlaybackAndLocalePreferences.KEY_SEEK_DURATION_SECONDS,
+                PlaybackAndLocalePreferences.DEFAULT_SEEK_DURATION_SECONDS,
+            ).coerceIn(5, 30) * 1000L
+
+        override fun getSeekForwardIncrement(): Long =
+            prefs.getInt(
+                PlaybackAndLocalePreferences.KEY_SEEK_DURATION_SECONDS,
+                PlaybackAndLocalePreferences.DEFAULT_SEEK_DURATION_SECONDS,
+            ).coerceIn(5, 30) * 1000L
+
         override fun seekBack() {
             val vp = activeVp()
             if (vp != null) {
@@ -1744,6 +1937,11 @@ class PlaybackService : MediaLibraryService() {
         LytrixEqualizerService.addAudioProcessor(mainEqProcessor)
         LytrixEqualizerService.addAudioProcessor(videoEqProcessor)
 
+        val initialSeekMs = prefs.getInt(
+            PlaybackAndLocalePreferences.KEY_SEEK_DURATION_SECONDS,
+            PlaybackAndLocalePreferences.DEFAULT_SEEK_DURATION_SECONDS,
+        ).coerceIn(5, 30) * 1000L
+
         val exoPlayer = ExoPlayer.Builder(this)
             .setTrackSelector(createAudioOnlyTrackSelector())
             .setMediaSourceFactory(mediaSourceFactory) // 🔥 মেইন প্লেয়ারে ব্রাউজার সোর্স এড করা হলো!
@@ -1755,13 +1953,23 @@ class PlaybackService : MediaLibraryService() {
                 )
             )
             .setAudioAttributes(audioAttributes, !playTogether)
+            .setSeekBackIncrementMs(initialSeekMs)
+            .setSeekForwardIncrementMs(initialSeekMs)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
             .build()
 
+        registerDeviceMonitors()
+
         exoPlayer.skipSilenceEnabled = prefs.getBoolean("skip_silence", false)
         mainSilenceProcessor.instantModeEnabled =
             exoPlayer.skipSilenceEnabled && prefs.getBoolean("skip_silence_instant", false)
+
+        // Restore shuffle & repeat state when Remember Shuffle & Repeat is enabled
+        if (prefs.getBoolean(PlaybackAndLocalePreferences.KEY_REMEMBER_SHUFFLE_REPEAT, true)) {
+            exoPlayer.shuffleModeEnabled = PlaybackAndLocalePreferences.getSavedShuffleMode(this)
+            exoPlayer.repeatMode = PlaybackAndLocalePreferences.getSavedRepeatMode(this)
+        }
 
         if (gapless) {
             exoPlayer.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
@@ -1944,6 +2152,25 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
                 if (!willAutoRetry) {
+                    val autoSkip = prefs.getBoolean(PlaybackAndLocalePreferences.KEY_AUTO_SKIP_ON_ERROR, false)
+                    val player = mainPlayer
+                    if (autoSkip && player != null && player.hasNextMediaItem() && consecutiveAutoSkips < 3) {
+                        consecutiveAutoSkips++
+                        android.util.Log.d(
+                            "PlaybackService",
+                            "Auto-skipping broken track (#$consecutiveAutoSkips): ${itemTitle.orEmpty()}",
+                        )
+                        mainHandler.post {
+                            runCatching {
+                                if (player.hasNextMediaItem()) {
+                                    player.seekToNextMediaItem()
+                                    player.prepare()
+                                    player.play()
+                                }
+                            }
+                        }
+                        return
+                    }
                     emitPlaybackError(
                         com.musicplayer.lytrix.ui.player.PlaybackErrorEvent.fromException(
                             title = itemTitle,
@@ -1961,6 +2188,9 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    consecutiveAutoSkips = 0
+                    clearPendingBluetoothResume()
+                    pauseOnMuteController.cancelResume()
                     ensureExplicitlyStarted()
                     clearPlaybackError()
                     overlapPlayer?.play()
@@ -1980,6 +2210,8 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                clearPendingBluetoothResume()
+                pauseOnMuteController.cancelResume()
                 lastReportedPlaybackMediaKey = null
                 clearPendingRecovery(resetRetryKey = mediaItem?.mediaId)
                 val triggeredByCrossfade = crossfadeTriggeringSeek
@@ -2055,11 +2287,17 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                if (prefs.getBoolean(PlaybackAndLocalePreferences.KEY_REMEMBER_SHUFFLE_REPEAT, true)) {
+                    PlaybackAndLocalePreferences.setSavedShuffleMode(this@PlaybackService, shuffleModeEnabled)
+                }
                 scheduleNextTrackPreload()
                 refreshNotificationButtons()
             }
 
             override fun onRepeatModeChanged(repeatMode: Int) {
+                if (prefs.getBoolean(PlaybackAndLocalePreferences.KEY_REMEMBER_SHUFFLE_REPEAT, true)) {
+                    PlaybackAndLocalePreferences.setSavedRepeatMode(this@PlaybackService, repeatMode)
+                }
                 scheduleNextTrackPreload()
                 refreshNotificationButtons()
             }
@@ -2710,6 +2948,13 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
+        volumeObserver?.let { obs -> runCatching { contentResolver.unregisterContentObserver(obs) } }
+        volumeObserver = null
+        btAudioDeviceCallback?.let { cb -> runCatching { audioManagerRef?.unregisterAudioDeviceCallback(cb) } }
+        btAudioDeviceCallback = null
+        clearPendingBluetoothResume()
+        connectedBtOutputIds.clear()
+        audioManagerRef = null
         runCatching {
             if (playbackWakeLock?.isHeld == true) playbackWakeLock?.release()
         }
