@@ -1,637 +1,1022 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+
 package com.musicplayer.lytrix.ui.screens.videos
 
-import com.musicplayer.lytrix.ui.PlayerViewModel
-import com.musicplayer.lytrix.ui.VideosViewModel
-
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.IntentSenderRequest
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.shape.*
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import coil.request.videoFrameMillis
-import coil.request.CachePolicy
+import com.musicplayer.lytrix.db.AppDatabase
+import com.musicplayer.lytrix.db.VideoHistoryEntity
+import com.musicplayer.lytrix.feature.video.VideoLayoutMode
+import com.musicplayer.lytrix.feature.video.VideoPreferences
+import com.musicplayer.lytrix.feature.video.VideoSortField
+import com.musicplayer.lytrix.feature.video.VideoViewMode
+import com.musicplayer.lytrix.model.Song
 import com.musicplayer.lytrix.model.Video
+import com.musicplayer.lytrix.ui.PlayerViewModel
+import com.musicplayer.lytrix.ui.PremiumFastScroller
+import com.musicplayer.lytrix.ui.VideosViewModel
+import com.musicplayer.lytrix.ui.theme.LocalAccentColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+/**
+ * Redesigned Next Player-inspired Material 3 Videos library screen.
+ * Supports Folders / All Videos views, List / Grid layouts, numeric sorting,
+ * resume progress bars, multi-select actions, and clean video info/actions sheets.
+ */
 @Composable
 fun VideosScreen(
-    videosViewModel: com.musicplayer.lytrix.ui.VideosViewModel = viewModel(),
-    playerViewModel: com.musicplayer.lytrix.ui.PlayerViewModel,
+    videosViewModel: VideosViewModel = viewModel(),
+    playerViewModel: PlayerViewModel,
     searchQuery: String = "",
-    sortOption: com.musicplayer.lytrix.ui.PlayerViewModel.SortOption = com.musicplayer.lytrix.ui.PlayerViewModel.SortOption.NEWEST,
+    sortOption: PlayerViewModel.SortOption = PlayerViewModel.SortOption.NEWEST,
     onNavigateToSettings: () -> Unit,
-    onPlayVideo: (com.musicplayer.lytrix.model.Video) -> Unit = {},
+    onPlayVideo: (Video) -> Unit = {},
     currentTheme: String = "Solid Default",
-    themeFont: androidx.compose.ui.text.font.FontFamily = androidx.compose.ui.text.font.FontFamily.Default
+    themeFont: FontFamily = FontFamily.Default,
 ) {
     val context = LocalContext.current
-    val allVideos by videosViewModel.videosList.collectAsState()
-    val hiddenIds by playerViewModel.hiddenSongIds.collectAsState()
-
-    val videos = remember(allVideos, searchQuery, sortOption) {
-        val filtered = if (searchQuery.isBlank()) allVideos else {
-            allVideos.filter { it.title.contains(searchQuery, ignoreCase = true) }
-        }
-        when (sortOption) {
-            com.musicplayer.lytrix.ui.PlayerViewModel.SortOption.NEWEST -> filtered.sortedByDescending { it.dateModified }
-            com.musicplayer.lytrix.ui.PlayerViewModel.SortOption.A_TO_Z -> filtered.sortedBy { it.title }
-            com.musicplayer.lytrix.ui.PlayerViewModel.SortOption.LONGEST_DURATION -> filtered.sortedByDescending { it.durationText }
-            else -> filtered
-        }
-    }
-
-    val accentColor = com.musicplayer.lytrix.ui.theme.LocalAccentColor.current
-    val gridViewSize = com.musicplayer.lytrix.ui.theme.LocalGridViewSize.current
-
-    var selectedVideos by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    val isSelectionMode = selectedVideos.isNotEmpty()
-
-    var showRenameDialogFor by remember { mutableStateOf<Video?>(null) }
-    var renameText by remember { mutableStateOf("") }
-    var showTrashConfirmForVideos by remember { mutableStateOf(false) }
-
     val scope = rememberCoroutineScope()
+    val accentColor = LocalAccentColor.current
+
+    val allVideos by videosViewModel.videosList.collectAsState()
+    val isLoading by videosViewModel.isLoading.collectAsState()
+    val hasLoadedOnce by videosViewModel.hasLoadedOnce.collectAsState()
+    val hiddenIds by playerViewModel.hiddenSongIds.collectAsState()
+    val videoCfg by VideoPreferences.observe(context).collectAsState()
+
+    var activeFolderPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedVideoIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val isSelectionMode = selectedVideoIds.isNotEmpty()
+
+    var actionSheetVideo by remember { mutableStateOf<Video?>(null) }
+    var detailsDialogVideo by remember { mutableStateOf<Video?>(null) }
+    var showSortSheet by remember { mutableStateOf(false) }
+    var renameDialogVideo by remember { mutableStateOf<Video?>(null) }
+    var renameText by remember { mutableStateOf("") }
     var pendingRenameVideo by remember { mutableStateOf<Video?>(null) }
     var pendingRenameName by remember { mutableStateOf("") }
+    var showTrashConfirm by remember { mutableStateOf(false) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
 
-    val renameLauncher = rememberLauncherForActivityResult(contract = ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            pendingRenameVideo?.let { video -> scope.launch { videosViewModel.renameVideo(context, video, pendingRenameName) } }
+    val db = remember { AppDatabase.getDatabase(context) }
+    val appPrefs = remember { context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE) }
+    var showVideoHistoryPref by remember { mutableStateOf(appPrefs.getBoolean("show_video_history", true)) }
+    var videoHistory by remember { mutableStateOf<List<VideoHistoryEntity>>(emptyList()) }
+
+    val renameLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            pendingRenameVideo?.let { video ->
+                scope.launch {
+                    videosViewModel.renameVideo(context, video, pendingRenameName)
+                }
+            }
         }
     }
 
-    val db = remember { com.musicplayer.lytrix.db.AppDatabase.getDatabase(context) }
-    val prefs = remember { context.getSharedPreferences("app_preferences", android.content.Context.MODE_PRIVATE) }
-
-    var showVideoHistoryPref by remember { mutableStateOf(prefs.getBoolean("show_video_history", true)) }
-    var videoHistory by remember { mutableStateOf<List<com.musicplayer.lytrix.db.VideoHistoryEntity>>(emptyList()) }
-    var showClearHistoryDialog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(hiddenIds, allVideos) {
-        kotlinx.coroutines.withContext(Dispatchers.IO) {
-            val showPref = prefs.getBoolean("show_video_history", true)
+    // Load MediaStore videos cleanly once (and only re-query when hiddenIds changes — NO infinite loop!)
+    LaunchedEffect(hiddenIds) {
+        videosViewModel.loadVideos(context, hiddenIds)
+        withContext(Dispatchers.IO) {
+            val showPref = appPrefs.getBoolean("show_video_history", true)
             val history = if (showPref) db.videoHistoryDao().getRecentVideos() else emptyList()
-            kotlinx.coroutines.withContext(Dispatchers.Main) {
+            withContext(Dispatchers.Main) {
                 showVideoHistoryPref = showPref
                 videoHistory = history
             }
         }
-        videosViewModel.loadVideos(context, hiddenIds)
+    }
+
+    BackHandler(enabled = isSelectionMode || activeFolderPath != null) {
+        when {
+            isSelectionMode -> selectedVideoIds = emptySet()
+            activeFolderPath != null -> activeFolderPath = null
+        }
+    }
+
+    val filteredSortedAll = remember(allVideos, searchQuery, videoCfg.sortField, videoCfg.sortAscending) {
+        VideosViewModel.filterAndSort(allVideos, searchQuery, videoCfg.sortField, videoCfg.sortAscending)
+    }
+
+    val folders = remember(filteredSortedAll, videoCfg.sortField, videoCfg.sortAscending) {
+        VideosViewModel.groupIntoFolders(filteredSortedAll, videoCfg.sortField, videoCfg.sortAscending)
+    }
+
+    val activeFolder = remember(folders, activeFolderPath) {
+        activeFolderPath?.let { path -> folders.firstOrNull { it.folderPath == path } }
+    }
+
+    // If active folder became empty after delete/search filter, fall back to folder root cleanly
+    LaunchedEffect(activeFolderPath, activeFolder, hasLoadedOnce) {
+        if (activeFolderPath != null && activeFolder == null && hasLoadedOnce && searchQuery.isBlank()) {
+            activeFolderPath = null
+        }
+    }
+
+    val visibleVideos = remember(activeFolder, filteredSortedAll, videoCfg.viewMode, searchQuery) {
+        when {
+            activeFolder != null -> activeFolder.videos
+            videoCfg.viewMode == VideoViewMode.ALL_VIDEOS || searchQuery.isNotBlank() -> filteredSortedAll
+            else -> emptyList()
+        }
+    }
+
+    val showFoldersGrid = activeFolder == null &&
+        videoCfg.viewMode == VideoViewMode.FOLDERS &&
+        searchQuery.isBlank()
+
+    val validVideoMap = remember(allVideos) { allVideos.associateBy { it.uriString } }
+    val recentEntries = remember(videoHistory, validVideoMap, searchQuery) {
+        if (searchQuery.isNotBlank()) emptyList()
+        else videoHistory.filter { validVideoMap.containsKey(it.uriString) }.take(12)
     }
 
     val handlePlayVideo: (Video) -> Unit = { video ->
         if (showVideoHistoryPref) {
             scope.launch(Dispatchers.IO) {
-                try {
+                runCatching {
                     db.videoHistoryDao().insertVideoHistory(
-                        com.musicplayer.lytrix.db.VideoHistoryEntity(
+                        VideoHistoryEntity(
                             uriString = video.uriString,
                             title = video.title,
-                            duration = 0L,
-                            timestamp = System.currentTimeMillis()
-                        )
+                            duration = video.durationMs,
+                            timestamp = System.currentTimeMillis(),
+                        ),
                     )
-                    videoHistory = db.videoHistoryDao().getRecentVideos()
-                } catch (e: Exception) { e.printStackTrace() }
+                    val refreshed = db.videoHistoryDao().getRecentVideos()
+                    withContext(Dispatchers.Main) { videoHistory = refreshed }
+                }
             }
         }
-
         onPlayVideo(video)
-
         scope.launch {
-            kotlinx.coroutines.delay(500)
-            prefs.edit().putBoolean("is_video_playing", true).apply()
+            delay(400)
+            appPrefs.edit().putBoolean("is_video_playing", true).apply()
         }
     }
 
-    // 🔥 ফাস্ট স্ক্রলারের জন্য স্টেট
+    val handlePlayAsAudio: (Video) -> Unit = { video ->
+        val sg = Song(
+            id = -video.id,
+            title = video.title,
+            artist = video.folderName.ifBlank { "Local Video" },
+            album = "Video",
+            duration = video.durationMs.takeIf { it > 0L } ?: -1L,
+            uriString = video.uriString,
+            albumArtUriString = null,
+            filePath = video.path,
+            isVideo = true,
+        )
+        playerViewModel.playSong(sg)
+        Toast.makeText(context, "Playing as audio", Toast.LENGTH_SHORT).show()
+    }
+
+    val toggleSelection: (Long) -> Unit = { id ->
+        selectedVideoIds = if (id in selectedVideoIds) selectedVideoIds - id else selectedVideoIds + id
+    }
+
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
+    val bottomPadding = PaddingValues(top = 0.dp, bottom = 156.dp)
 
-    Box(modifier = Modifier.fillMaxSize()) {
-            if (videos.isEmpty() && videoHistory.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No videos found", fontFamily = themeFont, color = MaterialTheme.colorScheme.onBackground.copy(alpha=0.5f))
-                }
-            } else {
-                if (gridViewSize <= 1) {
-                    // =========================
-                    // LIST VIEW (ভিডিও লিস্ট)
-                    // =========================
-                    com.musicplayer.lytrix.ui.PremiumFastScroller(
-                        listState = listState,
-                        accentColor = accentColor,
-                        currentTheme = currentTheme
+    val toolbarContent: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            AnimatedVisibility(visible = isSelectionMode, enter = fadeIn(), exit = fadeOut()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = accentColor.copy(alpha = 0.16f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(bottom = 120.dp, top = if (isSelectionMode) 72.dp else 8.dp)
+                        IconButton(onClick = { selectedVideoIds = emptySet() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
+                        }
+                        Text(
+                            text = "${selectedVideoIds.size} selected",
+                            fontFamily = themeFont,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                val allVisibleIds = visibleVideos.map { it.id }.toSet()
+                                selectedVideoIds = if (selectedVideoIds.size == allVisibleIds.size) emptySet() else allVisibleIds
+                            },
                         ) {
-                            if (showVideoHistoryPref && videoHistory.isNotEmpty() && !isSelectionMode && searchQuery.isBlank()) {
-                                item {
-                                    VideoHistorySection(
-                                        historyList = videoHistory,
-                                        allVideos = allVideos,
-                                        themeFont = themeFont,
-                                        onClearClick = { showClearHistoryDialog = true },
-                                        onHistoryItemClick = { uri ->
-                                            val videoToPlay = allVideos.find { it.uriString == uri }
-                                            if (videoToPlay != null) handlePlayVideo(videoToPlay)
-                                            else android.widget.Toast.makeText(
-                                                context,
-                                                "Video not found",
-                                                android.widget.Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                }
-                            }
-
-                            itemsIndexed(items = videos, key = { _, it -> it.id }) { index, video ->
-                                val isSelected = selectedVideos.contains(video.id)
-                                VideoListItem(
-                                    video = video,
-                                    isSelectionMode = isSelectionMode,
-                                    isSelected = isSelected,
-                                    accentColor = accentColor,
-                                    currentTheme = currentTheme,
-                                    themeFont = themeFont,
-                                    onClick = {
-                                        if (isSelectionMode) selectedVideos =
-                                            if (isSelected) selectedVideos - video.id else selectedVideos + video.id else handlePlayVideo(
-                                            video
-                                        )
-                                    },
-                                    onLongClick = {
-                                        selectedVideos =
-                                            if (isSelected) selectedVideos - video.id else selectedVideos + video.id
-                                    },
-                                    onEditClick = {
-                                        renameText = video.title; showRenameDialogFor = video
-                                    }
-                                )
-                            }
+                            Icon(Icons.Rounded.SelectAll, contentDescription = "Select all")
                         }
-                    }
-                } else {
-                    // =========================
-                    // GRID VIEW (ভিডিও গ্রিড)
-                    // =========================
-                    // 🔥 গ্রিডের জন্য ফাস্ট স্ক্রলার অ্যাড করা হলো না কারণ LazyVerticalGrid এ listState কাজ করে না।
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(gridViewSize),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (isSelectionMode) 72.dp else 8.dp, bottom = 120.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-
-                        if (showVideoHistoryPref && videoHistory.isNotEmpty() && !isSelectionMode && searchQuery.isBlank()) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                VideoHistorySection(
-                                    historyList = videoHistory,
-                                    allVideos = allVideos,
-                                    themeFont = themeFont,
-                                    onClearClick = { showClearHistoryDialog = true },
-                                    onHistoryItemClick = { uri ->
-                                        val videoToPlay = allVideos.find { it.uriString == uri }
-                                        if (videoToPlay != null) handlePlayVideo(videoToPlay)
-                                        else android.widget.Toast.makeText(context, "Video not found", android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                )
-                            }
+                        IconButton(
+                            onClick = {
+                                val items = allVideos.filter { it.id in selectedVideoIds }
+                                shareVideos(context, items)
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = "Share")
                         }
-
-                        items(count = videos.size, key = { index -> videos[index].id }) { index ->
-                            val video = videos[index]
-                            val isSelected = selectedVideos.contains(video.id)
-                            VideoGridItem(
-                                video = video, isSelectionMode = isSelectionMode, isSelected = isSelected, accentColor = accentColor, currentTheme = currentTheme, themeFont = themeFont,
-                                onClick = { if (isSelectionMode) selectedVideos = if (isSelected) selectedVideos - video.id else selectedVideos + video.id else handlePlayVideo(video) },
-                                onLongClick = { selectedVideos = if (isSelected) selectedVideos - video.id else selectedVideos + video.id },
-                                onEditClick = { renameText = video.title; showRenameDialogFor = video }
+                        IconButton(onClick = { showTrashConfirm = true }) {
+                            Icon(
+                                Icons.Rounded.Delete,
+                                contentDescription = "Move to trash",
+                                tint = MaterialTheme.colorScheme.error,
                             )
                         }
                     }
                 }
             }
 
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isSelectionMode,
-                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) + androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(250)) { -it },
-                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180)) + androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(200)) { -it },
-                modifier = Modifier.align(Alignment.TopCenter)
-            ) {
-                com.musicplayer.lytrix.ui.component.FloatingSelectionBar(
-                    selectedCount = selectedVideos.size,
-                    onCloseClick = { selectedVideos = emptySet() },
-                    onRenameClick = if (selectedVideos.size == 1) {
-                        {
-                            val vid = videos.find { it.id == selectedVideos.first() }
-                            if (vid != null) {
-                                renameText = vid.title
-                                showRenameDialogFor = vid
-                            }
+            if (!isSelectionMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 8.dp, top = 0.dp, bottom = 0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (activeFolder != null) {
+                        IconButton(
+                            onClick = { activeFolderPath = null },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to folders",
+                            )
                         }
-                    } else null,
-                    onHideClick = {
-                        selectedVideos.forEach { videoId ->
-                            val vid = videos.find { it.id == videoId }
-                            if (vid != null) {
-                                videosViewModel.hideVideo(vid)
-                                playerViewModel.hideSong(-videoId)
-                            }
+                        Spacer(Modifier.width(4.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeFolder.folderName,
+                                fontFamily = themeFont,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (activeFolder.videoCount == 1) "1 video" else "${activeFolder.videoCount} videos",
+                                fontFamily = themeFont,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        selectedVideos = emptySet()
-                    },
-                    onDeleteClick = { showTrashConfirmForVideos = true },
-                    onShareClick = {
-                        val uriList = videos.filter { selectedVideos.contains(it.id) }.map { android.net.Uri.parse(it.uriString) }
-                        if (uriList.isNotEmpty()) {
-                            val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                                type = "video/*"
-                                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uriList))
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Videos"))
+                    } else {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilterChip(
+                                selected = videoCfg.viewMode == VideoViewMode.FOLDERS,
+                                onClick = { VideoPreferences.setViewMode(context, VideoViewMode.FOLDERS) },
+                                label = { Text("Folders", fontFamily = themeFont, fontWeight = FontWeight.Medium) },
+                                shape = RoundedCornerShape(12.dp),
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    selectedContainerColor = accentColor.copy(alpha = 0.2f),
+                                    selectedLabelColor = accentColor,
+                                ),
+                            )
+                            FilterChip(
+                                selected = videoCfg.viewMode == VideoViewMode.ALL_VIDEOS,
+                                onClick = { VideoPreferences.setViewMode(context, VideoViewMode.ALL_VIDEOS) },
+                                label = {
+                                    Text(
+                                        text = if (allVideos.isNotEmpty()) "Videos (${allVideos.size})" else "Videos",
+                                        fontFamily = themeFont,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    selectedContainerColor = accentColor.copy(alpha = 0.2f),
+                                    selectedLabelColor = accentColor,
+                                ),
+                            )
                         }
-                        selectedVideos = emptySet()
                     }
-                )
+                    IconButton(
+                        onClick = {
+                            val next = if (videoCfg.layoutMode == VideoLayoutMode.LIST) {
+                                VideoLayoutMode.GRID
+                            } else {
+                                VideoLayoutMode.LIST
+                            }
+                            VideoPreferences.setLayoutMode(context, next)
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (videoCfg.layoutMode == VideoLayoutMode.LIST) {
+                                Icons.Rounded.GridView
+                            } else {
+                                Icons.AutoMirrored.Rounded.ViewList
+                            },
+                            contentDescription = "Toggle layout",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { showSortSheet = true }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                            contentDescription = "Sort videos",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
+    }
+
+    val recentStripContent: @Composable () -> Unit = {
+        if (activeFolder == null && showVideoHistoryPref && recentEntries.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 0.dp, bottom = 8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 10.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Continue watching",
+                        fontFamily = themeFont,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "Clear",
+                        fontFamily = themeFont,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = accentColor,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showClearHistoryDialog = true }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(recentEntries, key = { "recent_${it.uriString}" }) { hist ->
+                        val video = validVideoMap[hist.uriString] ?: return@items
+                        RecentVideoCard(
+                            title = video.title,
+                            uriString = video.uriString,
+                            durationMs = video.durationMs,
+                            resumeEntry = videoCfg.resumePositions[video.uriString],
+                            accentColor = accentColor,
+                            themeFont = themeFont,
+                            onClick = { handlePlayVideo(video) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    PullToRefreshBox(
+        isRefreshing = isLoading && hasLoadedOnce,
+        onRefresh = { videosViewModel.loadVideos(context, hiddenIds, forceRefresh = true) },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        when {
+            !hasLoadedOnce && allVideos.isEmpty() -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = accentColor)
+                }
+            }
+            allVideos.isEmpty() || (searchQuery.isNotBlank() && filteredSortedAll.isEmpty()) -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    toolbarContent()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 32.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VideoLibrary,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(34.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            text = if (searchQuery.isNotBlank()) "No matching videos" else "No local videos found",
+                            fontFamily = themeFont,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (searchQuery.isNotBlank()) {
+                                "Try a different title or folder keyword."
+                            } else {
+                                "Pull down to refresh after adding videos to your device."
+                            },
+                            fontFamily = themeFont,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            videoCfg.layoutMode == VideoLayoutMode.LIST -> {
+                PremiumFastScroller(
+                    listState = listState,
+                    accentColor = accentColor,
+                    currentTheme = currentTheme,
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = bottomPadding,
+                    ) {
+                        item(key = "videos_toolbar") { toolbarContent() }
+                        item(key = "videos_recent") { recentStripContent() }
+                        if (showFoldersGrid) {
+                            items(folders, key = { "folder_${it.folderPath}" }) { folder ->
+                                VideoFolderListRow(
+                                    folder = folder,
+                                    accentColor = accentColor,
+                                    themeFont = themeFont,
+                                    onClick = { activeFolderPath = folder.folderPath },
+                                )
+                            }
+                        } else {
+                            items(visibleVideos, key = { "video_${it.id}" }) { video ->
+                                VideoListItemRow(
+                                    video = video,
+                                    resumeEntry = videoCfg.resumePositions[video.uriString],
+                                    isSelected = video.id in selectedVideoIds,
+                                    accentColor = accentColor,
+                                    themeFont = themeFont,
+                                    showFolderInMeta = activeFolder == null,
+                                    onClick = {
+                                        if (isSelectionMode) toggleSelection(video.id) else handlePlayVideo(video)
+                                    },
+                                    onLongClick = { toggleSelection(video.id) },
+                                    onMoreClick = { actionSheetVideo = video },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            else -> {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 156.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(key = "grid_toolbar", span = { GridItemSpan(maxLineSpan) }) {
+                        Box(modifier = Modifier.padding(horizontal = 0.dp)) { toolbarContent() }
+                    }
+                    item(key = "grid_recent", span = { GridItemSpan(maxLineSpan) }) { recentStripContent() }
+                    if (showFoldersGrid) {
+                        items(folders, key = { "gfolder_${it.folderPath}" }) { folder ->
+                            VideoFolderGridCard(
+                                folder = folder,
+                                accentColor = accentColor,
+                                themeFont = themeFont,
+                                onClick = { activeFolderPath = folder.folderPath },
+                            )
+                        }
+                    } else {
+                        items(visibleVideos, key = { "gvideo_${it.id}" }) { video ->
+                            VideoGridItemCard(
+                                video = video,
+                                resumeEntry = videoCfg.resumePositions[video.uriString],
+                                isSelected = video.id in selectedVideoIds,
+                                accentColor = accentColor,
+                                themeFont = themeFont,
+                                onClick = {
+                                    if (isSelectionMode) toggleSelection(video.id) else handlePlayVideo(video)
+                                },
+                                onLongClick = { toggleSelection(video.id) },
+                                onMoreClick = { actionSheetVideo = video },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Video 3-dot Action Bottom Sheet
+    actionSheetVideo?.let { video ->
+        ModalBottomSheet(
+            onDismissRequest = { actionSheetVideo = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 16.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    VideoThumbnailBox(
+                        uriString = video.uriString,
+                        durationText = video.durationText,
+                        qualityBadge = video.resolutionBadge,
+                        resumeProgress = videoCfg.resumePositions[video.uriString]?.takeIf { it.isMeaningful }?.progressFraction,
+                        accentColor = accentColor,
+                        isSelected = false,
+                        durationMs = video.durationMs,
+                        modifier = Modifier
+                            .width(96.dp)
+                            .height(54.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = video.title,
+                            fontFamily = themeFont,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = listOfNotNull(video.resolutionBadge, video.sizeText, video.extensionBadge).joinToString(" • "),
+                            fontFamily = themeFont,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(bottom = 6.dp))
+                VideoSheetRow(Icons.Rounded.PlayArrow, "Play", themeFont) {
+                    actionSheetVideo = null
+                    handlePlayVideo(video)
+                }
+                VideoSheetRow(Icons.Rounded.Headphones, "Play as audio", themeFont) {
+                    actionSheetVideo = null
+                    handlePlayAsAudio(video)
+                }
+                VideoSheetRow(Icons.Rounded.Share, "Share", themeFont) {
+                    actionSheetVideo = null
+                    shareVideos(context, listOf(video))
+                }
+                VideoSheetRow(Icons.Rounded.DriveFileRenameOutline, "Rename", themeFont) {
+                    actionSheetVideo = null
+                    renameText = video.title
+                    renameDialogVideo = video
+                }
+                VideoSheetRow(Icons.Rounded.Info, "Details", themeFont) {
+                    actionSheetVideo = null
+                    detailsDialogVideo = video
+                }
+                VideoSheetRow(
+                    icon = Icons.Rounded.Delete,
+                    title = "Move to Trash",
+                    themeFont = themeFont,
+                    tint = MaterialTheme.colorScheme.error,
+                ) {
+                    actionSheetVideo = null
+                    selectedVideoIds = setOf(video.id)
+                    showTrashConfirm = true
+                }
+            }
+        }
+    }
+
+    // Sort Options Bottom Sheet
+    if (showSortSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSortSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+            ) {
+                Text(
+                    text = "Sort by",
+                    fontFamily = themeFont,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+                VideoSortField.entries.forEach { field ->
+                    val isSelected = videoCfg.sortField == field
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                VideoPreferences.setSort(context, field, videoCfg.sortAscending)
+                                showSortSheet = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = field.label,
+                            fontFamily = themeFont,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isSelected) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = accentColor)
+                        }
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FilterChip(
+                        selected = videoCfg.sortAscending,
+                        onClick = {
+                            VideoPreferences.setSort(context, videoCfg.sortField, true)
+                            showSortSheet = false
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Ascending", fontFamily = themeFont) },
+                        border = null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            selectedContainerColor = accentColor.copy(alpha = 0.2f),
+                            selectedLabelColor = accentColor,
+                            selectedLeadingIconColor = accentColor,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilterChip(
+                        selected = !videoCfg.sortAscending,
+                        onClick = {
+                            VideoPreferences.setSort(context, videoCfg.sortField, false)
+                            showSortSheet = false
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Descending", fontFamily = themeFont) },
+                        border = null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            selectedContainerColor = accentColor.copy(alpha = 0.2f),
+                            selectedLabelColor = accentColor,
+                            selectedLeadingIconColor = accentColor,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+
+    // Rename Dialog
+    renameDialogVideo?.let { video ->
+        AlertDialog(
+            onDismissRequest = { renameDialogVideo = null },
+            title = { Text("Rename video", fontFamily = themeFont, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    label = { Text("File name", fontFamily = themeFont) },
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = renameText.trim()
+                        renameDialogVideo = null
+                        if (trimmed.isNotEmpty() && trimmed != video.title) {
+                            scope.launch {
+                                val sender = videosViewModel.renameVideo(context, video, trimmed)
+                                if (sender != null) {
+                                    pendingRenameVideo = video
+                                    pendingRenameName = trimmed
+                                    renameLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    Text("Rename", fontFamily = themeFont)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameDialogVideo = null }) {
+                    Text("Cancel", fontFamily = themeFont)
+                }
+            },
+        )
+    }
+
+    // Details / File Info Dialog
+    detailsDialogVideo?.let { video ->
+        val dateText = remember(video.dateModified) {
+            if (video.dateModified > 0L) {
+                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                    .format(Date(video.dateModified * 1000L))
+            } else "Unknown"
+        }
+        AlertDialog(
+            onDismissRequest = { detailsDialogVideo = null },
+            title = { Text("Video details", fontFamily = themeFont, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VideoDetailLine("Title", video.title, themeFont)
+                    VideoDetailLine("Duration", video.durationText, themeFont)
+                    VideoDetailLine("Size", video.sizeText, themeFont)
+                    if (video.width > 0 && video.height > 0) {
+                        VideoDetailLine("Resolution", "${video.width} × ${video.height}${video.resolutionBadge?.let { " ($it)" }.orEmpty()}", themeFont)
+                    }
+                    if (video.mimeType.isNotBlank()) {
+                        VideoDetailLine("Format", video.mimeType, themeFont)
+                    }
+                    VideoDetailLine("Modified", dateText, themeFont)
+                    VideoDetailLine("Location", video.path.ifBlank { video.folderName }, themeFont)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { detailsDialogVideo = null }) {
+                    Text("Close", fontFamily = themeFont)
+                }
+            },
+        )
+    }
+
+    // Trash Confirmation
+    if (showTrashConfirm && selectedVideoIds.isNotEmpty()) {
+        val count = selectedVideoIds.size
+        AlertDialog(
+            onDismissRequest = { showTrashConfirm = false },
+            title = { Text("Move to Trash?", fontFamily = themeFont, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = if (count == 1) "Move 1 selected video to Recently Deleted?" else "Move $count selected videos to Recently Deleted?",
+                    fontFamily = themeFont,
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        val targets = allVideos.filter { it.id in selectedVideoIds }
+                        showTrashConfirm = false
+                        selectedVideoIds = emptySet()
+                        videosViewModel.deleteVideos(context, targets) { movedCount ->
+                            if (movedCount > 0) {
+                                Toast.makeText(
+                                    context,
+                                    if (movedCount == 1) "Moved to Trash" else "Moved $movedCount videos to Trash",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                ) {
+                    Text("Move to Trash", fontFamily = themeFont, color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTrashConfirm = false }) {
+                    Text("Cancel", fontFamily = themeFont)
+                }
+            },
+        )
+    }
 
     if (showClearHistoryDialog) {
         AlertDialog(
             onDismissRequest = { showClearHistoryDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            title = { Text("Delete", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground) },
-            text = { Text("Clear all the history", color = MaterialTheme.colorScheme.onBackground.copy(alpha=0.8f)) },
+            title = { Text("Clear watch history?", fontFamily = themeFont, fontWeight = FontWeight.Bold) },
+            text = { Text("This clears your Continue watching strip and saved resume positions without deleting any video files.", fontFamily = themeFont) },
             confirmButton = {
-                TextButton(onClick = {
-                    scope.launch(Dispatchers.IO) {
-                        db.videoHistoryDao().clearHistory()
-                        videoHistory = emptyList()
-                    }
-                    showClearHistoryDialog = false
-                }) { Text("Ok", color = accentColor, fontWeight = FontWeight.Bold) }
+                Button(
+                    onClick = {
+                        showClearHistoryDialog = false
+                        VideoPreferences.clearAllResumePositions(context)
+                        scope.launch(Dispatchers.IO) {
+                            runCatching { db.videoHistoryDao().clearHistory() }
+                            withContext(Dispatchers.Main) { videoHistory = emptyList() }
+                        }
+                    },
+                ) {
+                    Text("Clear", fontFamily = themeFont)
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showClearHistoryDialog = false }) { Text("Cancel", color = MaterialTheme.colorScheme.onBackground.copy(alpha=0.6f)) }
-            }
-        )
-    }
-
-    if (showRenameDialogFor != null) {
-        val v = showRenameDialogFor!!
-        AlertDialog(
-            onDismissRequest = { showRenameDialogFor = null },
-            title = { Text("Video Info & Rename") },
-            text = {
-                Column {
-                    OutlinedTextField(value = renameText, onValueChange = { renameText = it }, label = { Text("File Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("Duration: ${v.durationText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha=0.6f))
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("Size: ${v.sizeText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha=0.6f))
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("Path: ${v.path}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha=0.6f))
+                TextButton(onClick = { showClearHistoryDialog = false }) {
+                    Text("Cancel", fontFamily = themeFont)
                 }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (renameText.isNotBlank() && renameText != v.title) {
-                        val newName = renameText.trim()
-                        pendingRenameVideo = v
-                        pendingRenameName = newName
-                        scope.launch {
-                            val intentSender = videosViewModel.renameVideo(context, v, newName)
-                            if (intentSender != null) {
-                                val request = IntentSenderRequest.Builder(intentSender as android.content.IntentSender).build()
-                                renameLauncher.launch(request)
-                            }
-                        }
-                    }
-                    showRenameDialogFor = null
-                }) { Text("Save", color = accentColor) }
-            },
-            dismissButton = { TextButton(onClick = { showRenameDialogFor = null }) { Text("Cancel") } }
-        )
-    }
-
-    if (showTrashConfirmForVideos) {
-        val uris = videos.filter { selectedVideos.contains(it.id) }.map { android.net.Uri.parse(it.uriString) }
-        com.musicplayer.lytrix.ui.screens.trash.PremiumTrashConfirmDialog(
-            uris = uris,
-            onConfirm = {
-                val toDelete = videos.filter { selectedVideos.contains(it.id) }
-                toDelete.forEach { video -> videosViewModel.deleteVideo(context, video) }
-                selectedVideos = emptySet()
-            },
-            onDismiss = { showTrashConfirmForVideos = false }
         )
     }
 }
 
 @Composable
-fun VideoHistorySection(
-    historyList: List<com.musicplayer.lytrix.db.VideoHistoryEntity>,
-    allVideos: List<com.musicplayer.lytrix.model.Video>,
-    themeFont: androidx.compose.ui.text.font.FontFamily,
-    onClearClick: () -> Unit,
-    onHistoryItemClick: (String) -> Unit
+private fun VideoSheetRow(
+    icon: ImageVector,
+    title: String,
+    themeFont: FontFamily,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit,
 ) {
-    val context = LocalContext.current
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("History", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground, fontFamily = themeFont)
-            IconButton(onClick = onClearClick, modifier = Modifier.size(24.dp)) {
-                Icon(Icons.Default.DeleteOutline, contentDescription = "Clear History", tint = MaterialTheme.colorScheme.onBackground.copy(alpha=0.6f))
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(historyList) { historyItem ->
-                val linkedVideo = allVideos.find { it.uriString == historyItem.uriString }
-                val durationStr = linkedVideo?.durationText ?: ""
-                val artData = if (linkedVideo != null) rememberVideoCoverArt(context, linkedVideo) else historyItem.uriString
-                Column(
-                    modifier = Modifier
-                        .width(150.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onHistoryItemClick(historyItem.uriString) }
-                ) {
-                    Box(modifier = Modifier.width(150.dp).height(85.dp).clip(RoundedCornerShape(12.dp)).background(Color.DarkGray)) {
-
-                        // 🔥 ম্যাজিক: History Caching Policy অ্যাড করা হলো
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(artData)
-                                .videoFrameMillis(1000)
-                                .crossfade(true)
-                                .memoryCachePolicy(CachePolicy.ENABLED)
-                                .diskCachePolicy(CachePolicy.ENABLED)
-                                .build(),
-                            contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
-                        )
-
-                        if (durationStr.isNotEmpty()) {
-                            Box(modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 2.dp)) {
-                                Text("▶ $durationStr", color = Color.White, fontSize = 10.sp, fontFamily = themeFont)
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(historyItem.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha=0.9f), fontFamily = themeFont, lineHeight = 14.sp)
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun VideoListItem(
-    video: com.musicplayer.lytrix.model.Video, isSelectionMode: Boolean, isSelected: Boolean, accentColor: Color, onClick: () -> Unit, onLongClick: () -> Unit, onEditClick: () -> Unit,
-    currentTheme: String = "Solid Default", themeFont: androidx.compose.ui.text.font.FontFamily = androidx.compose.ui.text.font.FontFamily.Default
-) {
-    val context = LocalContext.current
-    val isVideoThemeActive = currentTheme != "Solid Default"
-    val themeColor = when(currentTheme) {
-        "Cyber City" -> Color(0xFF9D4EDD)
-        "Campside Rain" -> Color(0xFF10B981)
-        "Cat Rain" -> Color(0xFF3B82F6)
-        "Cartoon Walk" -> Color(0xFFF59E0B)
-        "Summer Home" -> Color(0xFF00E5FF)
-        "Summer Village" -> Color(0xFF00E676)
-        "Snowy Home" -> Color(0xFF00BFFF)
-        else -> accentColor
-    }
-    val defaultTextColor = if (isVideoThemeActive) Color.White else MaterialTheme.colorScheme.onSurface
-    val activeUiColor = if (isVideoThemeActive) themeColor else accentColor
-    val isLightAccent = (activeUiColor.red * 0.299f + activeUiColor.green * 0.587f + activeUiColor.blue * 0.114f) > 0.5f
-    val panelBg = if (isSelected) (if (isVideoThemeActive) themeColor.copy(alpha = 0.25f) else activeUiColor.copy(alpha = 0.12f)) else Color.Transparent
-    val titleTextColor = if (isSelected) activeUiColor else defaultTextColor
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(panelBg)
-            .then(if (isSelected) Modifier.border(1.5.dp, activeUiColor, RoundedCornerShape(16.dp)) else Modifier)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (isSelectionMode) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .then(
-                        if (isSelected) {
-                            Modifier
-                                .clip(CircleShape)
-                                .background(activeUiColor)
-                        } else {
-                            Modifier.border(2.dp, Color(0xFF6B7280).copy(alpha = 0.45f), CircleShape)
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = "Selected",
-                        tint = if (isLightAccent) Color.Black else Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-        }
-
-        Box(modifier = Modifier.size(80.dp, 50.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-            val artData = rememberVideoCoverArt(context, video)
-
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(artData)
-                    .videoFrameMillis(1000)
-                    .crossfade(true)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .build(),
-                contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(80.dp, 50.dp)
-            )
-
-            Box(modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 2.dp)) {
-                Text(video.durationText, color = Color.White, fontSize = 10.sp, fontFamily = themeFont)
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(video.title, fontFamily = themeFont, color = titleTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
-            Text(video.sizeText, fontFamily = themeFont, fontSize = 12.sp, color = defaultTextColor.copy(alpha = 0.7f))
-        }
-        if (isSelectionMode) {
-            IconButton(onClick = onEditClick) {
-                Icon(Icons.Default.Edit, contentDescription = "Edit", tint = defaultTextColor.copy(alpha = 0.7f))
-            }
-        }
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(16.dp))
+        Text(
+            text = title,
+            fontFamily = themeFont,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = tint,
+        )
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun VideoGridItem(
-    video: com.musicplayer.lytrix.model.Video, isSelectionMode: Boolean, isSelected: Boolean, accentColor: Color, onClick: () -> Unit, onLongClick: () -> Unit, onEditClick: () -> Unit,
-    currentTheme: String = "Solid Default", themeFont: androidx.compose.ui.text.font.FontFamily = androidx.compose.ui.text.font.FontFamily.Default
-) {
-    val context = LocalContext.current
-    val isVideoThemeActive = currentTheme != "Solid Default"
-    val themeColor = when(currentTheme) {
-        "Cyber City" -> Color(0xFF9D4EDD)
-        "Campside Rain" -> Color(0xFF10B981)
-        "Cat Rain" -> Color(0xFF3B82F6)
-        "Cartoon Walk" -> Color(0xFFF59E0B)
-        "Summer Home" -> Color(0xFF00E5FF)
-        "Summer Village" -> Color(0xFF00E676)
-        "Snowy Home" -> Color(0xFF00BFFF)
-        else -> accentColor
-    }
-    val panelColor = if (isVideoThemeActive) Color.Black.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainer
-    val activeUiColor = if (isVideoThemeActive) themeColor else accentColor
-
-    Card(
-        modifier = Modifier.fillMaxWidth().aspectRatio(1f).combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = if (isSelected) activeUiColor.copy(alpha = 0.2f) else (if (isVideoThemeActive) Color.Black.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainerHigh)),
-        border = if (isSelected) BorderStroke(2.dp, activeUiColor) else null
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-
-            // 🔥 নতুন লাইন: কভার আর্ট বের করা
-            val artData = rememberVideoCoverArt(context, video)
-
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(artData) // 🔥 আগে video.uriString ছিল, এখন artData হবে
-                    .videoFrameMillis(1000)
-                    .crossfade(true)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .build(),
-                contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
-            )
-
-            Box(modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha=0.8f)))).padding(8.dp)) {
-                Column {
-                    Text(video.title, fontFamily = themeFont, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(video.durationText, fontFamily = themeFont, color = Color.White.copy(alpha=0.8f), fontSize = 10.sp)
-                        if (isSelectionMode) { Icon(Icons.Default.Edit, contentDescription = "Edit", tint = Color.White, modifier = Modifier.size(16.dp).clickable { onEditClick() }) }
-                    }
-                }
-            }
-            if (isSelectionMode) {
-                val isLightAccent = (activeUiColor.red * 0.299f + activeUiColor.green * 0.587f + activeUiColor.blue * 0.114f) > 0.5f
-                Box(
-                    modifier = Modifier
-                        .padding(8.dp)
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(if (isSelected) activeUiColor else Color.Black.copy(alpha = 0.35f))
-                        .border(2.dp, if (isSelected) activeUiColor else Color.White.copy(alpha = 0.7f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = null,
-                            tint = if (isLightAccent) Color.Black else Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
-        }
+private fun VideoDetailLine(label: String, value: String, themeFont: FontFamily) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            fontFamily = themeFont,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            fontFamily = themeFont,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
-private val noEmbeddedArtVideoCache = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-@Composable
-fun rememberVideoCoverArt(context: android.content.Context, video: com.musicplayer.lytrix.model.Video): Any {
-    var artData by remember(video.id, video.uriString) { mutableStateOf<Any>(video.uriString) }
-
-    LaunchedEffect(video.id, video.uriString) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val safeName = video.uriString.hashCode().toString()
-            val cacheFile = java.io.File(context.cacheDir, "lytrix_vid_$safeName.jpg")
-
-            if (cacheFile.exists() && cacheFile.length() > 0) {
-                artData = cacheFile.absolutePath
-                return@withContext
+private fun shareVideos(context: Context, videos: List<Video>) {
+    if (videos.isEmpty()) return
+    runCatching {
+        val intent = if (videos.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = videos.first().mimeType.ifBlank { "video/*" }
+                putExtra(Intent.EXTRA_STREAM, Uri.parse(videos.first().uriString))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-
-            if (noEmbeddedArtVideoCache.contains(video.uriString)) {
-                return@withContext
-            }
-
-            if (!video.uriString.startsWith("http")) {
-                var retriever: android.media.MediaMetadataRetriever? = null
-                try {
-                    retriever = android.media.MediaMetadataRetriever()
-                    retriever.setDataSource(context, android.net.Uri.parse(video.uriString))
-
-                    val pic = retriever.embeddedPicture
-                    if (pic != null && pic.isNotEmpty()) {
-                        java.io.FileOutputStream(cacheFile).use { it.write(pic) }
-                        artData = cacheFile.absolutePath
-                    } else {
-                        noEmbeddedArtVideoCache.add(video.uriString)
-                    }
-                } catch (e: Exception) {
-                    noEmbeddedArtVideoCache.add(video.uriString)
-                } finally {
-                    try {
-                        retriever?.release()
-                    } catch (e: Exception) {}
-                }
+        } else {
+            val uris = ArrayList(videos.map { Uri.parse(it.uriString) })
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "video/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
+        context.startActivity(Intent.createChooser(intent, "Share video"))
+    }.onFailure {
+        Toast.makeText(context, "Unable to share selected video", Toast.LENGTH_SHORT).show()
     }
-    return artData
 }

@@ -975,6 +975,13 @@ class MainActivity : ComponentActivity() {
 
 
                 var videoToPlay by remember { mutableStateOf<com.musicplayer.lytrix.model.Video?>(null) }
+                var videoStartPositionMs by remember { mutableStateOf<Long?>(null) }
+                val openLocalVideoFromAudio: (com.musicplayer.lytrix.model.Video) -> Unit = { v ->
+                    val audioPos = playerViewModel.currentPosition.value.coerceAtLeast(0L)
+                    if (playerViewModel.isPlaying.value) playerViewModel.playPause()
+                    videoStartPositionMs = audioPos.takeIf { it > 0L }
+                    videoToPlay = v
+                }
 
 
 
@@ -1489,7 +1496,7 @@ class MainActivity : ComponentActivity() {
 
                                             onExpandPlayer = { isNowPlayingExpanded = true },
 
-                                            onPlayVideo = { videoToPlay = it },
+                                            onPlayVideo = { videoStartPositionMs = null; videoToPlay = it },
 
                                             onNavigateToWinterEvent = { navController.navigate("winter_frost_event") },
 
@@ -2106,7 +2113,7 @@ class MainActivity : ComponentActivity() {
                                             onNavigateToArtist = { artistName ->
                                                 navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(playerViewModel.cleanArtistDisplayName(artistName))}")
                                             },
-                                            onPlayVideo = { videoToPlay = it }
+                                            onPlayVideo = openLocalVideoFromAudio
                                         )
                                         }
                                         com.musicplayer.lytrix.data.preferences.DataStoreManager.PLAYER_STYLE_M3_EXPRESSIVE -> {
@@ -2135,7 +2142,7 @@ class MainActivity : ComponentActivity() {
                                             onNavigateToArtist = { artistName ->
                                                 navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(playerViewModel.cleanArtistDisplayName(artistName))}")
                                             },
-                                            onPlayVideo = { videoToPlay = it }
+                                            onPlayVideo = openLocalVideoFromAudio
                                         )
                                         }
                                         com.musicplayer.lytrix.data.preferences.DataStoreManager.PLAYER_STYLE_CINEMA -> {
@@ -2164,7 +2171,7 @@ class MainActivity : ComponentActivity() {
                                             onNavigateToArtist = { artistName ->
                                                 navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(playerViewModel.cleanArtistDisplayName(artistName))}")
                                             },
-                                            onPlayVideo = { videoToPlay = it }
+                                            onPlayVideo = openLocalVideoFromAudio
                                         )
                                         }
                                         else -> {
@@ -2254,7 +2261,7 @@ class MainActivity : ComponentActivity() {
 
                                             },
 
-                                            onPlayVideo = { videoToPlay = it }
+                                            onPlayVideo = openLocalVideoFromAudio
 
                                         )
                                         }
@@ -2774,11 +2781,14 @@ class MainActivity : ComponentActivity() {
 
                                     video = video,
 
-                                    onClose = { videoToPlay = null },
+                                    initialPositionMs = videoStartPositionMs,
 
-                                    onPlayAsAudio = { currentPlayingVideo ->
+                                    onClose = { videoToPlay = null; videoStartPositionMs = null },
+
+                                    onPlayAsAudio = { currentPlayingVideo, startPosMs ->
 
                                         videoToPlay = null
+                                        videoStartPositionMs = null
 
                                         val sg = com.musicplayer.lytrix.model.Song(
 
@@ -2786,11 +2796,11 @@ class MainActivity : ComponentActivity() {
 
                                             title = currentPlayingVideo.title,
 
-                                            artist = "Music Video",
+                                            artist = currentPlayingVideo.folderName.ifBlank { "Local Video" },
 
                                             album = "Video",
 
-                                            duration = -1,
+                                            duration = currentPlayingVideo.durationMs.takeIf { it > 0L } ?: -1L,
 
                                             uriString = currentPlayingVideo.uriString,
 
@@ -2806,7 +2816,9 @@ class MainActivity : ComponentActivity() {
 
                                             sg,
 
-                                            listOf(sg)
+                                            listOf(sg),
+
+                                            initialPositionMs = startPosMs
 
                                         ); isNowPlayingExpanded = true
 

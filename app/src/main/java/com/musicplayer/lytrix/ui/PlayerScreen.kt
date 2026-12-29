@@ -534,14 +534,16 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                                 modifier = Modifier.size(22.dp)
                                             )
                                         }
-                                        IconButton(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                showSortBottomSheet = true
-                                            },
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Icon(TablerIcons.ArrowsSort, contentDescription = "Sort Options", tint = topBtnTint, modifier = Modifier.size(22.dp))
+                                        if (pagerState.currentPage != 1) {
+                                            IconButton(
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    showSortBottomSheet = true
+                                                },
+                                                modifier = Modifier.size(40.dp)
+                                            ) {
+                                                Icon(TablerIcons.ArrowsSort, contentDescription = "Sort Options", tint = topBtnTint, modifier = Modifier.size(22.dp))
+                                            }
                                         }
                                         IconButton(
                                             onClick = {
@@ -585,7 +587,7 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                             onValueChange = { viewModel.setSearchQuery(it) },
                                             placeholder = {
                                                 Text(
-                                                    "Search local songs...",
+                                                    if (pagerState.currentPage == 1) "Search local videos..." else "Search local songs...",
                                                     color = if (isVideoThemeActive) Color.White.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     fontSize = 14.sp
                                                 )

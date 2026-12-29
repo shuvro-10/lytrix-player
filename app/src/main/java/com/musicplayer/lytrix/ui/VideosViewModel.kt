@@ -1,11 +1,19 @@
 package com.musicplayer.lytrix.ui
 
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
+import android.content.IntentSender
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.musicplayer.lytrix.feature.video.VideoPreferences
+import com.musicplayer.lytrix.feature.video.VideoSortField
 import com.musicplayer.lytrix.model.Video
+import com.musicplayer.lytrix.utils.TrashManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,172 +21,255 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.DecimalFormat
+import java.util.Locale
+import kotlin.math.log10
+import kotlin.math.pow
+
+data class VideoFolderItem(
+    val folderPath: String,
+    val folderName: String,
+    val videoCount: Int,
+    val totalSizeBytes: Long,
+    val latestModified: Long,
+    val thumbnailUri: String,
+    val videos: List<Video>,
+)
 
 class VideosViewModel : ViewModel() {
 
     private val _videosList = MutableStateFlow<List<Video>>(emptyList())
     val videosList: StateFlow<List<Video>> = _videosList.asStateFlow()
 
-    // 🔥 ম্যাজিক: hiddenIds এর ডিফল্ট ভ্যালু দিয়ে দিলাম, যাতে VideoPlayerFullscreen এর কোনো সমস্যা না হয়!
-    fun loadVideos(context: Context, hiddenIds: List<Long> = emptyList()) {
+    private val _isLoading = MutableStateFlow(false)
+    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+
+    private val _hasLoadedOnce = MutableStateFlow(false)
+    val hasLoadedOnce: StateFlow<Boolean> = _hasLoadedOnce.asStateFlow()
+
+    /**
+     * Loads local videos from MediaStore with full metadata (resolution, folder bucket,
+     * durationMs, sizeBytes, mimeType, dateAdded). Safe against redundant concurrent calls.
+     */
+    fun loadVideos(
+        context: Context,
+        hiddenIds: List<Long> = emptyList(),
+        forceRefresh: Boolean = false,
+    ) {
+        if (_isLoading.value && !forceRefresh) return
+        _isLoading.value = true
+        val appContext = context.applicationContext
         viewModelScope.launch(Dispatchers.IO) {
             val list = mutableListOf<Video>()
-            val projection = arrayOf(
-                MediaStore.Video.Media._ID,
-                MediaStore.Video.Media.TITLE,
-                MediaStore.Video.Media.DURATION,
-                MediaStore.Video.Media.SIZE,
-                MediaStore.Video.Media.DATA,
-                MediaStore.Video.Media.DATE_MODIFIED
-            )
+            val projection = buildList {
+                add(MediaStore.Video.Media._ID)
+                add(MediaStore.Video.Media.TITLE)
+                add(MediaStore.Video.Media.DISPLAY_NAME)
+                add(MediaStore.Video.Media.DURATION)
+                add(MediaStore.Video.Media.SIZE)
+                add(MediaStore.Video.Media.DATA)
+                add(MediaStore.Video.Media.DATE_MODIFIED)
+                add(MediaStore.Video.Media.DATE_ADDED)
+                add(MediaStore.Video.Media.WIDTH)
+                add(MediaStore.Video.Media.HEIGHT)
+                add(MediaStore.Video.Media.MIME_TYPE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                    add(MediaStore.Video.Media.RELATIVE_PATH)
+                }
+            }.toTypedArray()
 
             val sortOrder = "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+            val hiddenSet = hiddenIds.filter { it < 0L }.mapTo(HashSet()) { -it }
 
-            context.contentResolver.query(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                projection,
-                null,
-                null,
-                sortOrder
-            )?.use { cursor ->
-                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
-                val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
-                val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
-                val dataColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATA)
-                val dateColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
+            runCatching {
+                appContext.contentResolver.query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    sortOrder,
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                    val titleCol = cursor.getColumnIndex(MediaStore.Video.Media.TITLE)
+                    val displayCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+                    val durationCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
+                    val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
+                    val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+                    val dateModCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+                    val dateAddCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
+                    val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
+                    val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                    val mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
+                    val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                    } else -1
+                    val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+                    } else -1
 
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idColumn)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        if (hiddenSet.contains(id)) continue
 
-                    // হিডেন ভিডিওগুলো ফিল্টার করা হচ্ছে
-                    if (!hiddenIds.contains(-id)) {
-                        val title = cursor.getString(titleColumn) ?: "Unknown"
-                        val duration = cursor.getLong(durationColumn)
-                        val size = cursor.getLong(sizeColumn)
-                        val data = cursor.getString(dataColumn) ?: ""
-                        val date = cursor.getLong(dateColumn)
+                        val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
+                        val displayName = if (displayCol >= 0) cursor.getString(displayCol) else null
+                        val title = rawTitle?.takeIf { it.isNotBlank() }
+                            ?: displayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+                            ?: "Unknown"
+                        val durationMs = if (durationCol >= 0) cursor.getLong(durationCol).coerceAtLeast(0L) else 0L
+                        val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                        val path = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
+                        val dateModified = if (dateModCol >= 0) cursor.getLong(dateModCol) else 0L
+                        val dateAdded = if (dateAddCol >= 0) cursor.getLong(dateAddCol) else 0L
+                        val width = if (widthCol >= 0) cursor.getInt(widthCol).coerceAtLeast(0) else 0
+                        val height = if (heightCol >= 0) cursor.getInt(heightCol).coerceAtLeast(0) else 0
+                        val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+                        val relPath = if (relPathCol >= 0) cursor.getString(relPathCol).orEmpty() else ""
+                        val bucketName = if (bucketCol >= 0) cursor.getString(bucketCol).orEmpty() else ""
 
+                        val folderPath = resolveFolderPath(path, relPath)
+                        val folderName = resolveFolderName(bucketName, folderPath)
                         val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
 
                         list.add(
                             Video(
                                 id = id,
                                 title = title,
-                                durationText = formatDuration(duration),
-                                sizeText = formatSize(size),
-                                path = data,
+                                durationText = formatDuration(durationMs),
+                                sizeText = formatSize(sizeBytes),
+                                path = path,
                                 uriString = uri.toString(),
-                                dateModified = date
-                            )
+                                dateModified = dateModified,
+                                durationMs = durationMs,
+                                sizeBytes = sizeBytes,
+                                width = width,
+                                height = height,
+                                folderPath = folderPath,
+                                folderName = folderName,
+                                mimeType = mimeType,
+                                dateAdded = dateAdded,
+                            ),
                         )
                     }
                 }
             }
+
             withContext(Dispatchers.Main) {
                 _videosList.value = list
+                _hasLoadedOnce.value = true
+                _isLoading.value = false
             }
         }
     }
 
     fun deleteVideo(context: Context, video: Video) {
+        deleteVideos(context, listOf(video))
+    }
+
+    fun deleteVideos(context: Context, videos: List<Video>, onDone: (Int) -> Unit = {}) {
+        if (videos.isEmpty()) {
+            onDone(0)
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                if (com.musicplayer.lytrix.utils.TrashManager.moveToTrash(
+            val trashedIds = HashSet<Long>()
+            videos.forEach { video ->
+                runCatching {
+                    val moved = TrashManager.moveToTrash(
                         context,
-                        android.net.Uri.parse(video.uriString),
+                        Uri.parse(video.uriString),
                         video.path,
-                        true
-                    )) {
-                    val updated = _videosList.value.filter { it.id != video.id }
-                    withContext(Dispatchers.Main) {
-                        _videosList.value = updated
+                        true,
+                    )
+                    if (moved) {
+                        trashedIds.add(video.id)
+                        VideoPreferences.clearResumePosition(context, video.uriString)
                     }
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
             }
+            if (trashedIds.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    _videosList.value = _videosList.value.filterNot { it.id in trashedIds }
+                }
+            }
+            withContext(Dispatchers.Main) { onDone(trashedIds.size) }
         }
     }
 
-    // 🔥 ম্যাজিক: VideoPlayerFullscreen এর জন্য পুরনো ফাংশন
+    // Legacy overloads retained for VideoPlayerFullscreen compatibility
     fun hideVideo(context: Context, video: Video) {
         viewModelScope.launch(Dispatchers.IO) {
             _videosList.value = _videosList.value.filter { it.id != video.id }
         }
     }
 
-    // 🔥 ম্যাজিক: VideosScreen এর জন্য নতুন ফাংশন
     fun hideVideo(video: Video) {
         viewModelScope.launch(Dispatchers.IO) {
             _videosList.value = _videosList.value.filter { it.id != video.id }
         }
     }
 
-    suspend fun renameVideo(context: android.content.Context, video: com.musicplayer.lytrix.model.Video, newName: String): android.content.IntentSender? {
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                val contentUri = android.content.ContentUris.withAppendedId(
-                    android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    video.id
+    suspend fun renameVideo(context: Context, video: Video, newName: String): IntentSender? =
+        withContext(Dispatchers.IO) {
+            val cleanName = newName.trim().replace("/", "_")
+            if (cleanName.isEmpty()) return@withContext null
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val contentUri = ContentUris.withAppendedId(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    video.id,
                 )
-
                 try {
-                    val oldFile = java.io.File(video.path)
+                    val oldFile = File(video.path)
                     val extension = oldFile.extension
-                    val newDisplayName = if (extension.isNotEmpty()) "$newName.$extension" else newName
+                    val newDisplayName = if (extension.isNotEmpty()) "$cleanName.$extension" else cleanName
 
-                    val values = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, newDisplayName)
-                        put(android.provider.MediaStore.MediaColumns.TITLE, newName)
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, newDisplayName)
+                        put(MediaStore.MediaColumns.TITLE, cleanName)
                     }
-                    context.contentResolver.update(contentUri, values, null, null)
-
-                    val rowsUpdated = context.contentResolver.update(
-                        contentUri,
-                        values,
-                        null,
-                        null
-                    )
-
+                    val rowsUpdated = context.contentResolver.update(contentUri, values, null, null)
                     if (rowsUpdated > 0) {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            val updatedVideo = video.copy(
-                                title = newName
-                            )
-
-                            _videosList.value =
-                                _videosList.value.map {
-                                    if (it.id == video.id) updatedVideo
-                                    else it
-                                }
+                        val newPath = oldFile.parent?.let { "$it/$newDisplayName" } ?: video.path
+                        withContext(Dispatchers.Main) {
+                            _videosList.value = _videosList.value.map {
+                                if (it.id == video.id) it.copy(title = cleanName, path = newPath) else it
+                            }
                         }
                     }
                     return@withContext null
-                } catch (e: SecurityException) {
-                    val pendingIntent = android.provider.MediaStore.createWriteRequest(context.contentResolver, listOf(contentUri))
+                } catch (_: SecurityException) {
+                    val pendingIntent = MediaStore.createWriteRequest(context.contentResolver, listOf(contentUri))
                     return@withContext pendingIntent.intentSender
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
             } else {
                 try {
-                    val file = java.io.File(video.path)
+                    val file = File(video.path)
                     if (file.exists()) {
                         val dir = file.parentFile
                         val ext = file.extension
-                        val newTitle = newName.replace("/", "_")
-                        val newFileName = if (ext.isNotEmpty()) "$newTitle.$ext" else newTitle
-                        val newFile = java.io.File(dir, newFileName)
+                        val newFileName = if (ext.isNotEmpty()) "$cleanName.$ext" else cleanName
+                        val newFile = File(dir, newFileName)
                         if (file.renameTo(newFile)) {
-                            android.media.MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath, newFile.absolutePath), null, null)
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                val updatedVideo = video.copy(
-                                    title = newName,
-                                    uriString = "file://" + newFile.absolutePath,
-                                    path = newFile.absolutePath
-                                )
-                                _videosList.value = _videosList.value.map { if (it.id == video.id) updatedVideo else it }
+                            MediaScannerConnection.scanFile(
+                                context,
+                                arrayOf(file.absolutePath, newFile.absolutePath),
+                                null,
+                                null,
+                            )
+                            withContext(Dispatchers.Main) {
+                                _videosList.value = _videosList.value.map {
+                                    if (it.id == video.id) {
+                                        it.copy(
+                                            title = cleanName,
+                                            uriString = "file://${newFile.absolutePath}",
+                                            path = newFile.absolutePath,
+                                        )
+                                    } else it
+                                }
                             }
                         }
                     }
@@ -188,19 +279,93 @@ class VideosViewModel : ViewModel() {
             }
             return@withContext null
         }
-    }
 
-    private fun formatDuration(durationMillis: Long): String {
-        val totalSecs = (durationMillis / 1000).coerceAtLeast(0)
-        val mins = totalSecs / 60
-        val secs = totalSecs % 60
-        return String.format("%02d:%02d", mins, secs)
-    }
+    companion object {
+        fun resolveFolderPath(dataPath: String, relativePath: String): String {
+            if (dataPath.isNotBlank()) {
+                val parent = File(dataPath).parent
+                if (!parent.isNullOrBlank()) return parent
+            }
+            return relativePath.trimEnd('/').ifBlank { "Videos" }
+        }
 
-    private fun formatSize(bytes: Long): String {
-        if (bytes <= 0) return "0 B"
-        val units = arrayOf("B", "KB", "MB", "GB", "TB")
-        val digitGroups = (Math.log10(bytes.toDouble()) / Math.log10(1024.0)).toInt()
-        return java.text.DecimalFormat("#,##0.#").format(bytes / Math.pow(1024.0, digitGroups.toDouble())) + " " + units[digitGroups]
+        fun resolveFolderName(bucketName: String, folderPath: String): String {
+            val normalizedPath = folderPath.trimEnd('/')
+            val candidate = bucketName.trim().ifBlank { normalizedPath.substringAfterLast('/') }
+            if (candidate == "0" || normalizedPath.equals("/storage/emulated/0", ignoreCase = true)) {
+                return "Internal storage"
+            }
+            return candidate.ifBlank { "Videos" }
+        }
+
+        fun filterAndSort(
+            videos: List<Video>,
+            query: String,
+            sortField: VideoSortField,
+            ascending: Boolean,
+        ): List<Video> {
+            val filtered = if (query.isBlank()) {
+                videos
+            } else {
+                val q = query.trim().lowercase(Locale.ROOT)
+                videos.filter {
+                    it.title.lowercase(Locale.ROOT).contains(q) ||
+                        it.folderName.lowercase(Locale.ROOT).contains(q)
+                }
+            }
+            val sorted = when (sortField) {
+                VideoSortField.TITLE -> filtered.sortedBy { it.title.lowercase(Locale.ROOT) }
+                VideoSortField.DATE -> filtered.sortedBy { it.dateModified }
+                VideoSortField.DURATION -> filtered.sortedBy { it.durationMs }
+                VideoSortField.SIZE -> filtered.sortedBy { it.sizeBytes }
+            }
+            return if (ascending) sorted else sorted.reversed()
+        }
+
+        fun groupIntoFolders(
+            videos: List<Video>,
+            sortField: VideoSortField,
+            ascending: Boolean,
+        ): List<VideoFolderItem> {
+            val grouped = videos.groupBy { it.folderPath.ifBlank { it.folderName } }
+                .map { (path, items) ->
+                    val latest = items.maxByOrNull { it.dateModified } ?: items.first()
+                    VideoFolderItem(
+                        folderPath = path,
+                        folderName = latest.folderName.ifBlank { "Videos" },
+                        videoCount = items.size,
+                        totalSizeBytes = items.sumOf { it.sizeBytes },
+                        latestModified = items.maxOfOrNull { it.dateModified } ?: 0L,
+                        thumbnailUri = latest.uriString,
+                        videos = items,
+                    )
+                }
+            val sorted = when (sortField) {
+                VideoSortField.TITLE -> grouped.sortedBy { it.folderName.lowercase(Locale.ROOT) }
+                VideoSortField.DATE -> grouped.sortedBy { it.latestModified }
+                VideoSortField.DURATION -> grouped.sortedBy { it.videos.sumOf { v -> v.durationMs } }
+                VideoSortField.SIZE -> grouped.sortedBy { it.totalSizeBytes }
+            }
+            return if (ascending) sorted else sorted.reversed()
+        }
+
+        fun formatDuration(durationMillis: Long): String {
+            val totalSecs = (durationMillis / 1000L).coerceAtLeast(0L)
+            val hours = totalSecs / 3600L
+            val mins = (totalSecs % 3600L) / 60L
+            val secs = totalSecs % 60L
+            return if (hours > 0L) {
+                String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
+            } else {
+                String.format(Locale.US, "%02d:%02d", mins, secs)
+            }
+        }
+
+        fun formatSize(bytes: Long): String {
+            if (bytes <= 0L) return "0 B"
+            val units = arrayOf("B", "KB", "MB", "GB", "TB")
+            val digitGroups = (log10(bytes.toDouble()) / log10(1024.0)).toInt().coerceIn(0, units.lastIndex)
+            return DecimalFormat("#,##0.#").format(bytes / 1024.0.pow(digitGroups.toDouble())) + " " + units[digitGroups]
+        }
     }
 }
