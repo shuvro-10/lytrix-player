@@ -33,7 +33,7 @@ object SpotifyLikeOutbox {
         val cleanId = spotifyTrackId.removePrefix("spotify_").removePrefix("spotify:track:").trim()
         if (cleanId.isBlank()) return
         val appCtx = context.applicationContext
-        if (!SpotifyPreferencesManager.isLoggedIn(appCtx) ||
+        if (!SpotifyPreferencesManager.isActive(appCtx) ||
             !SpotifyPreferencesManager.isLikesPushEnabled(appCtx)
         ) {
             return
@@ -51,7 +51,7 @@ object SpotifyLikeOutbox {
 
     suspend fun flush(context: Context): Int {
         val appCtx = context.applicationContext
-        if (!SpotifyPreferencesManager.isLoggedIn(appCtx) ||
+        if (!SpotifyPreferencesManager.isActive(appCtx) ||
             !SpotifyPreferencesManager.isLikesPushEnabled(appCtx)
         ) {
             return 0

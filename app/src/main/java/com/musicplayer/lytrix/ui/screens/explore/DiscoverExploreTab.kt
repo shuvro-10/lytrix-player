@@ -158,6 +158,13 @@ fun DiscoverExploreTab(
         }
     }
 
+    LaunchedEffect(exploreYtMusicSections) {
+        if (exploreYtMusicSections.isNotEmpty()) {
+            com.musicplayer.lytrix.data.preferences.DiscoverSectionPreferences
+                .rememberDiscoveredYtSections(context, exploreYtMusicSections.map { it.title })
+        }
+    }
+
     val exploreChipsRow: @Composable () -> Unit = {
         val exploreChipsList = remember(isSpotifyAvailable) {
             buildList {
@@ -362,7 +369,9 @@ fun DiscoverExploreTab(
                             items(4) { LytrixSongItemShimmer() }
                         } else {
                             val ads = BannerCounter()
-                            exploreYtMusicSections.forEach { section ->
+                            exploreYtMusicSections
+                                .filter { exploreSectionConfig.isYtSectionVisible(it.title) }
+                                .forEach { section ->
                                 rowWithBanner(ads) {
                                     MetroHomeShelfRenderer(
                                         section = section,

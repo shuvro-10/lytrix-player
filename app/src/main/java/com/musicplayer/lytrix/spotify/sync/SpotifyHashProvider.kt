@@ -9,6 +9,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object SpotifyHashProvider {
 
+    const val BUNDLED_LAST_UPDATED_ISO = "2026-12-29T14:48:29Z"
+
     enum class HashSource { HARDCODED, CACHED, REMOTE }
 
     data class GqlHashEntry(
@@ -34,15 +36,15 @@ object SpotifyHashProvider {
                 previousHash = "390c78e5b951029bad359785e69b07b536a509c581cbcd0aded5e5067f187455",
             ),
             "fetchPlaylist" to GqlHashEntry(
-                hash = "9d10e82a075b6d371a5a8161fc8b1b802ca55971d52bb79d127a0251a432c57e",
-                previousHash = "21ea11a6ac75a5f3e01fd365d29c18e0a4a8b7dc09f89bbb5d73910190c6acaf",
+                hash = "5c94045b048151be305a86df3e5c339309cbe07082e2f7975dbf14b055b06e6b",
+                previousHash = "9d10e82a075b6d371a5a8161fc8b1b802ca55971d52bb79d127a0251a432c57e",
             ),
             "fetchLibraryTracks" to GqlHashEntry(
                 hash = "087278b20b743578a6262c2b0b4bcd20d879c503cc359a2285baf083ef944240",
             ),
             "searchDesktop" to GqlHashEntry(
                 hash = "dd4baf2c2759133c5422531bda654eadd8363589991778e0496abb8b9d9a40bc",
-                previousHash = "eef7cc54888d91bdd6802623477873caa3948ae173a0c34fd86827b267e94c03",
+                previousHash = "db61238974d27839a136c9dc02bfdbe3fab7635f21cf85976ebff9a1ee281345",
             ),
             "searchTracks" to GqlHashEntry(
                 hash = "bc1ca2fcd0ba1013a0fc88e6cc4f190af501851e3dafd3e1ef85840297694428",
@@ -87,8 +89,8 @@ object SpotifyHashProvider {
                 previousHash = "f5c4e6d668f5716464a231c1cc8b22c1cbf6ad68b09929fd7de813a30581298b",
             ),
             "home" to GqlHashEntry(
-                hash = "e8cedfc1aa7cc8bad7a83a3f39456164fbca7eb92dd626640a5910991ec898c0",
-                previousHash = "5fb7da7a03ee2776c0670856609cb85a189a3cecc36cc160b91cde79063b9cf1",
+                hash = "b15801631eddd11480e2ffff75f2e7e68678c3f2fa4e9893829ee6b7dff1ff0b",
+                previousHash = "e8cedfc1aa7cc8bad7a83a3f39456164fbca7eb92dd626640a5910991ec898c0",
             ),
         )
         hashes.putAll(defaults)

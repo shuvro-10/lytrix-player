@@ -821,12 +821,38 @@ fun GlobalYtPlaylistOverlay(viewModel: PlayerViewModel, onNavigateToArtist: (Str
                                 showBottomSheet = false
                             },
                             onGoToArtist = {
-                                val cleanArtist = viewModel.cleanArtistDisplayName(selectedBottomSong!!.artist)
-                                val parsedArtists = cleanArtist.split(",", " & ").map { it.trim() }.filter { it.isNotBlank() }
-                                if (parsedArtists.isNotEmpty()) {
-                                    onNavigateToArtist(parsedArtists.first())
-                                }
+                                val target = selectedBottomSong!!
                                 showBottomSheet = false
+                                val directYtId = target.artistId?.takeIf { it.startsWith("UC") || it.startsWith("HC") }
+                                val cleanArtist = viewModel.cleanArtistDisplayName(target.artist)
+                                val parsedArtists = cleanArtist.split(",", " & ").map { it.trim() }.filter { it.isNotBlank() }
+                                val spId = if (target.id.startsWith("spotify_") && com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.isActive(context)) {
+                                    com.musicplayer.lytrix.spotify.SpotifyRepository.findCachedSpotifyArtistId(target.id, parsedArtists.firstOrNull())
+                                        ?: target.artistId?.removePrefix("spotify_artist_")?.takeIf { it.isNotBlank() && it != target.artistId }
+                                } else null
+                                when {
+                                    !spId.isNullOrBlank() -> {
+                                        viewModel.closeYtPlaylist()
+                                        onNavigateToArtist("SPOTIFY_ARTIST|$spId|${parsedArtists.firstOrNull() ?: target.artist}")
+                                    }
+                                    directYtId != null -> {
+                                        viewModel.closeYtPlaylist()
+                                        onNavigateToArtist(directYtId)
+                                    }
+                                    !isJioSaavnItem && !target.id.startsWith("spotify_") && target.id.length == 11 -> {
+                                        viewModel.closeYtPlaylist()
+                                        viewModel.resolveAndOpenArtistForVideo(
+                                            videoId = target.id,
+                                            context = context,
+                                            onNavigateToArtist = onNavigateToArtist,
+                                            fallbackArtistName = parsedArtists.firstOrNull(),
+                                        )
+                                    }
+                                    parsedArtists.isNotEmpty() -> {
+                                        viewModel.closeYtPlaylist()
+                                        onNavigateToArtist(parsedArtists.first())
+                                    }
+                                }
                             },
                             onViewAlbum = if (!isJioSaavnItem) {
                                 {

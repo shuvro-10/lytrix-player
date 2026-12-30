@@ -143,12 +143,14 @@ enum class DiscoverLibraryFilter(val label: String) {
 
 enum class DiscoverLibrarySort(val label: String) {
     RECENT("Date added"),
+    RECENTLY_PLAYED("Recently played"),
     NAME("Name"),
     COUNT("Song count"),
     ARTIST("Artist");
 
     fun isAvailableFor(filter: DiscoverLibraryFilter?): Boolean = when (this) {
         RECENT -> true
+        RECENTLY_PLAYED -> filter == null || filter == DiscoverLibraryFilter.PLAYLISTS || filter == DiscoverLibraryFilter.ALBUMS
         NAME -> true
         COUNT -> filter == null || filter == DiscoverLibraryFilter.PLAYLISTS || filter == DiscoverLibraryFilter.ALBUMS
         ARTIST -> filter == DiscoverLibraryFilter.SONGS
@@ -163,6 +165,7 @@ data class DiscoverCollectionEntry(
     val addedTimeMs: Long,
     val isAlbum: Boolean,
     val isPinned: Boolean = false,
+    val lastPlayedTimeMs: Long = 0L,
 )
 
 /**
@@ -211,6 +214,12 @@ object DiscoverLibraryMath {
             DiscoverLibrarySort.COUNT -> compareByDescending<DiscoverCollectionEntry> { it.isPinned }
                 .thenComparing { a, b ->
                     val cmp = a.count.compareTo(b.count)
+                    if (ascending) cmp else -cmp
+                }
+            DiscoverLibrarySort.RECENTLY_PLAYED -> compareByDescending<DiscoverCollectionEntry> { it.isPinned }
+                .thenComparing { a, b ->
+                    val primary = a.lastPlayedTimeMs.compareTo(b.lastPlayedTimeMs)
+                    val cmp = if (primary != 0) primary else a.addedTimeMs.compareTo(b.addedTimeMs)
                     if (ascending) cmp else -cmp
                 }
             else -> compareByDescending<DiscoverCollectionEntry> { it.isPinned }

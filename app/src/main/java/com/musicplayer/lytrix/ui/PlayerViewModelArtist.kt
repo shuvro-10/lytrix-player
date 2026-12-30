@@ -226,19 +226,26 @@ fun PlayerViewModel.loadArtistPage(artistQuery: String, context: Context) {
             }
 
             if (finalArtistId == null) {
-                val normQuery = cleanQuery.lowercase().replace(Regex("[^a-z0-9]"), "")
+                fun stripArtistNoise(s: String): String = s
+                    .replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\s*(vevo|official|music)$", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                val strippedQuery = stripArtistNoise(cleanQuery)
+                val normQuery = strippedQuery.lowercase().replace(Regex("[^a-z0-9\\u0980-\\u09FF\\u0900-\\u097F]"), "")
                 val artistSearch = com.musicplayer.lytrix.innertube.YouTube.search(
-                    query = cleanQuery,
+                    query = strippedQuery.ifBlank { cleanQuery },
                     filter = com.musicplayer.lytrix.innertube.YouTube.SearchFilter.FILTER_ARTIST,
                     useAccountContext = false
                 ).getOrNull()
                 val artistCandidates = artistSearch?.items?.filterIsInstance<com.musicplayer.lytrix.innertube.models.ArtistItem>().orEmpty()
                 finalArtistId = artistCandidates.firstOrNull {
-                    it.title.equals(cleanQuery, ignoreCase = true)
+                    stripArtistNoise(it.title).equals(strippedQuery, ignoreCase = true)
                 }?.id ?: artistCandidates.firstOrNull {
-                    normQuery.isNotEmpty() && it.title.lowercase().replace(Regex("[^a-z0-9]"), "") == normQuery
+                    normQuery.isNotEmpty() &&
+                        stripArtistNoise(it.title).lowercase().replace(Regex("[^a-z0-9\\u0980-\\u09FF\\u0900-\\u097F]"), "") == normQuery
                 }?.id ?: artistCandidates.firstOrNull {
-                    normQuery.isNotEmpty() && it.title.lowercase().replace(Regex("[^a-z0-9]"), "").contains(normQuery)
+                    strippedQuery.length >= 3 &&
+                        Regex("\\b${Regex.escape(strippedQuery)}\\b", RegexOption.IGNORE_CASE).containsMatchIn(stripArtistNoise(it.title))
                 }?.id ?: artistCandidates.firstOrNull()?.id
             }
 
@@ -303,10 +310,15 @@ fun PlayerViewModel.resolveAndOpenArtistForVideo(
     videoId: String,
     context: Context,
     onNavigateToArtist: (String) -> Unit,
+    fallbackArtistName: String? = null,
 ) {
     val cleanId = videoId.trim()
     if (cleanId.isBlank() || cleanId.startsWith("spotify_")) {
-        Toast.makeText(context, "Artist not found", Toast.LENGTH_SHORT).show()
+        if (!fallbackArtistName.isNullOrBlank()) {
+            onNavigateToArtist(fallbackArtistName)
+        } else {
+            Toast.makeText(context, "Artist not found", Toast.LENGTH_SHORT).show()
+        }
         return
     }
     viewModelScope.launch(Dispatchers.IO) {
@@ -314,8 +326,9 @@ fun PlayerViewModel.resolveAndOpenArtistForVideo(
             videoId = cleanId,
             client = com.musicplayer.lytrix.innertube.models.YouTubeClient.WEB_REMIX,
         ).getOrNull()
-        val target = player?.videoDetails?.channelId?.takeIf { it.startsWith("UC") }
+        val target = player?.videoDetails?.channelId?.takeIf { it.startsWith("UC") || it.startsWith("HC") }
             ?: player?.videoDetails?.author?.takeIf { it.isNotBlank() }
+            ?: fallbackArtistName?.takeIf { it.isNotBlank() }
         withContext(Dispatchers.Main) {
             if (!target.isNullOrBlank()) {
                 onNavigateToArtist(target)

@@ -25,6 +25,7 @@ class SpotifyPreferencesManager(private val context: Context) {
         val ACCOUNT_AVATAR_KEY = stringPreferencesKey("spotify_account_avatar")
         val PRODUCT_KEY = stringPreferencesKey("spotify_product")
 
+        val USE_SPOTIFY_KEY = booleanPreferencesKey("spotify_use_enabled")
         val LYRICS_ENABLED_KEY = booleanPreferencesKey("spotify_lyrics_enabled")
         val CANVAS_ENABLED_KEY = booleanPreferencesKey("spotify_canvas_enabled")
         val ANIMATED_ARTWORK_KEY = booleanPreferencesKey("spotify_animated_artwork")
@@ -56,6 +57,10 @@ class SpotifyPreferencesManager(private val context: Context) {
 
         @Volatile
         var isSpotifyLoggedIn: Boolean = false
+            private set
+
+        @Volatile
+        var isUseSpotifyEnabledCached: Boolean = true
             private set
 
         @Volatile
@@ -114,6 +119,16 @@ class SpotifyPreferencesManager(private val context: Context) {
         fun isLoggedIn(context: Context): Boolean {
             getInstance(context)
             return isSpotifyLoggedIn
+        }
+
+        fun isActive(context: Context): Boolean {
+            getInstance(context)
+            return isSpotifyLoggedIn && isUseSpotifyEnabledCached
+        }
+
+        fun isUseSpotifyEnabled(context: Context): Boolean {
+            getInstance(context)
+            return isUseSpotifyEnabledCached
         }
 
         fun isLyricsEnabled(context: Context): Boolean {
@@ -179,6 +194,7 @@ class SpotifyPreferencesManager(private val context: Context) {
                 currentSpDc = spDc.ifBlank { null }
                 currentAccessToken = prefs[ACCESS_TOKEN_KEY]?.ifBlank { null }
                 isSpotifyLoggedIn = spDc.isNotBlank()
+                isUseSpotifyEnabledCached = prefs[USE_SPOTIFY_KEY] ?: true
                 isLyricsEnabledCached = prefs[LYRICS_ENABLED_KEY] ?: false
                 isCanvasEnabledCached = prefs[CANVAS_ENABLED_KEY] ?: false
                 isAnimatedArtworkEnabledCached = prefs[ANIMATED_ARTWORK_KEY] ?: false
@@ -205,6 +221,14 @@ class SpotifyPreferencesManager(private val context: Context) {
 
     val isLoggedIn: Flow<Boolean> = context.spotifyDataStore.data.map {
         (it[SP_DC_KEY] ?: "").isNotBlank()
+    }
+
+    val useSpotify: Flow<Boolean> = context.spotifyDataStore.data.map {
+        it[USE_SPOTIFY_KEY] ?: true
+    }
+
+    val isActiveFlow: Flow<Boolean> = context.spotifyDataStore.data.map {
+        (it[SP_DC_KEY] ?: "").isNotBlank() && (it[USE_SPOTIFY_KEY] ?: true)
     }
 
     val lyricsEnabled: Flow<Boolean> = context.spotifyDataStore.data.map { it[LYRICS_ENABLED_KEY] ?: false }
@@ -267,6 +291,11 @@ class SpotifyPreferencesManager(private val context: Context) {
             if (id.isNotBlank()) prefs[ACCOUNT_ID_KEY] = id
             if (product.isNotBlank()) prefs[PRODUCT_KEY] = product
         }
+    }
+
+    suspend fun setUseSpotify(enabled: Boolean) {
+        isUseSpotifyEnabledCached = enabled
+        context.spotifyDataStore.edit { it[USE_SPOTIFY_KEY] = enabled }
     }
 
     suspend fun setLyricsEnabled(enabled: Boolean) {

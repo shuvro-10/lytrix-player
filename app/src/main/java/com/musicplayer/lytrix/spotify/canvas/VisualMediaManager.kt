@@ -63,7 +63,7 @@ object VisualMediaManager {
         }
 
         val spotifyPrefs = SpotifyPreferencesManager.getInstance(context)
-        val isSpotifyLoggedIn = spotifyPrefs.spDc.first().isNotBlank()
+        val isSpotifyLoggedIn = spotifyPrefs.spDc.first().isNotBlank() && spotifyPrefs.useSpotify.first()
 
         val contentOrder = artworkPrefs.canvasContentOrder.value
         val enabledSources = artworkPrefs.canvasEnabledSources.value

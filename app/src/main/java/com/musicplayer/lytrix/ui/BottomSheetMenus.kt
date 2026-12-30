@@ -202,7 +202,7 @@ fun PlayerBottomSheetController(
                 },
                 onAddToSpotifyPlaylist = if (
                     song?.originalId?.startsWith("spotify_") == true &&
-                    com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.isLoggedIn(context)
+                    com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.isActive(context)
                 ) {
                     { showSpotifyPlaylistDialog = true }
                 } else null,
@@ -606,8 +606,23 @@ fun OnlineSongMenu(
                                 onNavigateToArtist("PODCAST_$targetShow")
                             }
                         } else {
+                            val spOrigId = song?.originalId?.takeIf { it.startsWith("spotify_") }
+                            val spActive = spOrigId != null && com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.isActive(context)
+                            val cachedSpArtists = if (spActive) {
+                                com.musicplayer.lytrix.spotify.SpotifyRepository.getCachedTrackArtists(spOrigId)
+                            } else emptyList()
+                            val directChannelId = song?.channelId?.takeIf { it.startsWith("UC") || it.startsWith("HC") }
                             when {
-                                parsedArtists.size > 1 -> showArtistSelection = true
+                                parsedArtists.size > 1 || cachedSpArtists.size > 1 -> showArtistSelection = true
+                                spActive && cachedSpArtists.size == 1 -> {
+                                    val (spId, spName) = cachedSpArtists.first()
+                                    onDismiss()
+                                    onNavigateToArtist("SPOTIFY_ARTIST|$spId|$spName")
+                                }
+                                directChannelId != null -> {
+                                    onDismiss()
+                                    onNavigateToArtist(directChannelId)
+                                }
                                 parsedArtists.isNotEmpty() -> {
                                     onDismiss()
                                     onNavigateToArtist(parsedArtists.first())
@@ -851,7 +866,8 @@ fun OnlineSongMenu(
                         modifier = Modifier.padding(bottom = 12.dp)
                     )
                     LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
-                        items(parsedArtists) { artistName ->
+                        items(parsedArtists.indices.toList()) { idx ->
+                            val artistName = parsedArtists[idx]
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -859,7 +875,16 @@ fun OnlineSongMenu(
                                     .clickable {
                                         showArtistSelection = false
                                         onDismiss()
-                                        onNavigateToArtist(artistName)
+                                        val spOrigId = song?.originalId?.takeIf { it.startsWith("spotify_") }
+                                        val spId = if (spOrigId != null && com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.isActive(context)) {
+                                            com.musicplayer.lytrix.spotify.SpotifyRepository.findCachedSpotifyArtistId(spOrigId, artistName)
+                                        } else null
+                                        val directChannel = if (idx == 0) song?.channelId?.takeIf { it.startsWith("UC") || it.startsWith("HC") } else null
+                                        when {
+                                            !spId.isNullOrBlank() -> onNavigateToArtist("SPOTIFY_ARTIST|$spId|$artistName")
+                                            directChannel != null -> onNavigateToArtist(directChannel)
+                                            else -> onNavigateToArtist(artistName)
+                                        }
                                     }
                                     .padding(vertical = 10.dp, horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically

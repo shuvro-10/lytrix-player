@@ -974,6 +974,40 @@ class MainActivity : ComponentActivity() {
 
 
 
+                val navigateToArtistOrSpotify: (String) -> Unit = { rawTarget ->
+                    if (rawTarget.startsWith("SPOTIFY_ARTIST|")) {
+                        val parts = rawTarget.split("|", limit = 3)
+                        val spId = parts.getOrNull(1).orEmpty()
+                        val spName = parts.getOrNull(2).orEmpty().ifBlank { "Artist" }
+                        isNowPlayingExpanded = false
+                        if (spId.isNotBlank()) {
+                            playerViewModel.requestOpenSpotifyCollection(
+                                com.musicplayer.lytrix.spotify.SpotifyCatalogCard(
+                                    id = spId,
+                                    title = spName,
+                                    subtitle = "Artist",
+                                    imageUrl = "",
+                                    type = com.musicplayer.lytrix.spotify.SpotifyCardType.ARTIST,
+                                ),
+                            )
+                        } else {
+                            navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(spName)}")
+                        }
+                    } else {
+                        val cleaned = if (
+                            rawTarget.startsWith("UC") ||
+                            rawTarget.startsWith("HC") ||
+                            rawTarget.startsWith("AUDIOBOOK_") ||
+                            rawTarget.startsWith("PODCAST_")
+                        ) {
+                            rawTarget
+                        } else {
+                            playerViewModel.cleanArtistDisplayName(rawTarget)
+                        }
+                        isNowPlayingExpanded = false
+                        navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(cleaned)}")
+                    }
+                }
                 var videoToPlay by remember { mutableStateOf<com.musicplayer.lytrix.model.Video?>(null) }
                 var videoStartPositionMs by remember { mutableStateOf<Long?>(null) }
                 val openLocalVideoFromAudio: (com.musicplayer.lytrix.model.Video) -> Unit = { v ->
@@ -1449,19 +1483,7 @@ class MainActivity : ComponentActivity() {
 
                                             },
 
-                                            onNavigateToArtist = { artistName ->
-
-                                                navController.navigate(
-
-                                                    "ArtistDetailScreen/${
-
-                                                        android.net.Uri.encode(playerViewModel.cleanArtistDisplayName(artistName))
-
-                                                    }"
-
-                                                )
-
-                                            },
+                                            onNavigateToArtist = navigateToArtistOrSpotify,
 
                                             onNavigateToListenTogether = {
                                                 returnToNowPlaying = false
@@ -2032,7 +2054,7 @@ class MainActivity : ComponentActivity() {
 
                             ) {
 
-                                com.musicplayer.lytrix.ui.GlobalYtPlaylistOverlay(viewModel = playerViewModel, onNavigateToArtist = { id -> navController.navigate("ArtistDetailScreen/$id") })
+                                com.musicplayer.lytrix.ui.GlobalYtPlaylistOverlay(viewModel = playerViewModel, onNavigateToArtist = navigateToArtistOrSpotify)
 
                             }
 
@@ -2110,9 +2132,7 @@ class MainActivity : ComponentActivity() {
                                             onOpenSleepTimer = {
                                                 currentSheetType = BottomSheetType.SLEEP_TIMER; isMenuSheetOpen = true
                                             },
-                                            onNavigateToArtist = { artistName ->
-                                                navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(playerViewModel.cleanArtistDisplayName(artistName))}")
-                                            },
+                                            onNavigateToArtist = navigateToArtistOrSpotify,
                                             onPlayVideo = openLocalVideoFromAudio
                                         )
                                         }
@@ -2139,9 +2159,7 @@ class MainActivity : ComponentActivity() {
                                             onToggleFavorite = { playerViewModel.toggleFavorite(song.id) },
                                             onOpenMenu = { currentSheetType = BottomSheetType.MAIN; isMenuSheetOpen = true },
                                             onOpenSleepTimer = { currentSheetType = BottomSheetType.SLEEP_TIMER; isMenuSheetOpen = true },
-                                            onNavigateToArtist = { artistName ->
-                                                navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(playerViewModel.cleanArtistDisplayName(artistName))}")
-                                            },
+                                            onNavigateToArtist = navigateToArtistOrSpotify,
                                             onPlayVideo = openLocalVideoFromAudio
                                         )
                                         }
@@ -2168,9 +2186,7 @@ class MainActivity : ComponentActivity() {
                                             onToggleFavorite = { playerViewModel.toggleFavorite(song.id) },
                                             onOpenMenu = { currentSheetType = BottomSheetType.MAIN; isMenuSheetOpen = true },
                                             onOpenSleepTimer = { currentSheetType = BottomSheetType.SLEEP_TIMER; isMenuSheetOpen = true },
-                                            onNavigateToArtist = { artistName ->
-                                                navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(playerViewModel.cleanArtistDisplayName(artistName))}")
-                                            },
+                                            onNavigateToArtist = navigateToArtistOrSpotify,
                                             onPlayVideo = openLocalVideoFromAudio
                                         )
                                         }
@@ -2255,11 +2271,7 @@ class MainActivity : ComponentActivity() {
 
                                             },
 
-                                            onNavigateToArtist = { artistName ->
-
-                                                navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(playerViewModel.cleanArtistDisplayName(artistName))}")
-
-                                            },
+                                            onNavigateToArtist = navigateToArtistOrSpotify,
 
                                             onPlayVideo = openLocalVideoFromAudio
 
@@ -2415,7 +2427,7 @@ class MainActivity : ComponentActivity() {
 
                                         isNowPlayingExpanded = false
 
-                                        navController.navigate("ArtistDetailScreen/${android.net.Uri.encode(playerViewModel.cleanArtistDisplayName(artistName))}")
+                                        navigateToArtistOrSpotify(artistName)
 
                                     },
 

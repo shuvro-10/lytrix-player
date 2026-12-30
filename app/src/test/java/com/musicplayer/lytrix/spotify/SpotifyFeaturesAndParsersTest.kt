@@ -451,4 +451,45 @@ class SpotifyFeaturesAndParsersTest {
         assertTrue(explicitSong.explicit)
         assertFalse(cleanSong.explicit)
     }
+
+    @Test
+    fun spotifyPlainText_stripsMarkupAndDecodesEntitiesWhilePreservingHearts() {
+        val raw = "Check out <a href=\"spotify:playlist:123\">Top Hits</a> &amp; more<br/>Love &lt;3 &#x27;26"
+        assertEquals("Check out Top Hits & more\nLove <3 '26", SpotifyRepository.spotifyPlainText(raw))
+        assertEquals("Keep <3 intact", SpotifyRepository.spotifyPlainText("Keep <3 intact"))
+    }
+
+    @Test
+    fun collectMissingOnYouTubeIds_doesNotBlockSpotifyUnplayableTracks() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tracks = listOf(
+            com.musicplayer.lytrix.model.JioSaavnSong("spotify_removed1", "Old Hit", "Artist", "", ""),
+        )
+        val missing = SpotifyRepository.collectMissingOnYouTubeIds(
+            context = context,
+            tracks = tracks,
+            unplayableIds = setOf("spotify_removed1"),
+        )
+        assertFalse("spotify_removed1" in missing)
+    }
+
+    @Test
+    fun spotifyHashSync_rejectsStaleRegistryOlderThanBundled() {
+        val staleJson = """
+            {
+              "schema_version": 1,
+              "last_updated": "2025-01-01T00:00:00Z",
+              "operations": {
+                "fetchPlaylist": {
+                  "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              }
+            }
+        """.trimIndent()
+        val applied = com.musicplayer.lytrix.spotify.sync.SpotifyHashSync.parseAndApply(
+            staleJson,
+            com.musicplayer.lytrix.spotify.sync.SpotifyHashProvider.HashSource.CACHED,
+        )
+        assertFalse(applied)
+    }
 }

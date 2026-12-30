@@ -215,6 +215,7 @@ fun OnlineSettingsScreen(
     val spotifyPrefManager = remember { SpotifyPreferencesManager.getInstance(context) }
 
     val isSpotifyLoggedIn by spotifyPrefManager.isLoggedIn.collectAsState(initial = false)
+    val spotifyUseEnabled by spotifyPrefManager.useSpotify.collectAsState(initial = true)
     val spotifyAccountName by spotifyPrefManager.accountName.collectAsState(initial = "")
     val spotifyAvatarUrl by spotifyPrefManager.accountAvatarUrl.collectAsState(initial = "")
     val spotifyLyricsEnabled by spotifyPrefManager.lyricsEnabled.collectAsState(initial = false)
@@ -261,8 +262,8 @@ fun OnlineSettingsScreen(
         }
     }
 
-    LaunchedEffect(isSpotifyLoggedIn, activeSubPage) {
-        if (isSpotifyLoggedIn && (spotifyAccountName.isBlank() || spotifyAvatarUrl.isBlank())) {
+    LaunchedEffect(isSpotifyLoggedIn, spotifyUseEnabled, activeSubPage) {
+        if (isSpotifyLoggedIn && spotifyUseEnabled && (spotifyAccountName.isBlank() || spotifyAvatarUrl.isBlank())) {
             runCatching { com.musicplayer.lytrix.spotify.SpotifyRepository.fetchAndSaveUserProfile(context) }
         }
     }
@@ -296,6 +297,7 @@ fun OnlineSettingsScreen(
         OnlineSettingsSubPage.SPOTIFY -> {
             SpotifySubPage(
                 isLoggedIn = isSpotifyLoggedIn,
+                useSpotify = spotifyUseEnabled,
                 accountName = spotifyAccountName,
                 avatarUrl = spotifyAvatarUrl,
                 lyricsEnabled = spotifyLyricsEnabled,
@@ -310,6 +312,7 @@ fun OnlineSettingsScreen(
                 onBack = handleSubPageBack,
                 onLogin = onNavigateToSpotifyLogin,
                 onDisconnect = { showSpotifyLogoutDialog = true },
+                onUseSpotifyChange = { scope.launch { spotifyPrefManager.setUseSpotify(it) } },
                 onLyricsChange = { scope.launch { spotifyPrefManager.setLyricsEnabled(it) } },
                 onPlaylistsChange = { scope.launch { spotifyPrefManager.setPlaylistsEnabled(it) } },
                 onHomeChange = { scope.launch { spotifyPrefManager.setHomeEnabled(it) } },
@@ -1283,6 +1286,7 @@ private fun YouTubeAccountSubPage(
 @Composable
 private fun SpotifySubPage(
     isLoggedIn: Boolean,
+    useSpotify: Boolean,
     accountName: String,
     avatarUrl: String,
     lyricsEnabled: Boolean,
@@ -1297,6 +1301,7 @@ private fun SpotifySubPage(
     onBack: () -> Unit,
     onLogin: () -> Unit,
     onDisconnect: () -> Unit,
+    onUseSpotifyChange: (Boolean) -> Unit,
     onLyricsChange: (Boolean) -> Unit,
     onPlaylistsChange: (Boolean) -> Unit,
     onHomeChange: (Boolean) -> Unit,
@@ -1364,13 +1369,34 @@ private fun SpotifySubPage(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text("Connected", style = MaterialTheme.typography.bodySmall, color = spotifyGreen)
+                        Text(
+                            text = if (useSpotify) "Connected" else "Paused",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (useSpotify) spotifyGreen else cs.onSurfaceVariant,
+                        )
                     }
                     OutlinedButton(onClick = onDisconnect) {
                         Text("Disconnect", color = cs.error)
                     }
                 }
             }
+            SettingsSubScreenGroup(
+                title = "Status",
+                items = listOf(
+                    SettingsSubScreenItem(
+                        title = "Use Spotify in Lytrix",
+                        description = "Switch off to hide Spotify and stop all Spotify requests without signing out",
+                        icon = TablerIcons.BrandSpotify,
+                        iconTint = if (useSpotify) spotifyGreen else cs.onSurfaceVariant,
+                        checked = useSpotify,
+                        trailingContent = {
+                            ExpressiveSwitch(checked = useSpotify, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
+                        },
+                        onClick = { onUseSpotifyChange(!useSpotify) },
+                    ),
+                ),
+            )
+            if (useSpotify) {
             SettingsSubScreenGroup(
                 title = "Features",
                 items = listOf(
@@ -1497,6 +1523,7 @@ private fun SpotifySubPage(
                     ),
                 ),
             )
+            }
         } else {
             SettingsSubScreenGroup(
                 title = "Connect Spotify",
@@ -2062,6 +2089,30 @@ private fun CustomizeHomeExploreSubPage(
             title = "Explore Tab (YouTube Music)",
             items = exploreItems,
         )
+        val liveYtSections by (playerViewModel?.exploreYtMusicSections?.collectAsState()
+            ?: remember { mutableStateOf(emptyList()) })
+        val allYtSectionTitles = remember(liveYtSections, cfg.discoveredYtSections) {
+            (liveYtSections.map { it.title } + cfg.discoveredYtSections)
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinctBy { prefs.normalizeYtSectionKey(it) }
+        }
+        if (cfg.showExploreYtSections && allYtSectionTitles.isNotEmpty()) {
+            SettingsSubScreenGroup(
+                title = "Individual YouTube Music Shelves",
+                items = allYtSectionTitles.map { sectionTitle ->
+                    val visible = cfg.isYtSectionVisible(sectionTitle)
+                    switchSettingsItem(
+                        title = sectionTitle,
+                        description = if (visible) "Shown on Explore → YouTube Music" else "Hidden from Explore",
+                        checked = visible,
+                        onCheckedChange = { next ->
+                            prefs.setYtSectionVisible(context, sectionTitle, next)
+                        },
+                    )
+                },
+            )
+        }
         SettingsSubScreenGroup(
             title = "Reset",
             items = listOf(

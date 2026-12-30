@@ -17,7 +17,14 @@ data class DiscoverSectionConfig(
     val showExploreCommunityPlaylists: Boolean = true,
     val showExploreMixes: Boolean = true,
     val showExploreYtSections: Boolean = true,
+    val hiddenYtSectionKeys: Set<String> = emptySet(),
+    val discoveredYtSections: List<String> = emptyList(),
 ) {
+    fun isYtSectionVisible(title: String): Boolean {
+        val key = DiscoverSectionPreferences.normalizeYtSectionKey(title)
+        return key.isBlank() || key !in hiddenYtSectionKeys
+    }
+
     fun hiddenCount(): Int = listOf(
         showHomeMoodChips,
         showHomeAtmosphereCard,
@@ -30,7 +37,7 @@ data class DiscoverSectionConfig(
         showExploreCommunityPlaylists,
         showExploreMixes,
         showExploreYtSections,
-    ).count { !it }
+    ).count { !it } + hiddenYtSectionKeys.size
 }
 
 /**
@@ -51,6 +58,11 @@ object DiscoverSectionPreferences {
     const val KEY_EXPLORE_COMMUNITY = "show_explore_community_playlists"
     const val KEY_EXPLORE_MIXES = "show_explore_mixes"
     const val KEY_EXPLORE_YT_SECTIONS = "show_explore_yt_sections"
+    const val KEY_HIDDEN_YT_SECTIONS = "hidden_yt_section_keys"
+    const val KEY_DISCOVERED_YT_SECTIONS = "discovered_yt_section_titles"
+
+    fun normalizeYtSectionKey(title: String): String =
+        title.trim().lowercase().replace(Regex("\\s+"), " ")
 
     private val _state = MutableStateFlow(DiscoverSectionConfig())
     @Volatile
@@ -82,7 +94,45 @@ object DiscoverSectionPreferences {
             showExploreCommunityPlaylists = prefs.getBoolean(KEY_EXPLORE_COMMUNITY, true),
             showExploreMixes = prefs.getBoolean(KEY_EXPLORE_MIXES, true),
             showExploreYtSections = prefs.getBoolean(KEY_EXPLORE_YT_SECTIONS, true),
+            hiddenYtSectionKeys = prefs.getStringSet(KEY_HIDDEN_YT_SECTIONS, emptySet())
+                ?.map { normalizeYtSectionKey(it) }
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                ?: emptySet(),
+            discoveredYtSections = prefs.getString(KEY_DISCOVERED_YT_SECTIONS, "")
+                .orEmpty()
+                .split("|")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct(),
         )
+    }
+
+    fun setYtSectionVisible(context: Context, title: String, visible: Boolean) {
+        val key = normalizeYtSectionKey(title)
+        if (key.isBlank()) return
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val updated = prefs.getStringSet(KEY_HIDDEN_YT_SECTIONS, emptySet()).orEmpty().toMutableSet()
+        if (visible) updated.remove(key) else updated.add(key)
+        prefs.edit().putStringSet(KEY_HIDDEN_YT_SECTIONS, updated).apply()
+        _state.value = read(appCtx)
+        loaded = true
+    }
+
+    fun rememberDiscoveredYtSections(context: Context, titles: List<String>) {
+        val clean = titles.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (clean.isEmpty()) return
+        val appCtx = context.applicationContext
+        val current = _state.value.discoveredYtSections
+        val merged = (clean + current).distinctBy { normalizeYtSectionKey(it) }.take(40)
+        if (merged == current) return
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DISCOVERED_YT_SECTIONS, merged.joinToString("|"))
+            .apply()
+        _state.value = read(appCtx)
+        loaded = true
     }
 
     fun setFlag(context: Context, key: String, visible: Boolean) {

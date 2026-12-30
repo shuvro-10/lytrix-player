@@ -107,7 +107,7 @@ object LyricsFetcher {
 
     fun getProviderNames(context: Context): List<String> {
         val list = mutableListOf<String>()
-        if (com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.isLoggedIn(context) &&
+        if (com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.isActive(context) &&
             com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.isLyricsEnabled(context)) {
             list.add("Spotify")
         }

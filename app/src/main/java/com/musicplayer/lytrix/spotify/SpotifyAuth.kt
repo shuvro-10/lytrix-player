@@ -68,15 +68,16 @@ object SpotifyAuth {
 
     /**
      * Fetches an internal web-player access token using session cookies and TOTP.
+     * Ported from Meld v1.1.0 SpotifyWebClient:
+     * - Uses local/known clock offset first without extra /api/server-time calls.
+     * - On HTTP 400 (device clock skew), fetches /api/server-time and retries once.
+     * - Immediately treats 3xx redirects containing `_authfailed=1` as session expired.
      */
     suspend fun fetchAccessToken(
         spDc: String,
         spKey: String = "",
     ): Result<SpotifyInternalToken> = runCatching {
         val nuance = fetchNuance()
-        val serverTimeSec = fetchServerTime()
-        val totp = generateTotp(nuance.s, serverTimeSec)
-
         val cookieHeader = buildString {
             append("sp_dc=$spDc")
             if (spKey.isNotEmpty()) {
@@ -84,12 +85,30 @@ object SpotifyAuth {
             }
         }
 
-        // Try with reason=transport first
-        var token = requestToken(totp, nuance.v, "transport", cookieHeader)
+        suspend fun attempt(reason: String, productType: String, timeSec: Long): TokenHttpResult {
+            val localCode = generateTotp(nuance.s, System.currentTimeMillis() / 1000L)
+            val serverCode = generateTotp(nuance.s, timeSec)
+            return requestTokenRaw(localCode, serverCode, nuance.v, reason, productType, cookieHeader)
+        }
 
-        // If returned empty or anonymous, retry with reason=init
+        var res = attempt("init", "web-player", spotifyNowMs() / 1000L)
+        if (res.statusCode == 400) {
+            val serverSec = fetchServerTime()
+            res = attempt("init", "web-player", serverSec)
+        }
+        if (res.isSessionExpired) {
+            throw Exception("Spotify session expired (_authfailed=1 / HTTP ${res.statusCode})")
+        }
+        var token = res.token
+
+        // Fallback to mobile-web-player / transport if web-player returned empty
         if (token == null || token.accessToken.isBlank() || token.isAnonymous) {
-            token = requestToken(totp, nuance.v, "init", cookieHeader)
+            val fallbackTimeSec = if (serverTimeOffsetMs == 0L) fetchServerTime() else spotifyNowMs() / 1000L
+            val res2 = attempt("transport", "mobile-web-player", fallbackTimeSec)
+            if (res2.isSessionExpired) {
+                throw Exception("Spotify session expired (_authfailed=1 / HTTP ${res2.statusCode})")
+            }
+            token = res2.token
         }
 
         if (token == null || token.accessToken.isBlank() || token.isAnonymous) {
@@ -99,36 +118,63 @@ object SpotifyAuth {
         token
     }
 
-    private suspend fun requestToken(
-        totp: String,
+    private data class TokenHttpResult(
+        val statusCode: Int,
+        val token: SpotifyInternalToken? = null,
+        val isSessionExpired: Boolean = false,
+    )
+
+    private suspend fun requestTokenRaw(
+        localTotp: String,
+        serverTotp: String,
         totpVer: Int,
         reason: String,
-        cookieHeader: String
-    ): SpotifyInternalToken? = withContext(Dispatchers.IO) {
+        productType: String,
+        cookieHeader: String,
+    ): TokenHttpResult = withContext(Dispatchers.IO) {
+        val tokenUrl = buildString {
+            append(TOKEN_URL)
+            append("?reason=$reason")
+            append("&productType=$productType")
+            append("&totp=$localTotp")
+            append("&totpServer=$serverTotp")
+            append("&totpVer=$totpVer")
+        }
+        val connection = URL(tokenUrl).openConnection() as HttpURLConnection
         try {
-            val tokenUrl = buildString {
-                append(TOKEN_URL)
-                append("?reason=$reason")
-                append("&productType=mobile-web-player")
-                append("&totp=$totp")
-                append("&totpServer=$totp")
-                append("&totpVer=$totpVer")
-            }
+            connection.requestMethod = "GET"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 15_000
+            connection.setRequestProperty("User-Agent", USER_AGENT)
+            connection.setRequestProperty("Accept", "*/*")
+            connection.setRequestProperty("Accept-Language", "en")
+            connection.setRequestProperty("Cookie", cookieHeader)
+            connection.setRequestProperty("Origin", "https://open.spotify.com")
+            connection.setRequestProperty("Referer", "https://open.spotify.com/")
 
-            val extraHeaders = mapOf(
-                "Cookie" to cookieHeader,
-                "Origin" to "https://open.spotify.com",
-                "Referer" to "https://open.spotify.com/"
-            )
-            Log.i("SpotifyCanvas", "SpotifyAuth: Requesting token (reason=$reason, productType=mobile-web-player)")
-            val body = httpGet(tokenUrl, extraHeaders)
+            val code = connection.responseCode
+            val location = connection.getHeaderField("Location").orEmpty()
+            if (code in 300..399 && location.contains("_authfailed=1", ignoreCase = true)) {
+                Timber.w("SpotifyAuth: /api/token redirected with _authfailed=1 (HTTP $code)")
+                return@withContext TokenHttpResult(statusCode = code, isSessionExpired = true)
+            }
+            if (code == 401 || code == 403) {
+                return@withContext TokenHttpResult(statusCode = code, isSessionExpired = true)
+            }
+            if (code !in 200..299) {
+                Timber.w("SpotifyAuth: requestToken ($productType/$reason) returned HTTP $code")
+                return@withContext TokenHttpResult(statusCode = code)
+            }
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
             val parsed = json.decodeFromString<SpotifyInternalToken>(body)
-            Log.i("SpotifyCanvas", "SpotifyAuth: Token received successfully (len=${parsed.accessToken.length}, isAnonymous=${parsed.isAnonymous})")
-            parsed
+            Log.i("SpotifyCanvas", "SpotifyAuth: Token received ($productType/$reason, len=${parsed.accessToken.length}, anon=${parsed.isAnonymous})")
+            TokenHttpResult(statusCode = code, token = parsed, isSessionExpired = parsed.isAnonymous)
         } catch (e: Exception) {
-            Timber.w(e, "SpotifyAuth: requestToken with reason=$reason failed: ${e.message}")
-            Log.w("SpotifyCanvas", "SpotifyAuth: requestToken with reason=$reason failed: ${e.message}")
-            null
+            Timber.w(e, "SpotifyAuth: requestToken ($productType/$reason) failed: ${e.message}")
+            TokenHttpResult(statusCode = -1)
+        } finally {
+            connection.disconnect()
         }
     }
 
@@ -148,6 +194,9 @@ object SpotifyAuth {
      */
     suspend fun ensureValidToken(context: Context, forceRefresh: Boolean = false): String? {
         val prefs = SpotifyPreferencesManager.getInstance(context)
+        if (!prefs.useSpotify.first()) {
+            return null
+        }
         val cachedToken = prefs.accessToken.first()
         val cachedExpiry = prefs.tokenExpiry.first()
         val spDc = prefs.spDc.first()

@@ -86,4 +86,21 @@ class DiscoverLibraryMathTest {
         )
         assertEquals(listOf("Alpha", "Gamma", "Beta"), artistAsc.map { it.name })
     }
+
+    @Test
+    fun `recently played sort orders Spotify and YouTube collections together by lastPlayedTimeMs`() {
+        val items = listOf(
+            DiscoverCollectionEntry("YT Old", "", 10, "YouTube", 500L, isAlbum = false, lastPlayedTimeMs = 1_000L),
+            DiscoverCollectionEntry("Spotify Played Now", "", 25, "Spotify", 100L, isAlbum = false, lastPlayedTimeMs = 9_000L),
+            DiscoverCollectionEntry("YT Mid", "", 15, "YouTube", 200L, isAlbum = false, lastPlayedTimeMs = 5_000L),
+        )
+        val desc = DiscoverLibraryMath.filterAndSortCollections(
+            items = items,
+            query = "",
+            spotifyOnly = false,
+            sort = DiscoverLibrarySort.RECENTLY_PLAYED,
+            ascending = false,
+        )
+        assertEquals(listOf("Spotify Played Now", "YT Mid", "YT Old"), desc.map { it.name })
+    }
 }

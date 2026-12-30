@@ -187,7 +187,7 @@ fun DiscoverLibraryTab(
     val audiobookLikedPrefsLocal = context.getSharedPreferences("online_liked_audiobooks", Context.MODE_PRIVATE)
 
     val spotifyPrefManager = remember { SpotifyPreferencesManager(context) }
-    val isSpotifyLoggedIn by spotifyPrefManager.isLoggedIn.collectAsState(initial = false)
+    val isSpotifyLoggedIn by spotifyPrefManager.isActiveFlow.collectAsState(initial = false)
     val spotifyPlaylistsEnabled by spotifyPrefManager.playlistsEnabled.collectAsState(initial = true)
     val isSpotifyAvailable = isSpotifyLoggedIn && spotifyPlaylistsEnabled
     val ytmSyncVersion by com.musicplayer.lytrix.sync.YoutubeSyncManager.syncVersion.collectAsState()
@@ -712,7 +712,8 @@ fun DiscoverLibraryTab(
                 } else {
                     emptyList()
                 }
-                val playlistEntries = remember(allPlaylistData, pinnedPlaylists, librarySearchQuery, effectiveSpotifyOnly, librarySort, librarySortAscending) {
+                val playedPrefsMain = remember { context.getSharedPreferences("playlist_last_played", Context.MODE_PRIVATE) }
+                val playlistEntries = remember(allPlaylistData, pinnedPlaylists, librarySearchQuery, effectiveSpotifyOnly, librarySort, librarySortAscending, refreshTriggerLocal) {
                     val mapped = allPlaylistData.map { plData ->
                         val plName = plData["name"] as String
                         DiscoverCollectionEntry(
@@ -723,6 +724,7 @@ fun DiscoverLibraryTab(
                             addedTimeMs = plData["time"] as Long,
                             isAlbum = false,
                             isPinned = pinnedPlaylists.contains(plName),
+                            lastPlayedTimeMs = playedPrefsMain.getLong(plName, 0L),
                         )
                     }
                     DiscoverLibraryMath.filterAndSortCollections(
@@ -733,7 +735,7 @@ fun DiscoverLibraryTab(
                         ascending = librarySortAscending,
                     )
                 }
-                val albumEntries = remember(allAlbumDataLocal, librarySearchQuery, effectiveSpotifyOnly, librarySort, librarySortAscending) {
+                val albumEntries = remember(allAlbumDataLocal, librarySearchQuery, effectiveSpotifyOnly, librarySort, librarySortAscending, refreshTriggerLocal) {
                     val mapped = allAlbumDataLocal.map { plData ->
                         val plName = plData["name"] as String
                         DiscoverCollectionEntry(
@@ -744,6 +746,7 @@ fun DiscoverLibraryTab(
                             addedTimeMs = plData["time"] as Long,
                             isAlbum = true,
                             isPinned = false,
+                            lastPlayedTimeMs = playedPrefsMain.getLong(plName, 0L),
                         )
                     }
                     DiscoverLibraryMath.filterAndSortCollections(
@@ -888,8 +891,14 @@ fun DiscoverLibraryTab(
                                         return@withContext
                                     }
                                     when (action) {
-                                        "PLAY" -> viewModel.playOnlineSongWithAd(context, tracks.first(), tracks)
+                                        "PLAY" -> {
+                                            SpotifyRepository.recordCollectionPlayed(context, name)
+                                            onRefresh()
+                                            viewModel.playOnlineSongWithAd(context, tracks.first(), tracks)
+                                        }
                                         "SHUFFLE" -> {
+                                            SpotifyRepository.recordCollectionPlayed(context, name)
+                                            onRefresh()
                                             val shuffled = tracks.shuffled()
                                             viewModel.playOnlineSongWithAd(context, shuffled.first(), shuffled, isShuffle = true)
                                         }
@@ -907,7 +916,24 @@ fun DiscoverLibraryTab(
                             songsToCopyToCustomPlaylist = songs
                         },
                         onSelectArtistFilter = { artistFilter = it },
-                        onOpenArtist = onNavigateToArtist,
+                        onOpenArtist = { artistName ->
+                            val spArtist = spotifyArtistSummaries.firstOrNull {
+                                it.title.equals(artistName, ignoreCase = true) && it.id.isNotBlank()
+                            }
+                            if (spArtist != null && isSpotifyAvailable) {
+                                viewModel.requestOpenSpotifyCollection(
+                                    com.musicplayer.lytrix.spotify.SpotifyCatalogCard(
+                                        id = spArtist.id,
+                                        title = spArtist.title,
+                                        subtitle = "Artist",
+                                        imageUrl = spArtist.thumbnail,
+                                        type = com.musicplayer.lytrix.spotify.SpotifyCardType.ARTIST,
+                                    ),
+                                )
+                            } else {
+                                onNavigateToArtist(artistName)
+                            }
+                        },
                         songRowContent = { idx, totalCount, song, list ->
                             val isActive = isDiscoverSongActive(currentSong, song)
                             DiscoverGroupedOnlineSongRow(

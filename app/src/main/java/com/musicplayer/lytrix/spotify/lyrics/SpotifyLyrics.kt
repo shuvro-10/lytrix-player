@@ -27,7 +27,7 @@ object SpotifyLyrics {
 
     suspend fun getLyrics(context: Context, song: Song): String? = withContext(Dispatchers.IO) {
         try {
-            if (!SpotifyPreferencesManager.isLoggedIn(context) || !SpotifyPreferencesManager.isLyricsEnabled(context)) {
+            if (!SpotifyPreferencesManager.isActive(context) || !SpotifyPreferencesManager.isLyricsEnabled(context)) {
                 return@withContext null
             }
 

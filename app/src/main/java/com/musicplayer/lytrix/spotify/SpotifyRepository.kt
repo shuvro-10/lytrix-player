@@ -50,6 +50,24 @@ data class SpotifySearchCatalog(
         get() = tracks.isEmpty() && albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()
 }
 
+data class SpotifyArtistOverview(
+    val id: String,
+    val name: String,
+    val imageUrl: String = "",
+    val headerImageUrl: String = "",
+    val topTracks: List<JioSaavnSong> = emptyList(),
+    val albums: List<SpotifyCatalogCard> = emptyList(),
+    val singles: List<SpotifyCatalogCard> = emptyList(),
+    val compilations: List<SpotifyCatalogCard> = emptyList(),
+    val appearsOn: List<SpotifyCatalogCard> = emptyList(),
+    val playlists: List<SpotifyCatalogCard> = emptyList(),
+    val featuredOn: List<SpotifyCatalogCard> = emptyList(),
+    val relatedArtists: List<SpotifyCatalogCard> = emptyList(),
+    val biography: String = "",
+    val monthlyListeners: Long = 0L,
+    val errorMessage: String? = null,
+)
+
 data class SpotifyCollectionDetailsResult(
     val id: String,
     val title: String,
@@ -87,6 +105,22 @@ object SpotifyRepository {
     private var gqlCooldownUntilMs: Long = 0L
 
     private val trackAlbumCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+    private val trackArtistsCache = java.util.concurrent.ConcurrentHashMap<String, List<Pair<String, String>>>()
+
+    fun getCachedTrackArtists(spotifyTrackId: String): List<Pair<String, String>> {
+        val clean = spotifyTrackId.removePrefix("spotify_").removePrefix("spotify:track:").trim()
+        if (clean.isBlank()) return emptyList()
+        return trackArtistsCache[clean].orEmpty()
+    }
+
+    fun findCachedSpotifyArtistId(spotifyTrackId: String, artistName: String? = null): String? {
+        val list = getCachedTrackArtists(spotifyTrackId)
+        if (list.isEmpty()) return null
+        if (!artistName.isNullOrBlank()) {
+            list.firstOrNull { it.second.equals(artistName.trim(), ignoreCase = true) }?.let { return it.first }
+        }
+        return list.firstOrNull()?.first
+    }
 
     /** Pure helper to filter hidden shelves and order them by saved preference IDs/titles. */
     fun applyExploreRowOrderAndVisibility(
@@ -171,7 +205,7 @@ object SpotifyRepository {
      * Loads cached hashes synchronously so startup sync never stalls when GitHub is slow (Meld v1.0.3).
      */
     suspend fun syncAll(context: Context) = withContext(Dispatchers.IO) {
-        if (!SpotifyPreferencesManager.isLoggedIn(context)) return@withContext
+        if (!SpotifyPreferencesManager.isActive(context)) return@withContext
 
         // 1. Load cached GQL hashes immediately; refresh remote only asynchronously/non-blocking
         SpotifyHashSync.ensureCachedLoaded(context)
@@ -223,6 +257,7 @@ object SpotifyRepository {
         val coverPrefs = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE)
         val sourcePrefs = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
         val timePrefs = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE)
+        val playedPrefs = context.getSharedPreferences("playlist_last_played", Context.MODE_PRIVATE)
         val idPrefs = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE)
         val existingNames = plPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
         // Remove legacy duplicate "Liked Songs" entry from online_playlists_meta so it only lives in Spotify Liked
@@ -293,8 +328,15 @@ object SpotifyRepository {
                     if (count > 0) {
                         plPrefs.edit().putInt("count_$name", count).apply()
                     }
-                    if (!timePrefs.contains(name)) {
+                    val addedMs = parseLibraryDateMs(itemElem, "addedAt")
+                    val playedMs = parseLibraryDateMs(itemElem, "playedAt")
+                    if (addedMs != null && addedMs > 0L) {
+                        timePrefs.edit().putLong(name, addedMs).apply()
+                    } else if (!timePrefs.contains(name)) {
                         timePrefs.edit().putLong(name, System.currentTimeMillis()).apply()
+                    }
+                    if (playedMs != null && playedMs > playedPrefs.getLong(name, 0L)) {
+                        playedPrefs.edit().putLong(name, playedMs).apply()
                     }
                 }
                 offset += items.length()
@@ -318,6 +360,7 @@ object SpotifyRepository {
         val coverPrefs = context.getSharedPreferences("playlist_covers", Context.MODE_PRIVATE)
         val sourcePrefs = context.getSharedPreferences("playlist_source", Context.MODE_PRIVATE)
         val timePrefs = context.getSharedPreferences("playlist_time", Context.MODE_PRIVATE)
+        val playedPrefs = context.getSharedPreferences("playlist_last_played", Context.MODE_PRIVATE)
         val idPrefs = context.getSharedPreferences("playlist_ids", Context.MODE_PRIVATE)
         val existingNames = albumPrefs.getStringSet("names", emptySet())?.toMutableSet() ?: mutableSetOf()
 
@@ -367,7 +410,16 @@ object SpotifyRepository {
                     sourcePrefs.edit().putString(name, "Spotify").apply()
                     idPrefs.edit().putString(name, "spotify_album_$id").apply()
                     if (cover.isNotBlank()) coverPrefs.edit().putString(name, cover).apply()
-                    if (!timePrefs.contains(name)) timePrefs.edit().putLong(name, System.currentTimeMillis()).apply()
+                    val addedMs = parseLibraryDateMs(itemElem, "addedAt")
+                    val playedMs = parseLibraryDateMs(itemElem, "playedAt")
+                    if (addedMs != null && addedMs > 0L) {
+                        timePrefs.edit().putLong(name, addedMs).apply()
+                    } else if (!timePrefs.contains(name)) {
+                        timePrefs.edit().putLong(name, System.currentTimeMillis()).apply()
+                    }
+                    if (playedMs != null && playedMs > playedPrefs.getLong(name, 0L)) {
+                        playedPrefs.edit().putLong(name, playedMs).apply()
+                    }
                 }
                 offset += items.length()
                 if (items.length() < pageSize || (totalCount > 0 && offset >= totalCount)) break
@@ -927,13 +979,24 @@ object SpotifyRepository {
         val title = trackData.optString("name", "Unknown Title")
         val artistsArr = trackData.optJSONObject("artists")?.optJSONArray("items")
         val artistsList = mutableListOf<String>()
+        val artistPairs = mutableListOf<Pair<String, String>>()
         if (artistsArr != null) {
             for (a in 0 until artistsArr.length()) {
                 val aObj = artistsArr.getJSONObject(a)
-                val aName = aObj.optJSONObject("profile")?.optString("name") ?: aObj.optString("name")
-                if (aName.isNotBlank()) artistsList.add(aName)
+                val aName = aObj.optJSONObject("profile")?.optString("name")?.trim()
+                    ?: aObj.optString("name").trim()
+                val aUri = aObj.optString("uri").ifBlank { aObj.optString("_uri") }
+                val aId = if (aUri.startsWith("spotify:artist:")) aUri.substringAfterLast(':') else ""
+                if (aName.isNotBlank()) {
+                    artistsList.add(aName)
+                    if (aId.isNotBlank()) artistPairs.add(aId to aName)
+                }
             }
         }
+        if (artistPairs.isNotEmpty()) {
+            trackArtistsCache[id] = artistPairs
+        }
+        val primarySpotifyArtistId = artistPairs.firstOrNull()?.first?.let { "spotify_artist_$it" }
         val artist = artistsList.joinToString(", ").ifBlank { "Unknown Artist" }
 
         val albumData = trackData.optJSONObject("albumOfTrack")
@@ -968,6 +1031,7 @@ object SpotifyRepository {
             downloadUrl = "",
             albumId = fullAlbumId,
             albumName = albumName,
+            artistId = primarySpotifyArtistId,
         )
     }
 
@@ -1105,7 +1169,7 @@ object SpotifyRepository {
                     connection.setRequestProperty("Origin", "https://open.spotify.com")
                     connection.setRequestProperty("Referer", "https://open.spotify.com/")
                     connection.setRequestProperty("app-platform", "WebPlayer")
-                    connection.setRequestProperty("spotify-app-version", "1.2.62.476.g2ad6e7f3")
+                    connection.setRequestProperty("spotify-app-version", "1.2.96.390.gd46a85db")
                     connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     connection.setRequestProperty("Accept", "application/json")
                     connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36")
@@ -1381,7 +1445,7 @@ object SpotifyRepository {
             }
             if (offset == 0) {
                 resolvedTitle = plRoot.optString("name", "").trim().ifBlank { titleHint }
-                resolvedDesc = plRoot.optString("description", "").replace(Regex("<[^>]*>"), "").trim()
+                resolvedDesc = spotifyPlainText(plRoot.optString("description", ""))
                 val ownerData = plRoot.optJSONObject("ownerV2")?.optJSONObject("data")
                 val ownerName = ownerData?.optString("name", "")?.trim().orEmpty()
                 val ownerUsername = ownerData?.optString("username", "")?.trim().orEmpty()
@@ -2180,7 +2244,7 @@ object SpotifyRepository {
             conn.setRequestProperty("Origin", "https://open.spotify.com")
             conn.setRequestProperty("Referer", "https://open.spotify.com/")
             conn.setRequestProperty("app-platform", "WebPlayer")
-            conn.setRequestProperty("spotify-app-version", "1.2.62.476.g2ad6e7f3")
+            conn.setRequestProperty("spotify-app-version", "1.2.96.390.gd46a85db")
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             conn.outputStream.use { os -> os.write(body.toString().toByteArray(Charsets.UTF_8)) }
             conn.responseCode in 200..299
@@ -2190,14 +2254,17 @@ object SpotifyRepository {
         }
     }
 
+    /**
+     * Meld v1.1.0: tracks marked unplayable on Spotify still resolve & play from YouTube Music,
+     * so only tracks with no YouTube match are counted as missing.
+     */
     fun collectMissingOnYouTubeIds(
         context: Context,
         tracks: List<JioSaavnSong>,
-        unplayableIds: Set<String> = emptySet(),
+        @Suppress("UNUSED_PARAMETER") unplayableIds: Set<String> = emptySet(),
     ): Set<String> {
         val spotifyIds = tracks.mapNotNull { it.id.takeIf { id -> id.startsWith("spotify_") } }
-        val missingResolved = SpotifyTrackResolver.collectMissingOnYouTubeIds(context, spotifyIds)
-        return if (unplayableIds.isEmpty()) missingResolved else missingResolved + unplayableIds
+        return SpotifyTrackResolver.collectMissingOnYouTubeIds(context, spotifyIds)
     }
 
     fun countMissingOnYouTube(
@@ -2205,4 +2272,308 @@ object SpotifyRepository {
         tracks: List<JioSaavnSong>,
         unplayableIds: Set<String> = emptySet(),
     ): Int = collectMissingOnYouTubeIds(context, tracks, unplayableIds).size
+
+    /**
+     * Records a local playback timestamp for a collection so "Recently played" library sort
+     * floats played playlists/albums (both Spotify & YouTube/Custom) to the top (Meld v1.1.0).
+     */
+    fun isSpotifyArtistFollowed(context: Context, rawArtistId: String): Boolean {
+        val cleanId = rawArtistId.removePrefix("spotify_artist_").removePrefix("spotify:artist:").trim()
+        if (cleanId.isBlank()) return false
+        return getCachedFollowedArtists(context).any { it.id == cleanId }
+    }
+
+    suspend fun setSpotifyArtistFollowed(
+        context: Context,
+        rawArtistId: String,
+        follow: Boolean,
+        artistName: String = "",
+        coverUrl: String = "",
+    ): Boolean = withContext(Dispatchers.IO) {
+        SpotifyHashSync.ensureCachedLoaded(context)
+        val cleanId = rawArtistId.removePrefix("spotify_artist_").removePrefix("spotify:artist:").trim()
+        if (cleanId.isBlank() || System.currentTimeMillis() < gqlCooldownUntilMs) return@withContext false
+        val token = SpotifyAuth.ensureValidToken(context) ?: return@withContext false
+        val opName = if (follow) "addToLibrary" else "removeFromLibrary"
+        val vars = JSONObject().apply {
+            put("libraryItemUris", org.json.JSONArray().apply { put("spotify:artist:$cleanId") })
+        }
+        val ok = executeGql(token, opName, vars, context = context, isMutation = true) != null
+        if (ok) {
+            runCatching {
+                val prefs = context.getSharedPreferences("spotify_followed_artists_cache", Context.MODE_PRIVATE)
+                val current = getCachedFollowedArtists(context).toMutableList()
+                current.removeAll { it.id == cleanId }
+                if (follow && artistName.isNotBlank()) {
+                    current.add(0, SpotifyPlaylistItem(id = cleanId, name = artistName, coverUrl = coverUrl, songCount = -1, source = "Spotify"))
+                }
+                val arr = org.json.JSONArray()
+                current.forEach { a ->
+                    arr.put(JSONObject().apply {
+                        put("id", a.id)
+                        put("name", a.name)
+                        put("cover", a.coverUrl)
+                    })
+                }
+                prefs.edit().putString("artists_json", arr.toString()).apply()
+            }
+        }
+        ok
+    }
+
+    fun recordCollectionPlayed(context: Context, collectionName: String) {
+        val clean = collectionName.trim()
+        if (clean.isBlank()) return
+        context.getSharedPreferences("playlist_last_played", Context.MODE_PRIVATE)
+            .edit()
+            .putLong(clean, System.currentTimeMillis())
+            .apply()
+    }
+
+    /**
+     * Meld v1.1.0 Fuller Spotify Artist Page via GQL `queryArtistOverview`:
+     * Top Tracks, Albums, Singles & EPs, Compilations, Artist's Playlists, Featured On,
+     * Appears On, Related Artists, plain-text Biography, and Monthly Listeners.
+     */
+    suspend fun fetchArtistOverview(
+        context: Context,
+        rawArtistId: String,
+        nameHint: String = "",
+        imageHint: String = "",
+    ): SpotifyArtistOverview = withContext(Dispatchers.IO) {
+        val cleanId = rawArtistId
+            .removePrefix("spotify_artist_")
+            .removePrefix("spotify:artist:")
+            .trim()
+        if (cleanId.isBlank()) {
+            return@withContext SpotifyArtistOverview(
+                id = rawArtistId,
+                name = nameHint.ifBlank { "Artist" },
+                imageUrl = imageHint,
+                errorMessage = "Invalid Spotify artist ID",
+            )
+        }
+        val token = SpotifyAuth.ensureValidToken(context)
+        if (token == null) {
+            return@withContext SpotifyArtistOverview(
+                id = cleanId,
+                name = nameHint.ifBlank { "Artist" },
+                imageUrl = imageHint,
+                errorMessage = if (SpotifyAuth.isSessionExpired) "Spotify session expired — reconnect in Settings" else "Spotify is paused or not signed in",
+            )
+        }
+
+        val vars = JSONObject().apply {
+            put("uri", "spotify:artist:$cleanId")
+            put("locale", "")
+            put("includePrerelease", true)
+        }
+        val json = executeGql(token, "queryArtistOverview", vars, context)
+        val root = json?.optJSONObject("data")?.optJSONObject("artistUnion")
+        if (root == null) {
+            val err = if (System.currentTimeMillis() < gqlCooldownUntilMs) {
+                "Spotify rate limit reached — please wait a few seconds and retry"
+            } else {
+                "Could not load Spotify artist page right now"
+            }
+            return@withContext SpotifyArtistOverview(
+                id = cleanId,
+                name = nameHint.ifBlank { "Artist" },
+                imageUrl = imageHint,
+                errorMessage = err,
+            )
+        }
+
+        val profile = root.optJSONObject("profile")
+        val visuals = root.optJSONObject("visuals")
+        val discography = root.optJSONObject("discography")
+        val related = root.optJSONObject("relatedContent")
+
+        val resolvedName = profile?.optString("name", "")?.trim()?.ifBlank { null }
+            ?: nameHint.ifBlank { "Artist" }
+        val avatarUrl = pickBestSourceUrl(visuals?.optJSONObject("avatarImage")?.optJSONArray("sources"))
+            .ifBlank { imageHint }
+        val headerUrl = pickBestSourceUrl(visuals?.optJSONObject("headerImage")?.optJSONArray("sources"))
+            .ifBlank { avatarUrl }
+        val bio = spotifyPlainText(profile?.optJSONObject("biography")?.optString("text", "").orEmpty())
+        val listeners = root.optJSONObject("stats")?.optLong("monthlyListeners", 0L)?.coerceAtLeast(0L) ?: 0L
+
+        val topTracks = mutableListOf<JioSaavnSong>()
+        val topItems = discography?.optJSONObject("topTracks")?.optJSONArray("items")
+        if (topItems != null) {
+            for (i in 0 until topItems.length()) {
+                val trackObj = topItems.optJSONObject(i)?.optJSONObject("track") ?: continue
+                parseGqlTrack(trackObj, fallbackCover = avatarUrl, context = context)?.let { topTracks.add(it) }
+            }
+        }
+
+        val seenReleaseIds = HashSet<String>()
+        fun parseReleaseGroup(groupObj: JSONObject?, includeArtistInSubtitle: Boolean = false): List<SpotifyCatalogCard> {
+            val out = mutableListOf<SpotifyCatalogCard>()
+            val items = groupObj?.optJSONArray("items") ?: return out
+            for (i in 0 until items.length()) {
+                val releases = items.optJSONObject(i)?.optJSONObject("releases")?.optJSONArray("items") ?: continue
+                for (r in 0 until releases.length()) {
+                    val rel = releases.optJSONObject(r) ?: continue
+                    val uri = rel.optString("uri")
+                    if (!uri.startsWith("spotify:album:")) continue
+                    val relId = uri.substringAfterLast(':')
+                    if (relId.isBlank() || !seenReleaseIds.add(relId)) continue
+                    val relTitle = rel.optString("name", "").trim()
+                    if (relTitle.isBlank()) continue
+                    val relCover = pickBestSourceUrl(rel.optJSONObject("coverArt")?.optJSONArray("sources"))
+                    val year = rel.optJSONObject("date")?.optInt("year", 0)?.takeIf { it > 0 }?.toString()
+                        ?: rel.optJSONObject("date")?.optString("isoString", "")?.take(4)?.takeIf { it.length == 4 }
+                    val relType = rel.optString("type", "").lowercase().replaceFirstChar { it.uppercase() }
+                    val subtitle = if (includeArtistInSubtitle) {
+                        val artItems = rel.optJSONObject("artists")?.optJSONArray("items")
+                        val firstArt = artItems?.optJSONObject(0)?.optJSONObject("profile")?.optString("name")
+                            ?: artItems?.optJSONObject(0)?.optString("name")
+                        listOfNotNull(firstArt?.takeIf { it.isNotBlank() }, year).joinToString(" • ").ifBlank { "Album" }
+                    } else {
+                        listOfNotNull(year, relType.takeIf { it.isNotBlank() }).joinToString(" • ").ifBlank { "Album" }
+                    }
+                    out.add(
+                        SpotifyCatalogCard(
+                            id = relId,
+                            title = relTitle,
+                            subtitle = subtitle,
+                            imageUrl = relCover,
+                            type = SpotifyCardType.ALBUM,
+                        ),
+                    )
+                }
+            }
+            return out
+        }
+
+        fun parseArtistPlaylists(node: JSONObject?): List<SpotifyCatalogCard> {
+            val out = mutableListOf<SpotifyCatalogCard>()
+            val items = node?.optJSONArray("items") ?: return out
+            val seen = HashSet<String>()
+            for (i in 0 until items.length()) {
+                val rawItem = items.optJSONObject(i) ?: continue
+                val data = rawItem.optJSONObject("data") ?: rawItem
+                val typename = data.optString("__typename")
+                if (typename.equals("NotFound", ignoreCase = true)) continue
+                val uri = data.optString("uri").ifBlank { rawItem.optString("_uri") }
+                if (!uri.startsWith("spotify:playlist:")) continue
+                val plId = uri.substringAfterLast(':')
+                if (plId.isBlank() || !seen.add(plId)) continue
+                val plName = data.optString("name", "").trim()
+                if (plName.isBlank()) continue
+                val plCover = pickBestSourceUrl(
+                    data.optJSONObject("images")?.optJSONArray("items")?.optJSONObject(0)?.optJSONArray("sources"),
+                )
+                val owner = data.optJSONObject("ownerV2")?.optJSONObject("data")?.optString("name", "")?.trim().orEmpty()
+                out.add(
+                    SpotifyCatalogCard(
+                        id = plId,
+                        title = plName,
+                        subtitle = owner.ifBlank { "Spotify Playlist" },
+                        imageUrl = plCover,
+                        type = SpotifyCardType.PLAYLIST,
+                    ),
+                )
+            }
+            return out
+        }
+
+        val albums = parseReleaseGroup(discography?.optJSONObject("albums"))
+        val singles = parseReleaseGroup(discography?.optJSONObject("singles"))
+        val compilations = parseReleaseGroup(discography?.optJSONObject("compilations"))
+        val appearsOn = parseReleaseGroup(related?.optJSONObject("appearsOn"), includeArtistInSubtitle = true)
+        val ownPlaylists = parseArtistPlaylists(profile?.optJSONObject("playlistsV2"))
+        val featuredOn = (
+            parseArtistPlaylists(related?.optJSONObject("featuringV2")) +
+                parseArtistPlaylists(related?.optJSONObject("discoveredOnV2"))
+            ).distinctBy { it.id }
+
+        val relatedArtists = mutableListOf<SpotifyCatalogCard>()
+        val relArtArr = related?.optJSONObject("relatedArtists")?.optJSONArray("items")
+        if (relArtArr != null) {
+            for (i in 0 until relArtArr.length()) {
+                val aObj = relArtArr.optJSONObject(i) ?: continue
+                val aUri = aObj.optString("uri")
+                if (!aUri.startsWith("spotify:artist:")) continue
+                val aId = aUri.substringAfterLast(':')
+                val aName = aObj.optJSONObject("profile")?.optString("name", "")?.trim()
+                    ?: aObj.optString("name", "").trim()
+                if (aId.isBlank() || aName.isBlank()) continue
+                val aCover = pickBestSourceUrl(aObj.optJSONObject("visuals")?.optJSONObject("avatarImage")?.optJSONArray("sources"))
+                relatedArtists.add(
+                    SpotifyCatalogCard(
+                        id = aId,
+                        title = aName,
+                        subtitle = "Artist",
+                        imageUrl = aCover,
+                        type = SpotifyCardType.ARTIST,
+                    ),
+                )
+            }
+        }
+
+        SpotifyArtistOverview(
+            id = cleanId,
+            name = resolvedName,
+            imageUrl = avatarUrl,
+            headerImageUrl = headerUrl,
+            topTracks = topTracks,
+            albums = albums,
+            singles = singles,
+            compilations = compilations,
+            appearsOn = appearsOn,
+            playlists = ownPlaylists,
+            featuredOn = featuredOn,
+            relatedArtists = relatedArtists,
+            biography = bio,
+            monthlyListeners = listeners,
+        )
+    }
+
+    private fun parseLibraryDateMs(entry: JSONObject, key: String): Long? {
+        val iso = entry.optJSONObject(key)?.optString("isoString")?.takeIf { it.isNotBlank() } ?: return null
+        return SpotifyHashSync.parseIsoMillis(iso)
+    }
+
+    private val SPOTIFY_HTML_MARKUP = Regex("</?(?:a|b|i|u|em|strong|p|span)(?:\\s[^<>]*)?>", RegexOption.IGNORE_CASE)
+    private val SPOTIFY_LINE_BREAK = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+    private val SPOTIFY_HTML_ENTITY = Regex("&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|amp|lt|gt|quot|apos|nbsp);")
+
+    /**
+     * Ported 1:1 from Meld v1.1.0 `SpotifyParsers.kt`: strips Spotify HTML tags & entities
+     * while preserving user-typed `<3` hearts.
+     */
+    internal fun spotifyPlainText(raw: String): String {
+        if (raw.isBlank()) return ""
+        return raw
+            .replace(SPOTIFY_LINE_BREAK, "\n")
+            .replace(SPOTIFY_HTML_MARKUP, "")
+            .replace(SPOTIFY_HTML_ENTITY) { match ->
+                val name = match.groupValues[1]
+                val decoded = when {
+                    name.startsWith("#x", ignoreCase = true) ->
+                        name.drop(2).toIntOrNull(16)?.let { codePointToText(it) }
+                    name.startsWith("#") ->
+                        name.drop(1).toIntOrNull()?.let { codePointToText(it) }
+                    name == "amp" -> "&"
+                    name == "lt" -> "<"
+                    name == "gt" -> ">"
+                    name == "quot" -> "\""
+                    name == "apos" -> "'"
+                    name == "nbsp" -> " "
+                    else -> null
+                }
+                decoded ?: match.value
+            }
+            .trim()
+    }
+
+    private fun codePointToText(code: Int): String? = try {
+        if (Character.isValidCodePoint(code) && (code >= 0x20 || code == 0x0A)) {
+            String(Character.toChars(code))
+        } else null
+    } catch (_: Exception) {
+        null
+    }
 }

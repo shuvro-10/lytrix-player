@@ -394,8 +394,8 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     var detailsSong by remember { mutableStateOf<JioSaavnSong?>(null) }
     detailsSong?.let { YtSongDetailsSheet(song = it, onDismiss = { detailsSong = null }) }
 
-    // 🔥 ম্যাজিক: একাধিক আর্টিস্টের ডায়ালগ দেখানোর স্টেট
-    var artistsListForDialog by remember { mutableStateOf<List<String>?>(null) }
+    // 🔥 ম্যাজিক: একাধিক আর্টিস্টের ডায়ালগ দেখানোর স্টেট (name -> optional exact ID: spotify_artist_... or UC...)
+    var artistsListForDialog by remember { mutableStateOf<List<Pair<String, String?>>?>(null) }
     var showYtPlaylistBottomSheet by remember { mutableStateOf(false) }
     var selectedYtPlaylist by remember { mutableStateOf<PlayerViewModel.YtMusicTrack?>(null) }
     val ytPlaylistBottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
@@ -516,10 +516,13 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
     var activeSpotifyCollectionTracks by remember { mutableStateOf<List<JioSaavnSong>>(emptyList()) }
     var activeSpotifyCollectionDetails by remember { mutableStateOf<com.musicplayer.lytrix.spotify.SpotifyCollectionDetailsResult?>(null) }
     var isSpotifyCollectionLoading by remember { mutableStateOf(false) }
+    var activeSpotifyArtistCard by remember { mutableStateOf<com.musicplayer.lytrix.spotify.SpotifyCatalogCard?>(null) }
+    var activeSpotifyArtistOverview by remember { mutableStateOf<com.musicplayer.lytrix.spotify.SpotifyArtistOverview?>(null) }
+    var isSpotifyArtistLoading by remember { mutableStateOf(false) }
     var spotifyCopyToLocalTracks by remember { mutableStateOf<List<JioSaavnSong>?>(null) }
     val pendingSpotifyCard by viewModel.pendingSpotifyCollectionCard.collectAsState()
     val spotifyPrefManager = remember { com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.getInstance(context) }
-    val isSpotifyLoggedIn by spotifyPrefManager.isLoggedIn.collectAsState(initial = false)
+    val isSpotifyLoggedIn by spotifyPrefManager.isActiveFlow.collectAsState(initial = false)
     val spotifyHomeEnabled by spotifyPrefManager.homeEnabled.collectAsState(initial = true)
     val spotifyRowOrder by spotifyPrefManager.exploreRowOrder.collectAsState(initial = emptyList())
     val spotifyHiddenRows by spotifyPrefManager.exploreHiddenRows.collectAsState(initial = emptySet())
@@ -559,7 +562,29 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                 card.song?.let { viewModel.playOnlineSongWithAd(context, it, listOf(it)) }
             }
             com.musicplayer.lytrix.spotify.SpotifyCardType.ARTIST -> {
-                onNavigateToArtist(card.title)
+                val cleanArtistId = card.id.removePrefix("spotify_artist_").removePrefix("spotify:artist:").trim()
+                if (cleanArtistId.isNotBlank() && isSpotifyLoggedIn) {
+                    activeSpotifyCollectionCard = null
+                    activeSpotifyArtistCard = card
+                    activeSpotifyArtistOverview = null
+                    isSpotifyArtistLoading = true
+                    scope.launch(Dispatchers.IO) {
+                        val overview = com.musicplayer.lytrix.spotify.SpotifyRepository.fetchArtistOverview(
+                            context = context,
+                            rawArtistId = cleanArtistId,
+                            nameHint = card.title,
+                            imageHint = card.imageUrl,
+                        )
+                        withContext(Dispatchers.Main) {
+                            if (activeSpotifyArtistCard?.id == card.id) {
+                                activeSpotifyArtistOverview = overview
+                                isSpotifyArtistLoading = false
+                            }
+                        }
+                    }
+                } else {
+                    onNavigateToArtist(card.title)
+                }
             }
             com.musicplayer.lytrix.spotify.SpotifyCardType.ALBUM,
             com.musicplayer.lytrix.spotify.SpotifyCardType.PLAYLIST -> {
@@ -1047,7 +1072,8 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                 artist = track.artist,
                 imageUrl = track.thumbnailUrl ?: "",
                 downloadUrl = "",
-                albumName = if (isAudiobook) "Audiobook" else if (isPod) "Podcast" else null
+                albumName = if (isAudiobook) "Audiobook" else if (isPod) "Podcast" else null,
+                artistId = track.primaryArtistId,
             )
             showBottomSheet = true
         }
@@ -1071,7 +1097,9 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
         val isPlaylist = track.itemType == "Playlist" || (!isEpisode && !isPodcast && !isAlbum &&
             (track.artist.startsWith("Playlist", ignoreCase = true) || track.artist.equals("Station", ignoreCase = true)))
         when {
-            isArtist -> onNavigateToArtist(track.title)
+            isArtist -> onNavigateToArtist(
+                track.id.takeIf { it.startsWith("UC") || it.startsWith("HC") } ?: track.title,
+            )
             isEpisode -> {
                 val item = com.musicplayer.lytrix.LytrixSongItem(
                     videoId = track.id,
@@ -1555,14 +1583,31 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                     },
                     text = {
                         LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                            items(artistsListForDialog ?: emptyList()) { artistName ->
+                            items(artistsListForDialog ?: emptyList()) { (artistName, exactArtistId) ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(16.dp))
                                         .clickable {
                                             artistsListForDialog = null
-                                            onNavigateToArtist(artistName) // 🔥 ক্লিক করলেই আর্টিস্ট পেজ ওপেন হবে
+                                            when {
+                                                exactArtistId?.startsWith("spotify_artist_") == true && isSpotifyLoggedIn -> {
+                                                    val cleanSpId = exactArtistId.removePrefix("spotify_artist_")
+                                                    openSpotifyCatalogCard(
+                                                        com.musicplayer.lytrix.spotify.SpotifyCatalogCard(
+                                                            id = cleanSpId,
+                                                            title = artistName,
+                                                            subtitle = "Artist",
+                                                            imageUrl = "",
+                                                            type = com.musicplayer.lytrix.spotify.SpotifyCardType.ARTIST,
+                                                        ),
+                                                    )
+                                                }
+                                                exactArtistId?.startsWith("UC") == true || exactArtistId?.startsWith("HC") == true -> {
+                                                    onNavigateToArtist(exactArtistId)
+                                                }
+                                                else -> onNavigateToArtist(artistName)
+                                            }
                                         }
                                         .padding(vertical = 12.dp, horizontal = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -2289,7 +2334,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                 unplayableIds = details?.unplayableTrackIds.orEmpty(),
             )
         }
-        Box(modifier = Modifier.fillMaxSize().zIndex(36f)) {
+        Box(modifier = Modifier.fillMaxSize().zIndex(38f)) {
             com.musicplayer.lytrix.ui.screens.spotify.MeldSpotifyCollectionScreen(
                 viewModel = viewModel,
                 collectionId = spCard.id,
@@ -2354,8 +2399,12 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         songs = activeSpotifyCollectionTracks,
                     )
                 },
-                onPlayTrack = { song, list, _ -> viewModel.playOnlineSongWithAd(context, song, list) },
+                onPlayTrack = { song, list, _ ->
+                    com.musicplayer.lytrix.spotify.SpotifyRepository.recordCollectionPlayed(context, resolvedTitle)
+                    viewModel.playOnlineSongWithAd(context, song, list)
+                },
                 onShufflePlay = { list ->
+                    com.musicplayer.lytrix.spotify.SpotifyRepository.recordCollectionPlayed(context, resolvedTitle)
                     val shuffled = list.shuffled()
                     if (shuffled.isNotEmpty()) viewModel.playOnlineSongWithAd(context, shuffled.first(), shuffled, isShuffle = true)
                 },
@@ -2433,6 +2482,76 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                             openSpotifyCatalogCard(spCard)
                         }
                     }
+                },
+                bottomPadding = bottomListPadding,
+            )
+        }
+    }
+    activeSpotifyArtistCard?.let { artistCard ->
+        var isFollowingArtist by remember(artistCard.id, refreshTriggerLocal) {
+            mutableStateOf(
+                com.musicplayer.lytrix.spotify.SpotifyRepository.isSpotifyArtistFollowed(context, artistCard.id),
+            )
+        }
+        Box(modifier = Modifier.fillMaxSize().zIndex(37f)) {
+            com.musicplayer.lytrix.ui.screens.spotify.MeldSpotifyArtistScreen(
+                viewModel = viewModel,
+                artistCard = artistCard,
+                overview = activeSpotifyArtistOverview,
+                isLoading = isSpotifyArtistLoading,
+                isFollowing = isFollowingArtist,
+                onBack = {
+                    activeSpotifyArtistCard = null
+                    activeSpotifyArtistOverview = null
+                    isSpotifyArtistLoading = false
+                },
+                onRetry = { openSpotifyCatalogCard(artistCard) },
+                onToggleFollow = { willFollow, name, img ->
+                    isFollowingArtist = willFollow
+                    scope.launch {
+                        val ok = com.musicplayer.lytrix.spotify.SpotifyRepository.setSpotifyArtistFollowed(
+                            context = context,
+                            rawArtistId = artistCard.id,
+                            follow = willFollow,
+                            artistName = name,
+                            coverUrl = img,
+                        )
+                        if (ok) {
+                            refreshTriggerLocal++
+                            Toast.makeText(
+                                context,
+                                if (willFollow) "Added to Spotify library" else "Removed from Spotify library",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            isFollowingArtist = !willFollow
+                            Toast.makeText(context, "Could not update Spotify follow", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onDownloadAll = { tracks ->
+                    downloadSongsBatchSecurely(
+                        context = context,
+                        collectionTitle = artistCard.title,
+                        songs = tracks,
+                    )
+                },
+                onPlayNextAll = { tracks -> viewModel.enqueueOnlineSongs(context, tracks, playNext = true) },
+                onAddToQueueAll = { tracks -> viewModel.enqueueOnlineSongs(context, tracks, playNext = false) },
+                onCopyToLocalPlaylist = { tracks -> spotifyCopyToLocalTracks = tracks },
+                onOpenOnYouTube = { artistName ->
+                    activeSpotifyArtistCard = null
+                    onNavigateToArtist(artistName)
+                },
+                onOpenCatalogCard = { targetCard -> openSpotifyCatalogCard(targetCard) },
+                onPlayTrack = { song, list, _ -> viewModel.playOnlineSongWithAd(context, song, list) },
+                onShufflePlay = { list ->
+                    val shuffled = list.shuffled()
+                    if (shuffled.isNotEmpty()) viewModel.playOnlineSongWithAd(context, shuffled.first(), shuffled, isShuffle = true)
+                },
+                onTrackMenuClick = { song ->
+                    selectedBottomSong = song
+                    showBottomSheet = true
                 },
                 bottomPadding = bottomListPadding,
             )
@@ -3128,26 +3247,66 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                             },
                             onGoToArtist = {
                                 val targetSong = selectedBottomSong!!
-                                val directArtistId = targetSong.artistId?.takeIf { it.startsWith("UC") || it.startsWith("HC") }
+                                showBottomSheet = false
+                                val directYtId = targetSong.artistId?.takeIf { it.startsWith("UC") || it.startsWith("HC") }
+                                val directSpId = targetSong.artistId?.takeIf { it.startsWith("spotify_artist_") }
+                                val cachedSpArtists = if (isSpotifyTrack) {
+                                    com.musicplayer.lytrix.spotify.SpotifyRepository.getCachedTrackArtists(targetSong.id)
+                                } else emptyList()
                                 val cleanArtist = viewModel.cleanArtistDisplayName(targetSong.artist)
                                 val parsedArtists = cleanArtist.split(",", " & ").map { it.trim() }.filter { it.isNotBlank() }
-                                if (directArtistId != null && parsedArtists.size <= 1) {
-                                    showBottomSheet = false
-                                    onNavigateToArtist(directArtistId)
-                                } else if (parsedArtists.size == 1) {
-                                    showBottomSheet = false
-                                    onNavigateToArtist(parsedArtists.first())
-                                } else if (parsedArtists.size > 1) {
-                                    showBottomSheet = false
-                                    artistsListForDialog = parsedArtists
-                                } else if (directArtistId != null) {
-                                    showBottomSheet = false
-                                    onNavigateToArtist(directArtistId)
-                                } else {
-                                    // Fallback when artist text was a localized play count (e.g. Bengali "306 কো বার চালানো হয়েছে"):
-                                    // Resolve the real YouTube channel ID directly from InnerTube player metadata instead of searching play count text!
-                                    showBottomSheet = false
-                                    viewModel.resolveAndOpenArtistForVideo(targetSong.id, context, onNavigateToArtist)
+
+                                when {
+                                    // 1. Spotify track with cached/known Spotify artist ID(s) -> open Meld Spotify Artist Page directly
+                                    isSpotifyTrack && isSpotifyLoggedIn && cachedSpArtists.size > 1 -> {
+                                        artistsListForDialog = cachedSpArtists.map { (spId, spName) -> spName to "spotify_artist_$spId" }
+                                    }
+                                    isSpotifyTrack && isSpotifyLoggedIn && (cachedSpArtists.size == 1 || directSpId != null) -> {
+                                        val spId = cachedSpArtists.firstOrNull()?.first
+                                            ?: directSpId!!.removePrefix("spotify_artist_")
+                                        val spName = cachedSpArtists.firstOrNull()?.second
+                                            ?: parsedArtists.firstOrNull()
+                                            ?: targetSong.artist
+                                        openSpotifyCatalogCard(
+                                            com.musicplayer.lytrix.spotify.SpotifyCatalogCard(
+                                                id = spId,
+                                                title = spName,
+                                                subtitle = "Artist",
+                                                imageUrl = "",
+                                                type = com.musicplayer.lytrix.spotify.SpotifyCardType.ARTIST,
+                                            ),
+                                        )
+                                    }
+                                    // 2. YouTube track with exact UC/HC ID
+                                    directYtId != null && parsedArtists.size <= 1 -> {
+                                        onNavigateToArtist(directYtId)
+                                    }
+                                    // 3. Multiple artists -> preserve primary exact ID for first entry
+                                    parsedArtists.size > 1 -> {
+                                        artistsListForDialog = parsedArtists.mapIndexed { idx, name ->
+                                            val idForEntry = if (idx == 0) directYtId else null
+                                            name to idForEntry
+                                        }
+                                    }
+                                    // 4. YouTube track missing artistId -> resolve exact channelId from InnerTube instead of blind name search
+                                    !isJioSaavn && !isSpotifyTrack && targetSong.id.length == 11 -> {
+                                        viewModel.resolveAndOpenArtistForVideo(
+                                            videoId = targetSong.id,
+                                            context = context,
+                                            onNavigateToArtist = onNavigateToArtist,
+                                            fallbackArtistName = parsedArtists.firstOrNull(),
+                                        )
+                                    }
+                                    // 5. JioSaavn or fallback name
+                                    parsedArtists.isNotEmpty() -> {
+                                        onNavigateToArtist(parsedArtists.first())
+                                    }
+                                    directYtId != null -> {
+                                        onNavigateToArtist(directYtId)
+                                    }
+                                    else -> {
+                                        viewModel.resolveAndOpenArtistForVideo(targetSong.id, context, onNavigateToArtist)
+                                    }
                                 }
                             },
                             onViewAlbum = if (!isJioSaavn) {

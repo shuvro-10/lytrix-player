@@ -436,6 +436,7 @@ fun SettingsMainScreen(
 
     val spotifyPrefManager = remember { com.musicplayer.lytrix.spotify.SpotifyPreferencesManager.getInstance(context) }
     val isSpotifyLoggedIn by spotifyPrefManager.isLoggedIn.collectAsState(initial = false)
+    val isSpotifyUseEnabled by spotifyPrefManager.useSpotify.collectAsState(initial = true)
     val spotifyAccountName by spotifyPrefManager.accountName.collectAsState(initial = "")
 
     val onlineAppPrefs = remember { context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE) }
@@ -479,6 +480,7 @@ fun SettingsMainScreen(
         isYtLoggedIn,
         ytAccountNameState,
         isSpotifyLoggedIn,
+        isSpotifyUseEnabled,
         spotifyAccountName,
         streamingSummary,
         alertsDownloadsSummary,
@@ -506,7 +508,11 @@ fun SettingsMainScreen(
                         icon = TablerIcons.BrandSpotify,
                         title = "Spotify Integration",
                         subtitle = if (isSpotifyLoggedIn) {
-                            "${spotifyAccountName.ifBlank { "Connected" }} • Lyrics & playlists"
+                            if (isSpotifyUseEnabled) {
+                                "${spotifyAccountName.ifBlank { "Connected" }} • Lyrics & playlists"
+                            } else {
+                                "${spotifyAccountName.ifBlank { "Connected" }} • Paused"
+                            }
                         } else {
                             "Connect for Spotify Lyrics, Canvas & Playlists"
                         },
