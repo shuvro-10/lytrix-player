@@ -390,12 +390,23 @@ fun SearchScreen(
                 color = if (isOnResultsPage) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = if (isOnResultsPage) 0.dp else 2.dp,
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                val isWinterFrostSearch = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive()
+                val surfBg = MaterialTheme.colorScheme.surface
+                val isLightOnlineSearch = (surfBg.red + surfBg.green + surfBg.blue) > 1.5f
+                Box(modifier = Modifier.fillMaxSize()) {
+                    com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                        modifier = Modifier.matchParentSize(),
+                        cornerRadius = if (isOnResultsPage) 0.dp else 27.dp,
+                        isLightSurface = isLightOnlineSearch,
+                        compact = true,
+                        enabled = !isOnResultsPage && isWinterFrostSearch,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                     IconButton(onClick = {
                         viewModel.setSearchQuery("")
                         onNavigateBack()
@@ -491,6 +502,7 @@ fun SearchScreen(
                             DropdownMenuItem(text = { Text("Spotify", color = if (globalSearchSource == "Spotify") Color(0xFF1DB954) else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "Spotify"; showGlobalSearchFilter = false })
                             DropdownMenuItem(text = { Text("JioSaavn", color = if (globalSearchSource == "JioSaavn") accentColor else MaterialTheme.colorScheme.onSurface) }, onClick = { globalSearchSource = "JioSaavn"; showGlobalSearchFilter = false })
                         }
+                    }
                     }
                 }
             }

@@ -32,6 +32,12 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlist_song_cross_ref WHERE playlistId = :playlistId ORDER BY orderIndex ASC")
     fun getPlaylistCrossRefs(playlistId: Long): Flow<List<PlaylistSongCrossRef>>
 
+    @Query("SELECT * FROM playlist_song_cross_ref ORDER BY orderIndex ASC")
+    fun getAllPlaylistCrossRefs(): Flow<List<PlaylistSongCrossRef>>
+
+    @Query("UPDATE playlists SET name = :newName WHERE id = :playlistId")
+    suspend fun renamePlaylist(playlistId: Long, newName: String)
+
     @Query("UPDATE playlist_song_cross_ref SET orderIndex = :newOrder WHERE playlistId = :playlistId AND songId = :songId")
     suspend fun updateSongOrder(playlistId: Long, songId: Long, newOrder: Int)
 

@@ -19,6 +19,22 @@ data class TrashedItem(
 )
 
 object TrashManager {
+
+    private val _restoreVersion = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val restoreVersion: kotlinx.coroutines.flow.StateFlow<Long> = _restoreVersion
+
+    fun notifyMediaRestored() {
+        _restoreVersion.value = _restoreVersion.value + 1L
+    }
+
+    fun clearCustomTitleForTrashedItem(context: Context, item: TrashedItem) {
+        val contentUriStr = item.originalPath.takeIf { it.startsWith("content://") }
+            ?: item.trashedPath.takeIf { it.startsWith("content://") }
+            ?: return
+        val rawId = runCatching { android.content.ContentUris.parseId(Uri.parse(contentUriStr)) }.getOrNull() ?: return
+        val keyId = if (item.isVideo) -rawId else rawId
+        CustomMediaTitleStore.remove(context, keyId)
+    }
     
     private fun getTrashDir(context: Context): File {
         val dir = File(context.getExternalFilesDir(null), ".recently_deleted")
@@ -112,7 +128,8 @@ object TrashManager {
                         val date = cursor.getLong(dateCol) * 1000L
                         val nameStr = if (nameCol >= 0 && !cursor.isNull(nameCol)) cursor.getString(nameCol) else null
                         val titleStr = if (titleCol >= 0 && !cursor.isNull(titleCol)) cursor.getString(titleCol) else null
-                        val name = titleStr ?: nameStr
+                        val keyId = if (isVideo) -id else id
+                        val name = CustomMediaTitleStore.resolveTitle(context, keyId, nameStr) ?: titleStr ?: nameStr
                         val artist = if (artistCol >= 0 && !cursor.isNull(artistCol)) cursor.getString(artistCol) else null
                         val expires = if (expiresCol >= 0 && !cursor.isNull(expiresCol)) cursor.getLong(expiresCol) * 1000L else null
                         val uriStr = android.content.ContentUris.withAppendedId(collection, id).toString()
@@ -126,20 +143,39 @@ object TrashManager {
         return items
     }
 
-    fun moveToTrash(context: Context, uri: Uri, filePath: String, isVideo: Boolean): Boolean {
-        // Try IS_TRASHED (API 30+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                val isTrashed = context.contentResolver.query(
+    private fun isUriAlreadyTrashed(context: Context, uri: Uri): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return runCatching {
+            val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val queryArgs = android.os.Bundle().apply {
+                    putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                }
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(MediaStore.MediaColumns.IS_TRASHED),
+                    queryArgs,
+                    null,
+                )
+            } else {
+                context.contentResolver.query(
                     uri,
                     arrayOf(MediaStore.MediaColumns.IS_TRASHED),
                     null,
                     null,
-                    null
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getInt(0) else 0
-                } ?: 0
-                if (isTrashed == 1) return true // Already trashed via IntentSender!
+                    null,
+                )
+            }
+            cursor?.use { c ->
+                c.moveToFirst() && c.getInt(0) == 1
+            } ?: false
+        }.getOrDefault(false)
+    }
+
+    fun moveToTrash(context: Context, uri: Uri, filePath: String, isVideo: Boolean): Boolean {
+        // Try IS_TRASHED (API 29+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                if (isUriAlreadyTrashed(context, uri)) return true
 
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.IS_TRASHED, 1)
@@ -188,12 +224,14 @@ object TrashManager {
 
     fun restoreItem(context: Context, item: TrashedItem): Boolean {
         try {
-            if (item.trashedPath.startsWith("content://")) {
+            val contentUriStr = item.originalPath.takeIf { it.startsWith("content://") }
+                ?: item.trashedPath.takeIf { it.startsWith("content://") }
+            if (contentUriStr != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = ContentValues().apply {
                         put(MediaStore.MediaColumns.IS_TRASHED, 0)
                     }
-                    val updated = context.contentResolver.update(Uri.parse(item.trashedPath), values, null, null)
+                    val updated = context.contentResolver.update(Uri.parse(contentUriStr), values, null, null)
                     if (updated > 0) return true
                 }
                 return false
@@ -215,8 +253,10 @@ object TrashManager {
 
     fun deletePermanently(context: Context, item: TrashedItem): Boolean {
         try {
-            if (item.trashedPath.startsWith("content://")) {
-                val deleted = context.contentResolver.delete(Uri.parse(item.trashedPath), null, null)
+            val contentUriStr = item.originalPath.takeIf { it.startsWith("content://") }
+                ?: item.trashedPath.takeIf { it.startsWith("content://") }
+            if (contentUriStr != null) {
+                val deleted = context.contentResolver.delete(Uri.parse(contentUriStr), null, null)
                 if (deleted > 0) return true
                 return false
             }

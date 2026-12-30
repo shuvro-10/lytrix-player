@@ -79,6 +79,100 @@ object DownloadFileHelper {
         return if (isLegacyMatchAllowed(context, id, title)) legacy else null
     }
 
+    /**
+     * Resolves a local `file://` URI string into a filesystem path without requiring Android Uri parsing,
+     * so both runtime Android code and pure JVM unit tests share identical behavior.
+     */
+    fun localFileFromUriString(uriString: String?): File? {
+        val raw = uriString?.trim().orEmpty()
+        if (!raw.startsWith("file://", ignoreCase = true)) return null
+        val withoutScheme = raw.substring(7)
+        val decoded = runCatching {
+            if ('%' in withoutScheme) java.net.URLDecoder.decode(withoutScheme, "UTF-8") else withoutScheme
+        }.getOrDefault(withoutScheme)
+        if (decoded.isBlank()) return null
+        return File(decoded)
+    }
+
+    /**
+     * Given a downloaded audio URI (`file://.../Title_id.mp3`), checks for its sibling cover
+     * (`.../Title_id_cover.jpg`) directly on disk. Works even if `originalId` metadata was lost.
+     */
+    fun resolveSiblingCoverFile(audioUriString: String?): File? {
+        val audioFile = localFileFromUriString(audioUriString) ?: return null
+        val path = audioFile.path
+        if (!path.endsWith(".mp3", ignoreCase = true)) return null
+        val sibling = File(path.dropLast(4) + "_cover.jpg")
+        return sibling.takeIf { it.exists() && it.length() > 0L }
+    }
+
+    /**
+     * Resolves the highest-priority artwork model for playback UI surfaces:
+     * 1. Explicit existing local `file://` custom cover override.
+     * 2. Local downloaded `*_cover.jpg` (sibling of local `.mp3` OR resolved via `DownloadFileHelper`),
+     *    checked BEFORE remote `http://`/`https://` URLs so offline playback always displays covers.
+     * 3. Remote `http://`/`https://` URL when no local cover exists on disk.
+     * 4. `null` so callers can fall back to embedded ID3 extraction / video frame / placeholder.
+     */
+    fun resolvePreferredArtworkModel(
+        customArtUri: String?,
+        audioUriString: String?,
+        isOfflineTrack: Boolean,
+        isRadioStream: Boolean,
+        originalId: String?,
+        fallbackId: String?,
+        title: String,
+        localCoverResolver: (String?, String) -> File?,
+        fileExistsCheck: (File) -> Boolean = { it.exists() && it.length() > 0L },
+    ): Any? {
+        val cleanCustom = customArtUri?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+
+        // 1. Explicit local gallery cover override (only if the file actually exists)
+        if (cleanCustom != null && cleanCustom.startsWith("file://", ignoreCase = true)) {
+            val customFile = localFileFromUriString(cleanCustom)
+            if (customFile != null && fileExistsCheck(customFile)) {
+                return cleanCustom
+            }
+        }
+
+        // 2. Local downloaded cover on disk BEFORE remote http(s) URLs
+        if (!isRadioStream) {
+            val sibling = resolveSiblingCoverFile(audioUriString)
+            if (sibling != null && fileExistsCheck(sibling)) {
+                return sibling
+            }
+            val cleanOriginalId = originalId?.trim()?.takeIf { it.isNotBlank() }
+            if (isOfflineTrack || cleanOriginalId != null) {
+                val resolved = localCoverResolver(cleanOriginalId ?: fallbackId, title)
+                if (resolved != null && fileExistsCheck(resolved)) {
+                    return resolved
+                }
+            }
+        }
+
+        // 3. Remote URL fallback (online streams / non-downloaded tracks)
+        if (cleanCustom != null && (cleanCustom.startsWith("http://", ignoreCase = true) || cleanCustom.startsWith("https://", ignoreCase = true))) {
+            return cleanCustom
+        }
+
+        return null
+    }
+
+    fun resolvePreferredArtworkModel(
+        context: Context,
+        song: com.musicplayer.lytrix.model.Song,
+        isRadioStream: Boolean = false,
+    ): Any? = resolvePreferredArtworkModel(
+        customArtUri = song.albumArtUriString,
+        audioUriString = song.uriString,
+        isOfflineTrack = song.filePath == "OFFLINE",
+        isRadioStream = isRadioStream,
+        originalId = song.originalId,
+        fallbackId = song.id.toString(),
+        title = song.title,
+        localCoverResolver = { id, t -> resolveCoverFile(context, id, t) },
+    )
+
     fun isSongDownloaded(context: Context, songId: String?, title: String): Boolean =
         resolveAudioFile(context, songId, title) != null
 

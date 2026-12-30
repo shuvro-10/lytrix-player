@@ -430,21 +430,39 @@ fun HistoryScreen(
             TopAppBar(
                 title = {
                     if (isSearchActive) {
-                        TextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search history...", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)) },
-                            singleLine = true,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                                unfocusedTextColor = MaterialTheme.colorScheme.onBackground
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        val isWinterFrostHistory = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive()
+                        val histBg = MaterialTheme.colorScheme.background
+                        val isLightHist = (histBg.red + histBg.green + histBg.blue) > 1.5f
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 4.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        ) {
+                            com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+                                modifier = Modifier.matchParentSize(),
+                                cornerRadius = 22.dp,
+                                isLightSurface = isLightHist,
+                                compact = true,
+                                enabled = isWinterFrostHistory,
+                            )
+                            TextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Search history...", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)) },
+                                singleLine = true,
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onBackground
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     } else {
                         Text(
                             text = stringResource(R.string.history),

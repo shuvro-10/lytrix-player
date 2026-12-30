@@ -850,53 +850,67 @@ private fun RadioInlineSearchField(
         runCatching { focusRequester.requestFocus() }
     }
 
-    Row(
+    val isWinterFrostRadio = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActive()
+    val isLightRadioSurface = (onBgColor.red + onBgColor.green + onBgColor.blue) < 1.5f
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = RadioGutter, vertical = 6.dp)
-            .height(40.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(42.dp)
+            .clip(RoundedCornerShape(16.dp))
             .background(onBgColor.copy(alpha = 0.08f))
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = null,
-            tint = onBgColor.copy(alpha = 0.55f),
-            modifier = Modifier.size(17.dp)
+        com.musicplayer.lytrix.ui.component.FrostedIceSkatersOverlay(
+            modifier = Modifier.matchParentSize(),
+            cornerRadius = 16.dp,
+            isLightSurface = isLightRadioSurface,
+            compact = true,
+            enabled = isWinterFrostRadio,
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) {
-                Text(
-                    text = "Search FM, city, genre or country...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = onBgColor.copy(alpha = 0.45f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = onBgColor.copy(alpha = 0.55f),
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "Search FM, city, genre or country...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = onBgColor.copy(alpha = 0.45f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = onBgColor),
+                    cursorBrush = SolidColor(colors.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
                 )
             }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = onBgColor),
-                cursorBrush = SolidColor(colors.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester)
-            )
-        }
-        IconButton(onClick = onClearOrClose, modifier = Modifier.size(28.dp)) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = "Clear search",
-                tint = onBgColor.copy(alpha = 0.65f),
-                modifier = Modifier.size(16.dp)
-            )
+            IconButton(onClick = onClearOrClose, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Clear search",
+                    tint = onBgColor.copy(alpha = 0.65f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

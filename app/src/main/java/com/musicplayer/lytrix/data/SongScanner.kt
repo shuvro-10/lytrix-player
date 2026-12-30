@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import com.musicplayer.lytrix.model.Song
+import com.musicplayer.lytrix.utils.CustomMediaTitleStore
+import com.musicplayer.lytrix.utils.MediaFileOps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -12,9 +14,11 @@ class SongScanner(private val context: Context) {
 
     suspend fun scanSongs(whitelistIds: List<Long> = emptyList()): List<Song> = withContext(Dispatchers.IO) {
         val songList = mutableListOf<Song>()
+        val whitelistSet = whitelistIds.toHashSet()
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.DISPLAY_NAME,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DURATION,
@@ -38,6 +42,7 @@ class SongScanner(private val context: Context) {
             )?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val displayNameColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
                 val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                 val albumColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
                 val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
@@ -48,37 +53,26 @@ class SongScanner(private val context: Context) {
                     val id = cursor.getLong(idColumn)
                     val filePath = if (dataColumn != -1) cursor.getString(dataColumn) else null
                     val duration = cursor.getLong(durationColumn)
-                    
-                    var isFiltered = false
-                    if (duration < 45000) {
-                        isFiltered = true
-                    }
-                    if (filePath != null) {
-                        val lowerPath = filePath.lowercase()
-                        if (lowerPath.contains("/ringtones/") || 
-                            lowerPath.contains("/alarms/") || 
-                            lowerPath.contains("/notifications/") || 
-                            lowerPath.contains("/voice messages/") || 
-                            lowerPath.contains("/whatsapp audio/")) {
-                            isFiltered = true
-                        }
-                    }
+                    val isAutoHidden = MediaFileOps.isSystemAutoHiddenAudio(duration, filePath)
 
-                    if (isFiltered && !whitelistIds.contains(id)) {
+                    if (isAutoHidden && !whitelistSet.contains(id)) {
                         continue
                     }
 
                     val albumId = cursor.getLong(albumIdColumn)
                     var hasLyrics = false
-
-                    val title = cursor.getString(titleColumn) ?: "Unknown Track"
+                    val displayName = if (displayNameColumn != -1) cursor.getString(displayNameColumn) else null
+                    val mediaTitle = cursor.getString(titleColumn)?.takeIf { it.isNotBlank() }
+                        ?: displayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+                        ?: "Unknown Track"
+                    val title = CustomMediaTitleStore.resolveTitle(context, id, displayName) ?: mediaTitle
                     val artist = cursor.getString(artistColumn) ?: "Unknown Artist"
                     val album = cursor.getString(albumColumn) ?: "Unknown Album"
 
                     val uri = ContentUris.withAppendedId(
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id
                     )
-                    
+
                     val albumArtUri = ContentUris.withAppendedId(
                         Uri.parse("content://media/external/audio/albumart"),
                         albumId
@@ -94,7 +88,7 @@ class SongScanner(private val context: Context) {
                         albumArtUriString = albumArtUri,
                         filePath = filePath
                     )
-                    
+
                     if (com.musicplayer.lytrix.utils.LyricsFetcher.hasLyricsFast(tempSong)) {
                         hasLyrics = true
                     }
@@ -107,6 +101,7 @@ class SongScanner(private val context: Context) {
             val videoProjection = arrayOf(
                 MediaStore.Video.Media._ID,
                 MediaStore.Video.Media.TITLE,
+                MediaStore.Video.Media.DISPLAY_NAME,
                 MediaStore.Video.Media.ARTIST,
                 MediaStore.Video.Media.ALBUM,
                 MediaStore.Video.Media.DURATION,
@@ -114,7 +109,7 @@ class SongScanner(private val context: Context) {
             )
             val videoSelection = "${MediaStore.Video.Media.DURATION} >= 90000 AND ${MediaStore.Video.Media.DURATION} <= 600000" // 1.5 mins to 10 mins
             val videoSortOrder = "${MediaStore.Video.Media.TITLE} ASC"
-            
+
             context.contentResolver.query(
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 videoProjection,
@@ -124,6 +119,7 @@ class SongScanner(private val context: Context) {
             )?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
                 val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
+                val displayNameColumn = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
                 val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
                 val dataColumn = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
 
@@ -142,9 +138,12 @@ class SongScanner(private val context: Context) {
                             continue
                         }
                     }
-                    
-                    val title = cursor.getString(titleColumn) ?: "Unknown Video"
-                    // Try to get artist nicely from metadata if possible, but keep it simple
+
+                    val displayName = if (displayNameColumn != -1) cursor.getString(displayNameColumn) else null
+                    val mediaTitle = cursor.getString(titleColumn)?.takeIf { it.isNotBlank() }
+                        ?: displayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+                        ?: "Unknown Video"
+                    val title = CustomMediaTitleStore.resolveTitle(context, -id, displayName) ?: mediaTitle
                     val artist = "Music Video"
                     val album = "Video"
 
@@ -152,11 +151,8 @@ class SongScanner(private val context: Context) {
                         MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id
                     )
 
-                    // For Video IDs, use negative or bitmask to identify them easily if needed,
-                    // but they have their own URI so Player/ExoPlayer will handle it naturally.
-                    // We prepend "MV: " or just rely on the badge to show it
                     val tempSong = Song(
-                        id = -id, // negative id to avoid collision with audio ID, or just use id
+                        id = -id,
                         title = title,
                         artist = artist,
                         album = album,
@@ -164,9 +160,9 @@ class SongScanner(private val context: Context) {
                         uriString = uri.toString(),
                         albumArtUriString = null,
                         filePath = filePath,
-                        isVideo = true // We need to add this property to Song data class
+                        isVideo = true
                     )
-                    
+
                     songList.add(tempSong)
                 }
             }
@@ -178,11 +174,17 @@ class SongScanner(private val context: Context) {
         songList
     }
 
-    suspend fun scanHiddenSongs(hiddenIds: List<Long>): List<Song> = withContext(Dispatchers.IO) {
+    suspend fun scanHiddenSongs(
+        hiddenIds: List<Long>,
+        whitelistIds: List<Long> = emptyList(),
+    ): List<Song> = withContext(Dispatchers.IO) {
         val songList = mutableListOf<Song>()
+        val hiddenSet = hiddenIds.toHashSet()
+        val whitelistSet = whitelistIds.toHashSet()
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.DISPLAY_NAME,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DURATION,
@@ -205,6 +207,7 @@ class SongScanner(private val context: Context) {
             )?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val displayNameColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
                 val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                 val albumColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
                 val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
@@ -216,25 +219,14 @@ class SongScanner(private val context: Context) {
                     val duration = cursor.getLong(durationColumn)
                     val albumId = cursor.getLong(albumIdColumn)
                     val filePath = if (dataColumn != -1) cursor.getString(dataColumn) else null
-                    
-                    var isFilteredBySystem = false
+                    val isAutoHidden = MediaFileOps.isSystemAutoHiddenAudio(duration, filePath)
 
-                    if (duration < 45000) {
-                        isFilteredBySystem = true
-                    }
-                    if (filePath != null) {
-                        val lowerPath = filePath.lowercase()
-                        if (lowerPath.contains("/ringtones/") || 
-                            lowerPath.contains("/alarms/") || 
-                            lowerPath.contains("/notifications/") || 
-                            lowerPath.contains("/voice messages/") || 
-                            lowerPath.contains("/whatsapp audio/")) {
-                            isFilteredBySystem = true
-                        }
-                    }
-
-                    if (isFilteredBySystem || hiddenIds.contains(id)) {
-                        val title = cursor.getString(titleColumn) ?: "Unknown Track"
+                    if (MediaFileOps.shouldShowInHiddenAudioList(id, isAutoHidden, hiddenSet, whitelistSet)) {
+                        val displayName = if (displayNameColumn != -1) cursor.getString(displayNameColumn) else null
+                        val mediaTitle = cursor.getString(titleColumn)?.takeIf { it.isNotBlank() }
+                            ?: displayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+                            ?: "Unknown Track"
+                        val title = CustomMediaTitleStore.resolveTitle(context, id, displayName) ?: mediaTitle
                         val artist = cursor.getString(artistColumn) ?: "Unknown Artist"
                         val album = cursor.getString(albumColumn) ?: "Unknown Album"
 
@@ -256,51 +248,55 @@ class SongScanner(private val context: Context) {
                 }
             }
 
-            // Scan Video
-            val videoProjection = arrayOf(
-                MediaStore.Video.Media._ID,
-                MediaStore.Video.Media.TITLE,
-                MediaStore.Video.Media.ARTIST,
-                MediaStore.Video.Media.ALBUM,
-                MediaStore.Video.Media.DURATION,
-                MediaStore.Video.Media.DATA
-            )
-            context.contentResolver.query(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                videoProjection,
-                null,
-                null,
-                "${MediaStore.Video.Media.TITLE} ASC"
-            )?.use { cursor ->
-                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
-                val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
-                val dataColumn = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+            // Scan explicitly hidden Videos
+            val hiddenVideoPositiveIds = hiddenSet.filter { it < 0L }.map { -it }
+            if (hiddenVideoPositiveIds.isNotEmpty()) {
+                val videoProjection = arrayOf(
+                    MediaStore.Video.Media._ID,
+                    MediaStore.Video.Media.TITLE,
+                    MediaStore.Video.Media.DISPLAY_NAME,
+                    MediaStore.Video.Media.DURATION,
+                    MediaStore.Video.Media.DATA
+                )
+                val videoSelection = "${MediaStore.Video.Media._ID} IN (${hiddenVideoPositiveIds.joinToString(",")})"
+                context.contentResolver.query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    videoProjection,
+                    videoSelection,
+                    null,
+                    "${MediaStore.Video.Media.TITLE} ASC"
+                )?.use { cursor ->
+                    val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                    val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
+                    val displayNameColumn = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+                    val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+                    val dataColumn = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
 
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idColumn)
-                    val negId = -id
-                    
-                    // Always include if it's explicitly explicitly hidden
-                    if (hiddenIds.contains(negId)) {
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idColumn)
+                        val negId = -id
                         val duration = cursor.getLong(durationColumn)
                         val filePath = if (dataColumn != -1) cursor.getString(dataColumn) else null
-                        val title = cursor.getString(titleColumn) ?: "Unknown Video"
-                        
-                        val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
-                        
-                        val tempSong = Song(
-                            id = negId,
-                            title = title,
-                            artist = "Music Video",
-                            album = "Video",
-                            duration = duration,
-                            uriString = uri.toString(),
-                            albumArtUriString = null,
-                            filePath = filePath,
-                            isVideo = true
+                        val displayName = if (displayNameColumn != -1) cursor.getString(displayNameColumn) else null
+                        val mediaTitle = cursor.getString(titleColumn)?.takeIf { it.isNotBlank() }
+                            ?: displayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+                            ?: "Unknown Video"
+                        val title = CustomMediaTitleStore.resolveTitle(context, negId, displayName) ?: mediaTitle
+                        val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString()
+
+                        songList.add(
+                            Song(
+                                id = negId,
+                                title = title,
+                                artist = "Video File",
+                                album = "Hidden Video",
+                                duration = duration,
+                                uriString = uri,
+                                albumArtUriString = uri,
+                                filePath = filePath,
+                                isVideo = true
+                            )
                         )
-                        songList.add(tempSong)
                     }
                 }
             }

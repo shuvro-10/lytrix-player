@@ -129,13 +129,25 @@ fun TrashScreen(
     }
     
     var selectedItemForAction by remember { mutableStateOf<TrashedItem?>(null) }
-    
+    var pendingSystemActionWasRestore by remember { mutableStateOf(false) }
+    var pendingPermanentDeleteItem by remember { mutableStateOf<TrashedItem?>(null) }
+
     val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
             reloadItems()
+            if (pendingSystemActionWasRestore) {
+                TrashManager.notifyMediaRestored()
+                com.musicplayer.lytrix.ui.PlayerViewModel.activeInstance?.refreshLocalSongs(context)
+                android.widget.Toast.makeText(context, "Restored to library", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                pendingPermanentDeleteItem?.let { TrashManager.clearCustomTitleForTrashedItem(context, it) }
+                android.widget.Toast.makeText(context, "Deleted permanently", android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
+        pendingSystemActionWasRestore = false
+        pendingPermanentDeleteItem = null
     }
     
     Scaffold(
@@ -183,8 +195,8 @@ fun TrashScreen(
                             Box(
                                 modifier = Modifier
                                     .size(56.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0x1AFFFFFF))
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             ) {
                                 TrashedThumbnail(item)
                                 
@@ -210,19 +222,22 @@ fun TrashScreen(
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
                                     text = uiState.nameToDisplay,
-                                    color = Color.White,
-                                    fontSize = 16.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = uiState.subtitle,
-                                    color = Color.White.copy(alpha = 0.5f),
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                if (uiState.subtitle.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = uiState.subtitle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -245,21 +260,38 @@ fun TrashScreen(
                         val item = selectedItemForAction!!
                         selectedItemForAction = null
                         coroutineScope.launch(Dispatchers.IO) {
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            val contentUriStr = item.originalPath.takeIf { it.startsWith("content://") }
+                                ?: item.trashedPath.takeIf { it.startsWith("content://") }
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && contentUriStr != null) {
                                 try {
-                                    val uri = android.net.Uri.parse(item.originalPath)
+                                    val uri = android.net.Uri.parse(contentUriStr)
                                     val pi = android.provider.MediaStore.createTrashRequest(context.contentResolver, listOf(uri), false)
                                     withContext(Dispatchers.Main) {
+                                        pendingSystemActionWasRestore = true
                                         launcher.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
                                     }
                                 } catch (e: Exception) {
                                     e.printStackTrace()
-                                    TrashManager.restoreItem(context, item)
-                                    withContext(Dispatchers.Main) { reloadItems() }
+                                    val restored = TrashManager.restoreItem(context, item)
+                                    withContext(Dispatchers.Main) {
+                                        reloadItems()
+                                        if (restored) {
+                                            TrashManager.notifyMediaRestored()
+                                            com.musicplayer.lytrix.ui.PlayerViewModel.activeInstance?.refreshLocalSongs(context)
+                                            android.widget.Toast.makeText(context, "Restored to library", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 }
                             } else {
-                                TrashManager.restoreItem(context, item)
-                                withContext(Dispatchers.Main) { reloadItems() }
+                                val restored = TrashManager.restoreItem(context, item)
+                                withContext(Dispatchers.Main) {
+                                    reloadItems()
+                                    if (restored) {
+                                        TrashManager.notifyMediaRestored()
+                                        com.musicplayer.lytrix.ui.PlayerViewModel.activeInstance?.refreshLocalSongs(context)
+                                        android.widget.Toast.makeText(context, "Restored to library", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                             }
                         }
                     }
@@ -270,20 +302,28 @@ fun TrashScreen(
                         val item = selectedItemForAction!!
                         selectedItemForAction = null
                         coroutineScope.launch(Dispatchers.IO) {
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            val contentUriStr = item.originalPath.takeIf { it.startsWith("content://") }
+                                ?: item.trashedPath.takeIf { it.startsWith("content://") }
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && contentUriStr != null) {
                                 try {
-                                    val uri = android.net.Uri.parse(item.originalPath)
+                                    val uri = android.net.Uri.parse(contentUriStr)
                                     val pi = android.provider.MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
                                     withContext(Dispatchers.Main) {
+                                        pendingSystemActionWasRestore = false
+                                        pendingPermanentDeleteItem = item
                                         launcher.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
                                     }
                                 } catch (e: Exception) {
                                     e.printStackTrace()
-                                    TrashManager.deletePermanently(context, item)
+                                    if (TrashManager.deletePermanently(context, item)) {
+                                        TrashManager.clearCustomTitleForTrashedItem(context, item)
+                                    }
                                     withContext(Dispatchers.Main) { reloadItems() }
                                 }
                             } else {
-                                TrashManager.deletePermanently(context, item)
+                                if (TrashManager.deletePermanently(context, item)) {
+                                    TrashManager.clearCustomTitleForTrashedItem(context, item)
+                                }
                                 withContext(Dispatchers.Main) { reloadItems() }
                             }
                         }

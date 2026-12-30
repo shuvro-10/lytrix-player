@@ -811,50 +811,63 @@ class PlayerViewModel : ViewModel() {
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val groupedAlbums: StateFlow<List<Pair<String, List<Song>>>> =
         combine(_songsList, _hiddenSongIds, _searchQuery) { songs, hiddenIds, query ->
-            songs.filter { !hiddenIds.contains(it.id) }
-                .groupBy { it.album.takeIf { a -> a.isNotBlank() } ?: "Unknown Album" }
+            val hiddenSet = hiddenIds.toHashSet()
+            songs.filter { !hiddenSet.contains(it.id) }
+                .groupBy { com.musicplayer.lytrix.utils.MediaFileOps.normalizeAlbumName(it.album) }
                 .entries.filter {
                     query.isBlank() ||
-                            it.key.contains(query, ignoreCase = true) ||
-                            it.value.any { s -> s.title.contains(query, ignoreCase = true) }
+                        it.key.contains(query, ignoreCase = true) ||
+                        it.value.any { s ->
+                            s.title.contains(query, ignoreCase = true) ||
+                                s.artist.contains(query, ignoreCase = true)
+                        }
                 }
                 .map { it.key to it.value }
-                .sortedBy { it.first }
+                .sortedWith(
+                    compareBy<Pair<String, List<Song>>> { it.first == "Unknown Album" }
+                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.first }
+                )
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val groupedArtists: StateFlow<List<Pair<String, List<Song>>>> =
         combine(_songsList, _hiddenSongIds, _searchQuery) { songs, hiddenIds, query ->
-            songs.filter { !hiddenIds.contains(it.id) }
-                .groupBy { it.artist.takeIf { a -> a.isNotBlank() } ?: "Unknown Artist" }
+            val hiddenSet = hiddenIds.toHashSet()
+            songs.filter { !hiddenSet.contains(it.id) }
+                .groupBy { com.musicplayer.lytrix.utils.MediaFileOps.normalizeArtistName(it.artist) }
                 .entries.filter {
                     query.isBlank() ||
-                            it.key.contains(query, ignoreCase = true) ||
-                            it.value.any { s -> s.title.contains(query, ignoreCase = true) }
+                        it.key.contains(query, ignoreCase = true) ||
+                        it.value.any { s ->
+                            s.title.contains(query, ignoreCase = true) ||
+                                s.album.contains(query, ignoreCase = true)
+                        }
                 }
                 .map { it.key to it.value }
-                .sortedBy { it.first }
+                .sortedWith(
+                    compareBy<Pair<String, List<Song>>> { it.first == "Unknown Artist" }
+                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.first }
+                )
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val groupedFolders: StateFlow<List<Pair<String, List<Song>>>> =
         combine(_songsList, _hiddenSongIds, _searchQuery) { songs, hiddenIds, query ->
-            songs.filter { !hiddenIds.contains(it.id) }
+            val hiddenSet = hiddenIds.toHashSet()
+            songs.filter { !hiddenSet.contains(it.id) }
                 .groupBy { song ->
-                    val path = song.filePath ?: ""
-                    if (path.isBlank() || path == "ONLINE" || path == "ONLINE_PODCAST") {
-                        "Unknown Folder"
-                    } else {
-                        java.io.File(path).parentFile?.name ?: "Unknown Folder"
-                    }
+                    com.musicplayer.lytrix.utils.MediaFileOps.normalizeFolderName(song.filePath)
                 }
                 .entries.filter {
                     query.isBlank() ||
-                            it.key.contains(query, ignoreCase = true) ||
-                            it.value.any { s -> s.title.contains(query, ignoreCase = true) }
+                        it.key.contains(query, ignoreCase = true) ||
+                        it.value.any { s -> s.title.contains(query, ignoreCase = true) }
                 }
                 .map { it.key to it.value }
-                .sortedBy { it.first }
+                .sortedWith(
+                    compareBy<Pair<String, List<Song>>> { it.first == "Unknown Folder" }
+                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.first }
+                )
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -976,10 +989,12 @@ class PlayerViewModel : ViewModel() {
     private fun resolveExistingLocalArtworkFile(context: Context, song: Song): java.io.File? {
         val customArt = song.albumArtUriString
         if (customArt?.startsWith("file://") == true) {
-            val f = android.net.Uri.parse(customArt).path?.let { java.io.File(it) }
+            val f = com.musicplayer.lytrix.playback.DownloadFileHelper.localFileFromUriString(customArt)
             if (f != null && f.exists() && f.length() > 0L) return f
         }
-        if (song.filePath == "OFFLINE") {
+        val siblingCover = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveSiblingCoverFile(song.uriString)
+        if (siblingCover != null) return siblingCover
+        if (song.filePath == "OFFLINE" || !song.originalId.isNullOrBlank()) {
             val coverFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveCoverFile(
                 context,
                 song.originalId ?: song.id.toString(),
@@ -1345,6 +1360,11 @@ class PlayerViewModel : ViewModel() {
                 }
 
                 launch { db.playlistDao().getAllPlaylists().collect { _playlists.value = it } }
+                launch {
+                    db.playlistDao().getAllPlaylistCrossRefs().collect { refs ->
+                        _playlistSongIdsMap.value = refs.groupBy({ it.playlistId }, { it.songId })
+                    }
+                }
                 launch {
                     db.hiddenSongDao().getAllHiddenSongs()
                         .collect { list -> _hiddenSongIds.value = list.map { it.songId } }
@@ -2519,6 +2539,21 @@ class PlayerViewModel : ViewModel() {
         controller.shuffleModeEnabled = !controller.shuffleModeEnabled
     }
 
+    fun playSongsInOrder(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        if (shouldBlockGuestPlayback()) return
+        mediaController?.shuffleModeEnabled = false
+        playSong(songs.first(), contextList = songs)
+    }
+
+    fun shuffleAndPlaySongs(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        if (shouldBlockGuestPlayback()) return
+        val startSong = songs.random()
+        mediaController?.shuffleModeEnabled = true
+        playSong(startSong, contextList = songs)
+    }
+
     override fun onCleared() {
         try {
             syncJob?.cancel()
@@ -2626,16 +2661,32 @@ class PlayerViewModel : ViewModel() {
             ) || ids.any { id -> songs.find { it.id == id }?.title?.contains(query, true) == true }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    private val _playlistSongIdsMap = MutableStateFlow<Map<Long, List<Long>>>(emptyMap())
+    val playlistSongIdsMap: StateFlow<Map<Long, List<Long>>> = _playlistSongIdsMap.asStateFlow()
+
     fun createPlaylist(name: String) {
         val context = appContext ?: return
+        val clean = name.trim()
+        if (clean.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             val dao = com.musicplayer.lytrix.db.AppDatabase.getDatabase(context).playlistDao()
-            dao.insertPlaylist(com.musicplayer.lytrix.db.PlaylistEntity(name = name))
+            dao.insertPlaylist(com.musicplayer.lytrix.db.PlaylistEntity(name = clean))
+        }
+    }
+
+    fun renamePlaylist(playlistId: Long, newName: String) {
+        val context = appContext ?: return
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = com.musicplayer.lytrix.db.AppDatabase.getDatabase(context).playlistDao()
+            dao.renamePlaylist(playlistId, clean)
         }
     }
 
     fun deletePlaylist(playlistId: Long) {
         val context = appContext ?: return
+        com.musicplayer.lytrix.utils.LocalPlaylistCoverStore.removeCover(context, playlistId)
         viewModelScope.launch(Dispatchers.IO) {
             val dao = com.musicplayer.lytrix.db.AppDatabase.getDatabase(context).playlistDao()
             dao.deletePlaylistCrossRefs(playlistId)
@@ -2874,8 +2925,9 @@ class PlayerViewModel : ViewModel() {
     }
 
     private fun extractColorsAndAccent(context: Context, song: Song) {
-        val artUri = song.albumArtUriString
-        if (artUri.isNullOrBlank()) {
+        val artModel: Any? = resolveExistingLocalArtworkFile(context, song)
+            ?: song.albumArtUriString?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+        if (artModel == null) {
             _paletteAccentColor.value = generateFallbackColor(song.title)
             return
         }
@@ -2884,7 +2936,7 @@ class PlayerViewModel : ViewModel() {
             try {
                 val loader = context.imageLoader
                 val request = coil.request.ImageRequest.Builder(context)
-                    .data(artUri)
+                    .data(artModel)
                     .size(200)
                     .allowHardware(false)
                     .build()
@@ -3190,105 +3242,251 @@ class PlayerViewModel : ViewModel() {
         }
     }
 
-    suspend fun renameSong(songId: Long, newName: String): android.content.IntentSender? {
-        val context = appContext ?: return null
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val song = _songsList.value.find { it.id == songId } ?: return@withContext null
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                val contentUri = android.content.ContentUris.withAppendedId(
-                    if (song.isVideo) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                    else android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                    songId
-                )
-                try {
-                    val extension = song.filePath
-                        ?.let { java.io.File(it).extension }
-                        ?.takeIf { it.isNotBlank() }
-                        ?: ""
-                    val newDisplayName =
-                        if (extension.isNotEmpty()) "$newName.$extension" else newName
-                    val values = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, newDisplayName)
-                        put(android.provider.MediaStore.MediaColumns.TITLE, newName)
-                    }
-
-                    context.contentResolver.update(contentUri, values, null, null)
-                    val rowsUpdated = context.contentResolver.update(
-                        contentUri,
-                        values,
-                        null,
-                        null
-                    )
-                    if (rowsUpdated > 0) {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            val updatedSong = song.copy(title = newName)
-                            _songsList.value =
-                                _songsList.value.map { if (it.id == songId) updatedSong else it }
-                            if (_currentSong.value?.id == songId) {
-                                _currentSong.value = updatedSong
-                            }
-                        }
-                    }
-
-                    return@withContext null
-                } catch (e: SecurityException) {
-                    val pendingIntent = android.provider.MediaStore.createWriteRequest(
-                        context.contentResolver,
-                        listOf(contentUri)
-                    )
-                    return@withContext pendingIntent.intentSender
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-
-            } else {
-                try {
-                    var path = song.uriString
-                    if (path.startsWith("file://")) path = path.substring(7)
-                    val oldFile = java.io.File(path)
-                    if (oldFile.exists()) {
-                        val ext = oldFile.extension
-                        val newTitle = newName.replace("/", "_")
-                        val newFileName = if (ext.isNotEmpty()) "$newTitle.$ext" else newTitle
-                        val newFile = java.io.File(oldFile.parent, newFileName)
-                        if (oldFile.renameTo(newFile)) {
-                            android.media.MediaScannerConnection.scanFile(
-                                context,
-                                arrayOf(oldFile.absolutePath, newFile.absolutePath),
-                                null,
-                                null
-                            )
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                val renamedSong = song.copy(
-                                    title = newName,
-                                    uriString = "file://" + newFile.absolutePath
-                                )
-                                _songsList.value =
-                                    _songsList.value.map { if (it.id == songId) renamedSong else it }
-                                if (_currentSong.value?.id == songId) _currentSong.value =
-                                    renamedSong
-                            }
-                        }
-                    }
-
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
+    private fun queryDisplayNameAndData(context: Context, uri: android.net.Uri): Pair<String?, String?> {
+        return runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, android.provider.MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val dn = cursor.getColumnIndex(android.provider.MediaStore.MediaColumns.DISPLAY_NAME).let { if (it >= 0) cursor.getString(it) else null }
+                    val data = cursor.getColumnIndex(android.provider.MediaStore.MediaColumns.DATA).let { if (it >= 0) cursor.getString(it) else null }
+                    dn to data
+                } else null
             }
+        }.getOrNull() ?: (null to null)
+    }
 
-            return@withContext null
+    private fun applyRenamedSongInMemory(songId: Long, newTitle: String, newFilePath: String?, newUriString: String? = null) {
+        val updateSong: (Song) -> Song = { s ->
+            if (s.id == songId) {
+                s.copy(
+                    title = newTitle,
+                    filePath = newFilePath ?: s.filePath,
+                    uriString = newUriString ?: s.uriString
+                )
+            } else s
+        }
+        _songsList.value = _songsList.value.map(updateSong)
+        _currentQueueList.value = _currentQueueList.value.map(updateSong)
+        _currentSong.value?.let { cur ->
+            if (cur.id == songId) {
+                _currentSong.value = updateSong(cur)
+            }
         }
     }
 
-    fun hideSongs(songIds: Set<Long>) {
-        songIds.forEach { hideSong(it) }
+    fun onExternalMediaRenamed(mediaId: Long, newTitle: String, newFilePath: String?) {
+        applyRenamedSongInMemory(mediaId, newTitle, newFilePath)
+    }
+
+    suspend fun renameSongDetailed(
+        songId: Long,
+        newName: String
+    ): com.musicplayer.lytrix.utils.MediaFileOps.RenameResult {
+        val context = appContext ?: return com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed("App context unavailable")
+        val sanitized = com.musicplayer.lytrix.utils.MediaFileOps.sanitizeMediaFileName(newName)
+        if (sanitized.isEmpty()) {
+            return com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed("Please enter a valid name")
+        }
+
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val song = _songsList.value.find { it.id == songId }
+                ?: return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed("Song not found")
+
+            val contentUri = when {
+                song.uriString.startsWith("content://", ignoreCase = true) -> android.net.Uri.parse(song.uriString)
+                else -> android.content.ContentUris.withAppendedId(
+                    if (song.isVideo) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    else android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    kotlin.math.abs(songId)
+                )
+            }
+
+            val (queriedDisplayName, queriedData) = if (contentUri.scheme.equals("content", ignoreCase = true)) {
+                queryDisplayNameAndData(context, contentUri)
+            } else {
+                null to null
+            }
+            val currentPath = song.filePath?.takeIf { it.isNotBlank() } ?: queriedData
+            val extensionSource = queriedDisplayName?.takeIf { it.isNotBlank() } ?: currentPath
+            val cleanTitle = com.musicplayer.lytrix.utils.MediaFileOps.stripExtensionIfMatching(sanitized, extensionSource)
+            val newDisplayName = com.musicplayer.lytrix.utils.MediaFileOps.buildRenamedFileName(cleanTitle, extensionSource)
+
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+                contentUri.scheme.equals("content", ignoreCase = true)
+            ) {
+                try {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, newDisplayName)
+                        put(android.provider.MediaStore.MediaColumns.TITLE, cleanTitle)
+                    }
+                    val rowsUpdated = context.contentResolver.update(contentUri, values, null, null)
+                    val (afterDisplayName, afterData) = queryDisplayNameAndData(context, contentUri)
+                    val verifiedOnDisk = rowsUpdated > 0 ||
+                        afterDisplayName.equals(newDisplayName, ignoreCase = true)
+                    if (!verifiedOnDisk) {
+                        return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed(
+                            "Could not rename file (name may already exist)"
+                        )
+                    }
+                    val resolvedDisplayName = afterDisplayName?.takeIf { it.isNotBlank() } ?: newDisplayName
+                    val newFilePath = afterData?.takeIf { it.isNotBlank() }
+                        ?: com.musicplayer.lytrix.utils.MediaFileOps.replaceFileNameInPath(currentPath, resolvedDisplayName)
+
+                    com.musicplayer.lytrix.utils.CustomMediaTitleStore.save(
+                        context = context,
+                        mediaId = songId,
+                        title = cleanTitle,
+                        expectedDisplayName = resolvedDisplayName
+                    )
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        applyRenamedSongInMemory(songId, cleanTitle, newFilePath)
+                    }
+                    return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Success(cleanTitle, newFilePath)
+                } catch (e: SecurityException) {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                        val pendingIntent = android.provider.MediaStore.createWriteRequest(
+                            context.contentResolver,
+                            listOf(contentUri)
+                        )
+                        return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.NeedsWritePermission(pendingIntent.intentSender)
+                    }
+                    if (e is android.app.RecoverableSecurityException) {
+                        return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.NeedsWritePermission(
+                            e.userAction.actionIntent.intentSender
+                        )
+                    }
+                    return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed("Permission required to rename this file")
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed(
+                        e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Rename failed"
+                    )
+                }
+            }
+
+            // Legacy Android 9 (P) & direct file:// fallback
+            try {
+                val rawPath = currentPath ?: song.uriString.removePrefix("file://")
+                val oldFile = java.io.File(rawPath)
+                if (!oldFile.exists()) {
+                    return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed("Audio file not found on storage")
+                }
+                val newFile = java.io.File(oldFile.parentFile, newDisplayName)
+                if (newFile.exists() && newFile.canonicalPath != oldFile.canonicalPath) {
+                    return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed("A file with this name already exists")
+                }
+                if (oldFile.renameTo(newFile)) {
+                    android.media.MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(oldFile.absolutePath, newFile.absolutePath),
+                        null,
+                        null
+                    )
+                    com.musicplayer.lytrix.utils.CustomMediaTitleStore.save(
+                        context = context,
+                        mediaId = songId,
+                        title = cleanTitle,
+                        expectedDisplayName = newFile.name
+                    )
+                    val updatedUri = if (song.uriString.startsWith("file://")) "file://${newFile.absolutePath}" else song.uriString
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        applyRenamedSongInMemory(songId, cleanTitle, newFile.absolutePath, updatedUri)
+                    }
+                    return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Success(cleanTitle, newFile.absolutePath)
+                }
+                return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed("Storage did not allow renaming this file")
+            } catch (e: Exception) {
+                e.printStackTrace()
+                return@withContext com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed(
+                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Rename failed"
+                )
+            }
+        }
+    }
+
+    suspend fun renameSong(songId: Long, newName: String): android.content.IntentSender? {
+        return when (val result = renameSongDetailed(songId, newName)) {
+            is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.NeedsWritePermission -> result.intentSender
+            else -> null
+        }
+    }
+
+    private fun removeSongsFromLocalStateAndQueue(songIds: Set<Long>) {
+        if (songIds.isEmpty()) return
+        _songsList.value = _songsList.value.filterNot { songIds.contains(it.id) }
+        val wasCurrentRemoved = _currentSong.value?.id?.let { songIds.contains(it) } == true
+        val remainingQueue = _currentQueueList.value.filterNot { songIds.contains(it.id) }
+        _currentQueueList.value = remainingQueue
+        if (wasCurrentRemoved) {
+            val controller = mediaController
+            if (controller != null) {
+                if (remainingQueue.isNotEmpty() && controller.hasNextMediaItem()) {
+                    controller.seekToNextMediaItem()
+                } else {
+                    controller.pause()
+                    controller.clearMediaItems()
+                    _currentSong.value = null
+                    _isPlaying.value = false
+                }
+            } else {
+                _currentSong.value = null
+                _isPlaying.value = false
+            }
+        }
+    }
+
+    fun hideSongs(songIds: Set<Long>, showToast: Boolean = true) {
+        val context = appContext ?: return
+        if (songIds.isEmpty()) return
+        val existingHidden = _hiddenSongIds.value.toHashSet()
+        existingHidden.addAll(songIds)
+        _hiddenSongIds.value = existingHidden.toList()
+        removeSongsFromLocalStateAndQueue(songIds)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val db = com.musicplayer.lytrix.db.AppDatabase.getDatabase(context)
+            val hiddenDao = db.hiddenSongDao()
+            val whitelistDao = db.whitelistSongDao()
+            songIds.forEach { id ->
+                hiddenDao.insertHiddenSong(com.musicplayer.lytrix.db.HiddenSongEntity(id))
+                whitelistDao.removeWhitelistSong(id)
+            }
+            loadHiddenSongsDetailed()
+            if (showToast) {
+                withContext(Dispatchers.Main) {
+                    val msg = if (songIds.size == 1) "Hidden 1 item" else "Hidden ${songIds.size} items"
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    /**
+     * Called on Android 10/11+ after the system MediaStore trash request (`createTrashRequest` / `IS_TRASHED=1`)
+     * has ALREADY moved the selected files to Trash. Avoids double-trash failures and updates UI immediately.
+     */
+    fun onSongsTrashedBySystem(songIds: Set<Long>, showToast: Boolean = true) {
+        val context = appContext ?: return
+        if (songIds.isEmpty()) return
+        // Keep CustomMediaTitleStore entries while in Trash so restoring keeps renamed titles!
+        removeSongsFromLocalStateAndQueue(songIds)
+        if (showToast) {
+            val msg = if (songIds.size == 1) "Moved to Trash" else "Moved ${songIds.size} songs to Trash"
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun deleteSongs(songIds: Set<Long>) {
         val context = appContext ?: return
+        if (songIds.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             val songsToDelete = _songsList.value.filter { songIds.contains(it.id) }
-            var changed = false
+            val deletedIds = HashSet<Long>()
             songsToDelete.forEach { song ->
                 try {
                     val uri = android.net.Uri.parse(song.uriString)
@@ -3297,19 +3495,23 @@ class PlayerViewModel : ViewModel() {
                             context,
                             uri,
                             path,
-                            false
+                            song.isVideo
                         )
                     ) {
-                        changed = true
+                        deletedIds.add(song.id)
                     }
-
                 } catch (e: Exception) {
+                    e.printStackTrace()
                 }
             }
 
-            if (changed) {
-                withContext(Dispatchers.Main) {
-                    _songsList.value = _songsList.value.filterNot { songIds.contains(it.id) }
+            withContext(Dispatchers.Main) {
+                if (deletedIds.isNotEmpty()) {
+                    removeSongsFromLocalStateAndQueue(deletedIds)
+                    val msg = if (deletedIds.size == 1) "Moved to Trash" else "Moved ${deletedIds.size} songs to Trash"
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Could not delete selected file", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -4522,58 +4724,18 @@ class PlayerViewModel : ViewModel() {
         val context = appContext ?: return
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                val db = com.musicplayer.lytrix.db.AppDatabase.getDatabase(context)
+                val whitelistIds = db.whitelistSongDao().getAllWhitelistSongs().map { it.songId }
                 val hiddenIds = _hiddenSongIds.value
-                val detailedList = mutableListOf<Song>()
                 val scanner = SongScanner(context)
-                val audioIds = hiddenIds.filter { it >= 0 }
-                val recoveredAudioSongs = scanner.scanHiddenSongs(audioIds)
-                detailedList.addAll(recoveredAudioSongs)
-                val videoIds = hiddenIds.filter { it < 0 }.map { -it }
-                if (videoIds.isNotEmpty()) {
-                    val videoSelection = "${android.provider.MediaStore.Video.Media._ID} IN (${
-                        videoIds.joinToString(",")
-                    })"
-                    context.contentResolver.query(
-                        android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                        arrayOf(
-                            android.provider.MediaStore.Video.Media._ID,
-                            android.provider.MediaStore.Video.Media.TITLE,
-                            android.provider.MediaStore.Video.Media.DURATION,
-                            android.provider.MediaStore.Video.Media.DATA
-                        ),
-                        videoSelection, null, null
-                    )?.use { cursor ->
-                        while (cursor.moveToNext()) {
-                            val id = cursor.getLong(0)
-                            val title = cursor.getString(1) ?: "Unknown Video"
-                            val duration = cursor.getLong(2)
-                            val data = cursor.getString(3)
-                            val uri = android.content.ContentUris.withAppendedId(
-                                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                                id
-                            ).toString()
-                            detailedList.add(
-                                Song(
-                                    id = -id,
-                                    title = title,
-                                    artist = "Video File",
-                                    album = "Hidden Video",
-                                    duration = duration,
-                                    uriString = uri,
-                                    filePath = data,
-                                    albumArtUriString = uri,
-                                    isVideo = true,
-                                    hasLyrics = false
-                                )
-                            )
-                        }
-                    }
-                }
+                val detailedList = scanner.scanHiddenSongs(
+                    hiddenIds = hiddenIds,
+                    whitelistIds = whitelistIds
+                )
 
                 withContext(Dispatchers.Main) {
                     _hiddenSongsDetailed.value = detailedList
                 }
-
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -4581,19 +4743,7 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun hideSong(songId: Long) {
-        val context = appContext ?: return
-        _songsList.value = _songsList.value.filter { it.id != songId }
-        if (!_hiddenSongIds.value.contains(songId)) {
-            val newList = _hiddenSongIds.value.toMutableList()
-            newList.add(songId)
-            _hiddenSongIds.value = newList
-        }
-
-        viewModelScope.launch(Dispatchers.IO) {
-            val db = com.musicplayer.lytrix.db.AppDatabase.getDatabase(context)
-            db.hiddenSongDao().insertHiddenSong(com.musicplayer.lytrix.db.HiddenSongEntity(songId))
-            loadHiddenSongsDetailed()
-        }
+        hideSongs(setOf(songId))
     }
 
     fun unhideSong(songId: Long) {
@@ -4607,9 +4757,15 @@ class PlayerViewModel : ViewModel() {
                 db.whitelistSongDao()
                     .insertWhitelistSong(com.musicplayer.lytrix.db.WhitelistSongEntity(songId))
             }
-
+            val whitelistIds = db.whitelistSongDao().getAllWhitelistSongs().map { it.songId }
+            val updatedHidden = SongScanner(context).scanHiddenSongs(
+                hiddenIds = _hiddenSongIds.value,
+                whitelistIds = whitelistIds
+            )
             withContext(Dispatchers.Main) {
+                _hiddenSongsDetailed.value = updatedHidden
                 loadAndScanSongs(context)
+                Toast.makeText(context, "Restored to library", Toast.LENGTH_SHORT).show()
             }
         }
     }

@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -152,6 +153,7 @@ fun VideosScreen(
     var renameText by remember { mutableStateOf("") }
     var pendingRenameVideo by remember { mutableStateOf<Video?>(null) }
     var pendingRenameName by remember { mutableStateOf("") }
+    var pendingTrashVideos by remember { mutableStateOf<List<Video>>(emptyList()) }
     var showTrashConfirm by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
 
@@ -163,18 +165,47 @@ fun VideosScreen(
     val renameLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            pendingRenameVideo?.let { video ->
-                scope.launch {
-                    videosViewModel.renameVideo(context, video, pendingRenameName)
+        val video = pendingRenameVideo
+        val targetName = pendingRenameName
+        pendingRenameVideo = null
+        pendingRenameName = ""
+        if (result.resultCode == Activity.RESULT_OK && video != null && targetName.isNotBlank()) {
+            scope.launch {
+                when (val outcome = videosViewModel.renameVideoDetailed(context, video, targetName)) {
+                    is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Success -> {
+                        Toast.makeText(context, "Renamed to ${outcome.newTitle}", Toast.LENGTH_SHORT).show()
+                    }
+                    is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed -> {
+                        Toast.makeText(context, outcome.reason, Toast.LENGTH_SHORT).show()
+                    }
+                    is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.NeedsWritePermission -> {
+                        Toast.makeText(context, "Permission denied to rename video", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
     }
 
-    // Load MediaStore videos cleanly once (and only re-query when hiddenIds changes — NO infinite loop!)
-    LaunchedEffect(hiddenIds) {
-        videosViewModel.loadVideos(context, hiddenIds)
+    val trashLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val targets = pendingTrashVideos
+        pendingTrashVideos = emptyList()
+        if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty()) {
+            videosViewModel.onVideosTrashedBySystem(context, targets)
+            playerViewModel.onSongsTrashedBySystem(targets.map { -it.id }.toSet(), showToast = false)
+            Toast.makeText(
+                context,
+                if (targets.size == 1) "Moved to Trash" else "Moved ${targets.size} videos to Trash",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    // Load MediaStore videos cleanly once (and re-query on hiddenIds or Trash restore!)
+    val trashRestoreVersion by com.musicplayer.lytrix.utils.TrashManager.restoreVersion.collectAsState()
+    LaunchedEffect(hiddenIds, trashRestoreVersion) {
+        videosViewModel.loadVideos(context, hiddenIds, forceRefresh = trashRestoreVersion > 0L)
         withContext(Dispatchers.IO) {
             val showPref = appPrefs.getBoolean("show_video_history", true)
             val history = if (showPref) db.videoHistoryDao().getRecentVideos() else emptyList()
@@ -310,6 +341,16 @@ fun VideosScreen(
                             },
                         ) {
                             Icon(Icons.Rounded.SelectAll, contentDescription = "Select all")
+                        }
+                        IconButton(
+                            onClick = {
+                                val items = allVideos.filter { it.id in selectedVideoIds }
+                                selectedVideoIds = emptySet()
+                                videosViewModel.hideVideos(context, items)
+                                playerViewModel.hideSongs(items.map { -it.id }.toSet(), showToast = true)
+                            },
+                        ) {
+                            Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hide")
                         }
                         IconButton(
                             onClick = {
@@ -697,6 +738,11 @@ fun VideosScreen(
                     renameText = video.title
                     renameDialogVideo = video
                 }
+                VideoSheetRow(Icons.Rounded.VisibilityOff, "Hide", themeFont) {
+                    actionSheetVideo = null
+                    videosViewModel.hideVideos(context, listOf(video))
+                    playerViewModel.hideSongs(setOf(-video.id), showToast = true)
+                }
                 VideoSheetRow(Icons.Rounded.Info, "Details", themeFont) {
                     actionSheetVideo = null
                     detailsDialogVideo = video
@@ -828,11 +874,18 @@ fun VideosScreen(
                         renameDialogVideo = null
                         if (trimmed.isNotEmpty() && trimmed != video.title) {
                             scope.launch {
-                                val sender = videosViewModel.renameVideo(context, video, trimmed)
-                                if (sender != null) {
-                                    pendingRenameVideo = video
-                                    pendingRenameName = trimmed
-                                    renameLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                                when (val outcome = videosViewModel.renameVideoDetailed(context, video, trimmed)) {
+                                    is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Success -> {
+                                        Toast.makeText(context, "Renamed to ${outcome.newTitle}", Toast.LENGTH_SHORT).show()
+                                    }
+                                    is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.NeedsWritePermission -> {
+                                        pendingRenameVideo = video
+                                        pendingRenameName = trimmed
+                                        renameLauncher.launch(IntentSenderRequest.Builder(outcome.intentSender).build())
+                                    }
+                                    is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed -> {
+                                        Toast.makeText(context, outcome.reason, Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
                         }
@@ -902,13 +955,41 @@ fun VideosScreen(
                         val targets = allVideos.filter { it.id in selectedVideoIds }
                         showTrashConfirm = false
                         selectedVideoIds = emptySet()
-                        videosViewModel.deleteVideos(context, targets) { movedCount ->
-                            if (movedCount > 0) {
-                                Toast.makeText(
-                                    context,
-                                    if (movedCount == 1) "Moved to Trash" else "Moved $movedCount videos to Trash",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                        val contentUris = targets.mapNotNull {
+                            val uri = Uri.parse(it.uriString)
+                            uri.takeIf { u -> u.scheme.equals("content", ignoreCase = true) }
+                        }
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && contentUris.isNotEmpty()) {
+                            runCatching {
+                                val pi = android.provider.MediaStore.createTrashRequest(context.contentResolver, contentUris, true)
+                                pendingTrashVideos = targets
+                                trashLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                            }.onFailure {
+                                videosViewModel.deleteVideos(context, targets) { movedCount ->
+                                    if (movedCount > 0) {
+                                        playerViewModel.onSongsTrashedBySystem(targets.map { -it.id }.toSet(), showToast = false)
+                                        Toast.makeText(
+                                            context,
+                                            if (movedCount == 1) "Moved to Trash" else "Moved $movedCount videos to Trash",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    } else {
+                                        Toast.makeText(context, "Could not move video to Trash", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        } else {
+                            videosViewModel.deleteVideos(context, targets) { movedCount ->
+                                if (movedCount > 0) {
+                                    playerViewModel.onSongsTrashedBySystem(targets.map { -it.id }.toSet(), showToast = false)
+                                    Toast.makeText(
+                                        context,
+                                        if (movedCount == 1) "Moved to Trash" else "Moved $movedCount videos to Trash",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    Toast.makeText(context, "Could not move video to Trash", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                     },

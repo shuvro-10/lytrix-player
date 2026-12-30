@@ -394,8 +394,24 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
     }
 
     val renameLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            pendingRenameId?.let { id -> scope.launch { viewModel.renameSong(id, pendingRenameName) } }
+        val id = pendingRenameId
+        val targetName = pendingRenameName
+        pendingRenameId = null
+        pendingRenameName = ""
+        if (result.resultCode == android.app.Activity.RESULT_OK && id != null && targetName.isNotBlank()) {
+            scope.launch {
+                when (val outcome = viewModel.renameSongDetailed(id, targetName)) {
+                    is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Success -> {
+                        android.widget.Toast.makeText(context, "Renamed to ${outcome.newTitle}", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed -> {
+                        android.widget.Toast.makeText(context, outcome.reason, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.NeedsWritePermission -> {
+                        android.widget.Toast.makeText(context, "Permission denied to rename file", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
         }
     }
 
@@ -788,8 +804,12 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                 2 -> SongsTabContent(
                                     filteredSongs = filteredSongs, currentSong = currentSong, isPlaying = isPlaying, accentColor = accentColor, isLoading = isLoading,
                                     onSongClick = { viewModel.playSong(it) },
+                                    onPlayAll = { viewModel.playSongsInOrder(filteredSongs) },
+                                    onShuffleAll = { viewModel.shuffleAndPlaySongs(filteredSongs) },
                                     onRenameClick = { id -> showRenameDialog = id; val song = filteredSongs.find { it.id == id }; renameText = song?.title ?: "" },
-                                    onHideClick = { ids -> viewModel.hideSongs(ids) }, onDeleteClick = { ids -> viewModel.deleteSongs(ids) },
+                                    onHideClick = { ids -> viewModel.hideSongs(ids) },
+                                    onDeleteClick = { ids -> viewModel.deleteSongs(ids) },
+                                    onTrashedBySystem = { ids -> viewModel.onSongsTrashedBySystem(ids) },
                                     onAddToPlaylistClick = { ids -> selectedSongIdsForPlaylist = ids; isPlaylistSheetOpen = true },
                                     onRefresh = { onComplete ->
                                         viewModel.refreshLocalSongs(context) {
@@ -811,6 +831,7 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                     val actualFavCount = remember(favoriteSongIds, songIdSet) { favoriteSongIds.distinct().count { songIdSet.contains(it) } }
                                     val actualRecentCount = remember(recentSongIds, songIdSet) { recentSongIds.distinct().count { songIdSet.contains(it) } }
                                     val actualMostPlayedCount = remember(mostPlayedSongIds, songIdSet) { mostPlayedSongIds.distinct().count { songIdSet.contains(it) } }
+                                    val playlistSongIdsMap by viewModel.playlistSongIdsMap.collectAsState()
 
                                     PlaylistsTabContent(
                                         favoriteCount = actualFavCount,
@@ -826,7 +847,12 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                         onMostPlayedClick = { onNavigateToPlaylist("most_played", "-1") },
                                         onCustomPlaylistClick = { id -> onNavigateToPlaylist("custom", id.toString()) },
                                         onDeleteCustomPlaylist = { id -> viewModel.deletePlaylist(id) },
-                                        onAddNewClick = { showCreateOfflinePlaylistDialog = true }
+                                        onRenameCustomPlaylist = { id, newName -> viewModel.renamePlaylist(id, newName) },
+                                        onAddNewClick = { showCreateOfflinePlaylistDialog = true },
+                                        allSongs = songsList,
+                                        playlistSongIdsMap = playlistSongIdsMap,
+                                        currentTheme = currentPremiumTheme,
+                                        themeFont = themeFont,
                                     )
                                 }
                                 4 -> FoldersTabContent(
@@ -836,13 +862,23 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                     accentColor = accentColor,
                                     currentTheme = currentPremiumTheme,
                                     themeFont = themeFont,
-                                    onSongClick = { song, list -> viewModel.playSong(song, list) }
+                                    onSongClick = { song, list -> viewModel.playSong(song, list) },
+                                    onFolderClick = { folderName -> onNavigateToPlaylist("folder", folderName) },
+                                    onRefresh = { onComplete -> viewModel.refreshLocalSongs(context) { onComplete() } }
                                 )
                                 5 -> ArtistsTabContent(
-                                    artists = groupedArtists, onArtistClick = { onNavigateToPlaylist("artist", it) }, currentTheme = currentPremiumTheme, themeFont = themeFont
+                                    artists = groupedArtists,
+                                    onArtistClick = { onNavigateToPlaylist("artist", it) },
+                                    currentTheme = currentPremiumTheme,
+                                    themeFont = themeFont,
+                                    onRefresh = { onComplete -> viewModel.refreshLocalSongs(context) { onComplete() } }
                                 )
                                 6 -> AlbumsTabContent(
-                                    albums = groupedAlbums, onAlbumClick = { onNavigateToPlaylist("album", it) }, currentTheme = currentPremiumTheme, themeFont = themeFont
+                                    albums = groupedAlbums,
+                                    onAlbumClick = { onNavigateToPlaylist("album", it) },
+                                    currentTheme = currentPremiumTheme,
+                                    themeFont = themeFont,
+                                    onRefresh = { onComplete -> viewModel.refreshLocalSongs(context) { onComplete() } }
                                 )
                                 else -> { EmptyStateView() }
                             }
@@ -1047,15 +1083,22 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                             },
                             confirmButton = {
                                 TextButton(onClick = {
-                                    if (renameText.isNotBlank()) {
-                                        val newName = renameText.trim()
-                                        pendingRenameId = s.id
-                                        pendingRenameName = newName
+                                    val newName = renameText.trim()
+                                    if (newName.isNotEmpty() && newName != s.title) {
                                         scope.launch {
-                                            val intentSender = viewModel.renameSong(s.id, newName)
-                                            if (intentSender != null) {
-                                                val request = IntentSenderRequest.Builder(intentSender).build()
-                                                renameLauncher.launch(request)
+                                            when (val outcome = viewModel.renameSongDetailed(s.id, newName)) {
+                                                is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Success -> {
+                                                    android.widget.Toast.makeText(context, "Renamed to ${outcome.newTitle}", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                                is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.NeedsWritePermission -> {
+                                                    pendingRenameId = s.id
+                                                    pendingRenameName = newName
+                                                    val request = IntentSenderRequest.Builder(outcome.intentSender).build()
+                                                    renameLauncher.launch(request)
+                                                }
+                                                is com.musicplayer.lytrix.utils.MediaFileOps.RenameResult.Failed -> {
+                                                    android.widget.Toast.makeText(context, outcome.reason, android.widget.Toast.LENGTH_SHORT).show()
+                                                }
                                             }
                                         }
                                     }
@@ -1069,9 +1112,11 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
 
                 if (showTrashConfirmForCurrentSong && currentSong != null) {
                     val uri = android.net.Uri.parse(currentSong!!.uriString)
+                    val targetId = currentSong!!.id
                     PremiumTrashConfirmDialog(
                         uris = listOf(uri),
-                        onConfirm = { val id = currentSong!!.id; viewModel.skipNext(); viewModel.deleteSongs(setOf(id)); showTrashConfirmForCurrentSong = false },
+                        onConfirm = { viewModel.deleteSongs(setOf(targetId)); showTrashConfirmForCurrentSong = false },
+                        onTrashedBySystem = { viewModel.onSongsTrashedBySystem(setOf(targetId)); showTrashConfirmForCurrentSong = false },
                         onDismiss = { showTrashConfirmForCurrentSong = false }
                     )
                 }
@@ -3258,30 +3303,33 @@ fun rememberEmbeddedArt(context: android.content.Context, song: com.musicplayer.
     val isRadioStream = song.filePath == com.musicplayer.lytrix.feature.radio.LIVE_RADIO_FILE_PATH ||
         song.mediaType.equals(com.musicplayer.lytrix.feature.radio.LIVE_RADIO_MEDIA_TYPE, ignoreCase = true)
 
-    // ১. গ্যালারি থেকে কাস্টম কভার বা অনলাইন ইউআরএল
-    val customArt = song.albumArtUriString?.takeIf { it.isNotBlank() && it != "null" }
-    if (customArt != null && (customArt.startsWith("file://") || customArt.startsWith("http://") || customArt.startsWith("https://"))) {
-        return customArt
+    // ১. গ্যালারি কাস্টম ফাইল -> লোকাল ডাউনলোডেড *_cover.jpg (অফলাইন সাপোর্ট!) -> রিমোট http(s) ইউআরএল
+    val preferredArt = androidx.compose.runtime.remember(
+        song.id,
+        song.uriString,
+        song.albumArtUriString,
+        song.originalId,
+        song.filePath,
+        song.title,
+        isRadioStream
+    ) {
+        com.musicplayer.lytrix.playback.DownloadFileHelper.resolvePreferredArtworkModel(
+            context = context,
+            song = song,
+            isRadioStream = isRadioStream
+        )
     }
+    if (preferredArt != null) {
+        return preferredArt
+    }
+
+    val customArt = song.albumArtUriString?.takeIf { it.isNotBlank() && it != "null" }
     if (!isRadioStream && song.uriString.startsWith("http")) {
         return customArt ?: song.uriString
     }
     if (isRadioStream) return null
 
-    // ২. শুধুমাত্র Lytrix থেকে ডাউনলোড করা গান হলেই অফলাইন কভার ফাইল চেক করবে!
-    val isLytrixDownloaded = song.filePath == "OFFLINE"
-    if (isLytrixDownloaded) {
-        val coverFile = com.musicplayer.lytrix.playback.DownloadFileHelper.resolveCoverFile(
-            context,
-            song.originalId ?: song.id.toString(),
-            song.title
-        )
-        if (coverFile != null && coverFile.exists() && coverFile.length() > 0) {
-            return coverFile
-        }
-    }
-
-    // ৩. লোকাল অডিও বা ভিডিও গান (LibraryCache চেক)
+    // ২. লোকাল অডিও বা ভিডিও গান (LibraryCache চেক)
     val safeHash = song.uriString.hashCode().toString()
     val libCache = java.io.File(context.cacheDir, "lytrix_lib_$safeHash.jpg")
 
@@ -3554,6 +3602,7 @@ fun PremiumStatusBanner(accentColor: androidx.compose.ui.graphics.Color) {
         )
     }
 }
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FoldersTabContent(
     folders: List<Pair<String, List<com.musicplayer.lytrix.model.Song>>>,
@@ -3562,88 +3611,346 @@ fun FoldersTabContent(
     accentColor: androidx.compose.ui.graphics.Color,
     currentTheme: String,
     themeFont: androidx.compose.ui.text.font.FontFamily,
-    onSongClick: (com.musicplayer.lytrix.model.Song, List<com.musicplayer.lytrix.model.Song>) -> Unit
+    onSongClick: (com.musicplayer.lytrix.model.Song, List<com.musicplayer.lytrix.model.Song>) -> Unit,
+    onFolderClick: ((String) -> Unit)? = null,
+    onRefresh: ((onComplete: () -> Unit) -> Unit) = { it() },
 ) {
-    var selectedFolder by remember { mutableStateOf<Pair<String, List<com.musicplayer.lytrix.model.Song>>?>(null) }
+    val context = LocalContext.current
+    val isVideoThemeActive = isPremiumVideoThemeActive(currentTheme)
+    val listState = rememberLazyListState()
+    var isRefreshing by remember { mutableStateOf(false) }
 
-    val currentFolder = selectedFolder
-
-    BackHandler(enabled = currentFolder != null) {
-        selectedFolder = null
-    }
-
-    if (currentFolder == null) {
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            isRefreshing = true
+            onRefresh { isRefreshing = false }
+        },
+        modifier = Modifier.fillMaxSize()
+    ) {
         if (folders.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No Folders Found", color = androidx.compose.material3.MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f))
-            }
+            EmptyStateView()
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                contentPadding = PaddingValues(bottom = 100.dp)
-            ) {
-                item {
-                    Text("${folders.size} Folders", fontSize = 14.sp, color = androidx.compose.material3.MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 16.dp))
-                }
-                items(folders) { folder ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .bouncePress()
-                            .clickable { selectedFolder = folder }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+            val gridViewSize = com.musicplayer.lytrix.ui.theme.LocalGridViewSize.current
+            if (gridViewSize <= 1) {
+                PremiumFastScroller(
+                    listState = listState,
+                    accentColor = accentColor,
+                    currentTheme = currentTheme
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 0.dp, bottom = 148.dp)
                     ) {
-                        Icon(Icons.Rounded.Folder, contentDescription = "Folder", tint = Color(0xFFFFC107), modifier = Modifier.size(48.dp))
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = folder.first, fontFamily = themeFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if(isPremiumVideoThemeActive(currentTheme)) Color.White else androidx.compose.material3.MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            Text(text = "${folder.second.size} songs", fontFamily = themeFont, fontSize = 12.sp, color = if(isPremiumVideoThemeActive(currentTheme)) Color.White.copy(alpha=0.6f) else androidx.compose.material3.MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+                        item(key = "folders_count_header") {
+                            Text(
+                                text = if (folders.size == 1) "1 folder" else "${folders.size} folders",
+                                fontFamily = themeFont,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isVideoThemeActive) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp)
+                            )
                         }
+                        items(folders, key = { it.first }) { (folderName, songs) ->
+                            AudioFolderListRow(
+                                folderName = folderName,
+                                songs = songs,
+                                isVideoThemeActive = isVideoThemeActive,
+                                themeFont = themeFont,
+                                onClick = {
+                                    if (onFolderClick != null) {
+                                        onFolderClick(folderName)
+                                    } else if (songs.isNotEmpty()) {
+                                        onSongClick(songs.first(), songs)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            } else {
+                val cols = gridViewSize.coerceIn(2, 4)
+                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                    columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(cols),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 0.dp, bottom = 148.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    item(
+                        key = "folders_count_header_grid",
+                        span = { androidx.compose.foundation.lazy.grid.GridItemSpan(cols) }
+                    ) {
+                        Text(
+                            text = if (folders.size == 1) "1 folder" else "${folders.size} folders",
+                            fontFamily = themeFont,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isVideoThemeActive) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 6.dp)
+                        )
+                    }
+                    items(count = folders.size, key = { idx -> folders[idx].first }) { idx ->
+                        val (folderName, songs) = folders[idx]
+                        AudioFolderGridCard(
+                            folderName = folderName,
+                            songs = songs,
+                            isVideoThemeActive = isVideoThemeActive,
+                            themeFont = themeFont,
+                            onClick = {
+                                if (onFolderClick != null) {
+                                    onFolderClick(folderName)
+                                } else if (songs.isNotEmpty()) {
+                                    onSongClick(songs.first(), songs)
+                                }
+                            }
+                        )
                     }
                 }
             }
         }
-    } else {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
-                IconButton(onClick = { selectedFolder = null }) { Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = accentColor) }
-                Text(text = currentFolder.first, fontFamily = themeFont, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if(isPremiumVideoThemeActive(currentTheme)) Color.White else androidx.compose.material3.MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            }
+    }
+}
 
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Button(
-                    onClick = { if (currentFolder.second.isNotEmpty()) onSongClick(currentFolder.second.random(), currentFolder.second) },
-                    modifier = Modifier.weight(1f).height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(50)
-                ) {
-                    Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = accentColor)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Shuffle", color = accentColor, fontWeight = FontWeight.Bold)
-                }
-                Button(
-                    onClick = { if (currentFolder.second.isNotEmpty()) onSongClick(currentFolder.second.first(), currentFolder.second) },
-                    modifier = Modifier.weight(1f).height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(50)
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = accentColor)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Play", color = accentColor, fontWeight = FontWeight.Bold)
-                }
-            }
+@Composable
+private fun AudioFolderListRow(
+    folderName: String,
+    songs: List<com.musicplayer.lytrix.model.Song>,
+    isVideoThemeActive: Boolean,
+    themeFont: androidx.compose.ui.text.font.FontFamily,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val firstSong = remember(songs) { songs.firstOrNull() }
+    val artData = rememberLibraryCoverArt(context, firstSong)
+    val imageRequest = remember(artData, firstSong?.uriString) {
+        firstSong?.let { s ->
+            val dataToLoad = artData ?: s.uriString
+            ImageRequest.Builder(context)
+                .data(dataToLoad)
+                .crossfade(true)
+                .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                .apply { if ((artData == null || dataToLoad is String) && s.isVideo) videoFrameMillis(1000) }
+                .build()
+        }
+    }
+    val totalDur = remember(songs) {
+        com.musicplayer.lytrix.utils.MediaFileOps.formatTotalDuration(songs.sumOf { it.duration.coerceAtLeast(0L) })
+    }
+    val songLabel = if (songs.size == 1) "1 song" else "${songs.size} songs"
+    val subtitle = if (totalDur.isNotEmpty()) "$songLabel • $totalDur" else songLabel
+    val titleColor = if (isVideoThemeActive) Color.White else MaterialTheme.colorScheme.onSurface
+    val subColor = if (isVideoThemeActive) Color.White.copy(alpha = 0.68f) else MaterialTheme.colorScheme.onSurfaceVariant
 
-            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 100.dp)) {
-                items(currentFolder.second) { song ->
-                    SongListItem(
-                        song = song,
-                        isActive = currentSong?.id == song.id,
-                        isPlaying = currentSong?.id == song.id && isPlaying,
-                        activeColor = accentColor,
-                        onClick = { onSongClick(song, currentFolder.second) },
-                        currentTheme = currentTheme,
-                        themeFont = themeFont
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .bouncePress()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFFF59E0B).copy(alpha = 0.25f), MaterialTheme.colorScheme.surfaceContainerHigh)
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = Color(0xFFF59E0B),
+                modifier = Modifier.size(28.dp)
+            )
+            if (imageRequest != null) {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = folderName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(9.dp)
+                    )
+                    Text(
+                        text = "${songs.size}",
+                        fontFamily = themeFont,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1
                     )
                 }
             }
         }
+
+        Spacer(modifier = Modifier.width(14.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = folderName,
+                fontFamily = themeFont,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = subtitle,
+                fontFamily = themeFont,
+                fontSize = 13.sp,
+                color = subColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = subColor.copy(alpha = 0.45f),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun AudioFolderGridCard(
+    folderName: String,
+    songs: List<com.musicplayer.lytrix.model.Song>,
+    isVideoThemeActive: Boolean,
+    themeFont: androidx.compose.ui.text.font.FontFamily,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val firstSong = remember(songs) { songs.firstOrNull() }
+    val artData = rememberLibraryCoverArt(context, firstSong)
+    val imageRequest = remember(artData, firstSong?.uriString) {
+        firstSong?.let { s ->
+            val dataToLoad = artData ?: s.uriString
+            ImageRequest.Builder(context)
+                .data(dataToLoad)
+                .crossfade(true)
+                .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                .apply { if ((artData == null || dataToLoad is String) && s.isVideo) videoFrameMillis(1000) }
+                .build()
+        }
+    }
+    val titleColor = if (isVideoThemeActive) Color.White else MaterialTheme.colorScheme.onSurface
+    val subColor = if (isVideoThemeActive) Color.White.copy(alpha = 0.68f) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .bouncePress()
+            .clickable(onClick = onClick)
+            .padding(2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFFF59E0B).copy(alpha = 0.25f), MaterialTheme.colorScheme.surfaceContainerHigh)
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = Color(0xFFF59E0B),
+                modifier = Modifier.size(44.dp)
+            )
+            if (imageRequest != null) {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = folderName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = "${songs.size}",
+                        fontFamily = themeFont,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = folderName,
+            fontFamily = themeFont,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = titleColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = if (songs.size == 1) "1 song" else "${songs.size} songs",
+            fontFamily = themeFont,
+            fontSize = 12.sp,
+            color = subColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
     }
 }

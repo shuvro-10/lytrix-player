@@ -13,6 +13,8 @@ import androidx.lifecycle.viewModelScope
 import com.musicplayer.lytrix.feature.video.VideoPreferences
 import com.musicplayer.lytrix.feature.video.VideoSortField
 import com.musicplayer.lytrix.model.Video
+import com.musicplayer.lytrix.utils.CustomMediaTitleStore
+import com.musicplayer.lytrix.utils.MediaFileOps
 import com.musicplayer.lytrix.utils.TrashManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,9 +116,10 @@ class VideosViewModel : ViewModel() {
 
                         val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
                         val displayName = if (displayCol >= 0) cursor.getString(displayCol) else null
-                        val title = rawTitle?.takeIf { it.isNotBlank() }
+                        val fallbackTitle = rawTitle?.takeIf { it.isNotBlank() }
                             ?: displayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
                             ?: "Unknown"
+                        val title = CustomMediaTitleStore.resolveTitle(appContext, -id, displayName) ?: fallbackTitle
                         val durationMs = if (durationCol >= 0) cursor.getLong(durationCol).coerceAtLeast(0L) else 0L
                         val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
                         val path = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
@@ -163,6 +166,15 @@ class VideosViewModel : ViewModel() {
         }
     }
 
+    fun onVideosTrashedBySystem(context: Context, videos: List<Video>) {
+        if (videos.isEmpty()) return
+        val trashedIds = videos.mapTo(HashSet()) { it.id }
+        videos.forEach { video ->
+            VideoPreferences.clearResumePosition(context, video.uriString)
+        }
+        _videosList.value = _videosList.value.filterNot { it.id in trashedIds }
+    }
+
     fun deleteVideo(context: Context, video: Video) {
         deleteVideos(context, listOf(video))
     }
@@ -197,88 +209,154 @@ class VideosViewModel : ViewModel() {
         }
     }
 
+    fun hideVideos(context: Context, videos: List<Video>) {
+        if (videos.isEmpty()) return
+        val ids = videos.mapTo(HashSet()) { it.id }
+        _videosList.value = _videosList.value.filterNot { it.id in ids }
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = com.musicplayer.lytrix.db.AppDatabase.getDatabase(context).hiddenSongDao()
+            ids.forEach { id ->
+                dao.insertHiddenSong(com.musicplayer.lytrix.db.HiddenSongEntity(-id))
+            }
+        }
+    }
+
     // Legacy overloads retained for VideoPlayerFullscreen compatibility
     fun hideVideo(context: Context, video: Video) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _videosList.value = _videosList.value.filter { it.id != video.id }
-        }
+        hideVideos(context, listOf(video))
     }
 
     fun hideVideo(video: Video) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _videosList.value = _videosList.value.filter { it.id != video.id }
+        _videosList.value = _videosList.value.filter { it.id != video.id }
+    }
+
+    private fun queryVideoDisplayNameAndData(context: Context, uri: Uri): Pair<String?, String?> {
+        return runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null,
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val dn = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME).let { if (it >= 0) c.getString(it) else null }
+                    val data = c.getColumnIndex(MediaStore.MediaColumns.DATA).let { if (it >= 0) c.getString(it) else null }
+                    dn to data
+                } else null
+            }
+        }.getOrNull() ?: (null to null)
+    }
+
+    suspend fun renameVideoDetailed(
+        context: Context,
+        video: Video,
+        newName: String,
+    ): MediaFileOps.RenameResult = withContext(Dispatchers.IO) {
+        val sanitized = MediaFileOps.sanitizeMediaFileName(newName)
+        if (sanitized.isEmpty()) {
+            return@withContext MediaFileOps.RenameResult.Failed("Please enter a valid name")
+        }
+
+        val contentUri = if (video.uriString.startsWith("content://", ignoreCase = true)) {
+            Uri.parse(video.uriString)
+        } else {
+            ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, video.id)
+        }
+        val (queriedDisplayName, queriedData) = if (contentUri.scheme.equals("content", ignoreCase = true)) {
+            queryVideoDisplayNameAndData(context, contentUri)
+        } else {
+            null to null
+        }
+        val currentPath = video.path.takeIf { it.isNotBlank() } ?: queriedData.orEmpty()
+        val extensionSource = queriedDisplayName?.takeIf { it.isNotBlank() } ?: currentPath
+        val cleanTitle = MediaFileOps.stripExtensionIfMatching(sanitized, extensionSource)
+        val newDisplayName = MediaFileOps.buildRenamedFileName(cleanTitle, extensionSource)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            contentUri.scheme.equals("content", ignoreCase = true)
+        ) {
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, newDisplayName)
+                    put(MediaStore.MediaColumns.TITLE, cleanTitle)
+                }
+                val rowsUpdated = context.contentResolver.update(contentUri, values, null, null)
+                val (afterDisplayName, afterData) = queryVideoDisplayNameAndData(context, contentUri)
+                val verified = rowsUpdated > 0 || afterDisplayName.equals(newDisplayName, ignoreCase = true)
+                if (!verified) {
+                    return@withContext MediaFileOps.RenameResult.Failed("Could not rename video (name may already exist)")
+                }
+                val resolvedDisplay = afterDisplayName?.takeIf { it.isNotBlank() } ?: newDisplayName
+                val newPath = afterData?.takeIf { it.isNotBlank() }
+                    ?: MediaFileOps.replaceFileNameInPath(currentPath, resolvedDisplay)
+                    ?: video.path
+
+                CustomMediaTitleStore.save(context, -video.id, cleanTitle, resolvedDisplay)
+                withContext(Dispatchers.Main) {
+                    _videosList.value = _videosList.value.map {
+                        if (it.id == video.id) it.copy(title = cleanTitle, path = newPath) else it
+                    }
+                    PlayerViewModel.activeInstance?.onExternalMediaRenamed(-video.id, cleanTitle, newPath)
+                }
+                return@withContext MediaFileOps.RenameResult.Success(cleanTitle, newPath)
+            } catch (e: SecurityException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val pendingIntent = MediaStore.createWriteRequest(context.contentResolver, listOf(contentUri))
+                    return@withContext MediaFileOps.RenameResult.NeedsWritePermission(pendingIntent.intentSender)
+                }
+                if (e is android.app.RecoverableSecurityException) {
+                    return@withContext MediaFileOps.RenameResult.NeedsWritePermission(e.userAction.actionIntent.intentSender)
+                }
+                return@withContext MediaFileOps.RenameResult.Failed("Permission required to rename video")
+            } catch (e: Exception) {
+                e.printStackTrace()
+                return@withContext MediaFileOps.RenameResult.Failed(e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Rename failed")
+            }
+        }
+
+        // Legacy Android 9 & direct file fallback
+        try {
+            val file = File(currentPath)
+            if (!file.exists()) {
+                return@withContext MediaFileOps.RenameResult.Failed("Video file not found")
+            }
+            val newFile = File(file.parentFile, newDisplayName)
+            if (newFile.exists() && newFile.canonicalPath != file.canonicalPath) {
+                return@withContext MediaFileOps.RenameResult.Failed("A video with this name already exists")
+            }
+            if (file.renameTo(newFile)) {
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(file.absolutePath, newFile.absolutePath),
+                    null,
+                    null,
+                )
+                CustomMediaTitleStore.save(context, -video.id, cleanTitle, newFile.name)
+                val updatedUri = if (video.uriString.startsWith("file://")) "file://${newFile.absolutePath}" else video.uriString
+                withContext(Dispatchers.Main) {
+                    _videosList.value = _videosList.value.map {
+                        if (it.id == video.id) {
+                            it.copy(title = cleanTitle, uriString = updatedUri, path = newFile.absolutePath)
+                        } else it
+                    }
+                    PlayerViewModel.activeInstance?.onExternalMediaRenamed(-video.id, cleanTitle, newFile.absolutePath)
+                }
+                return@withContext MediaFileOps.RenameResult.Success(cleanTitle, newFile.absolutePath)
+            }
+            return@withContext MediaFileOps.RenameResult.Failed("Storage did not allow renaming this video")
+        } catch (e: Exception) {
+            e.printStackTrace()
+            return@withContext MediaFileOps.RenameResult.Failed(e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Rename failed")
         }
     }
 
-    suspend fun renameVideo(context: Context, video: Video, newName: String): IntentSender? =
-        withContext(Dispatchers.IO) {
-            val cleanName = newName.trim().replace("/", "_")
-            if (cleanName.isEmpty()) return@withContext null
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val contentUri = ContentUris.withAppendedId(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    video.id,
-                )
-                try {
-                    val oldFile = File(video.path)
-                    val extension = oldFile.extension
-                    val newDisplayName = if (extension.isNotEmpty()) "$cleanName.$extension" else cleanName
-
-                    val values = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, newDisplayName)
-                        put(MediaStore.MediaColumns.TITLE, cleanName)
-                    }
-                    val rowsUpdated = context.contentResolver.update(contentUri, values, null, null)
-                    if (rowsUpdated > 0) {
-                        val newPath = oldFile.parent?.let { "$it/$newDisplayName" } ?: video.path
-                        withContext(Dispatchers.Main) {
-                            _videosList.value = _videosList.value.map {
-                                if (it.id == video.id) it.copy(title = cleanName, path = newPath) else it
-                            }
-                        }
-                    }
-                    return@withContext null
-                } catch (_: SecurityException) {
-                    val pendingIntent = MediaStore.createWriteRequest(context.contentResolver, listOf(contentUri))
-                    return@withContext pendingIntent.intentSender
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            } else {
-                try {
-                    val file = File(video.path)
-                    if (file.exists()) {
-                        val dir = file.parentFile
-                        val ext = file.extension
-                        val newFileName = if (ext.isNotEmpty()) "$cleanName.$ext" else cleanName
-                        val newFile = File(dir, newFileName)
-                        if (file.renameTo(newFile)) {
-                            MediaScannerConnection.scanFile(
-                                context,
-                                arrayOf(file.absolutePath, newFile.absolutePath),
-                                null,
-                                null,
-                            )
-                            withContext(Dispatchers.Main) {
-                                _videosList.value = _videosList.value.map {
-                                    if (it.id == video.id) {
-                                        it.copy(
-                                            title = cleanName,
-                                            uriString = "file://${newFile.absolutePath}",
-                                            path = newFile.absolutePath,
-                                        )
-                                    } else it
-                                }
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            }
-            return@withContext null
+    suspend fun renameVideo(context: Context, video: Video, newName: String): IntentSender? {
+        return when (val result = renameVideoDetailed(context, video, newName)) {
+            is MediaFileOps.RenameResult.NeedsWritePermission -> result.intentSender
+            else -> null
         }
+    }
 
     companion object {
         fun resolveFolderPath(dataPath: String, relativePath: String): String {

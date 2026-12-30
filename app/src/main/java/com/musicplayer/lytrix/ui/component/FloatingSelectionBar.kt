@@ -1,13 +1,6 @@
 package com.musicplayer.lytrix.ui.component
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -18,21 +11,24 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.Deselect
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 🌟 FloatingSelectionBar — প্রিমিয়াম ফ্লোটিং পিল সিলেকশন বার।
+ * 🌟 FloatingSelectionBar — প্রিমিয়াম বর্ডারলেস ফ্লোটিং পিল সিলেকশন বার।
  * ইউজার যখন কোনো গান বা ভিডিওতে লং প্রেস করে সিলেকশন মোডে প্রবেশ করে,
  * তখন স্ক্রিনের শীর্ষে এই ফ্লুয়েন্ট ক্যাপসুল বারটি স্মুথ অ্যানিমেশনের সাথে ভেসে ওঠে।
  */
@@ -45,137 +41,151 @@ fun FloatingSelectionBar(
     onDeleteClick: () -> Unit,
     onShareClick: () -> Unit,
     onAddToPlaylistClick: (() -> Unit)? = null,
+    isAllSelected: Boolean = false,
+    onSelectAllClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    val contentColor = MaterialTheme.colorScheme.onSurface
+    val subtleContent = MaterialTheme.colorScheme.onSurfaceVariant
+
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .height(52.dp)
-            .shadow(elevation = 12.dp, shape = CircleShape)
-            .clip(CircleShape)
-            .background(Color(0xFF1B1E26))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-            .padding(start = 8.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .height(52.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp
     ) {
-        // ১. সার্কুলার ক্লোজ বাটন
-        Box(
+        Row(
             modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF282D38))
-                .clickable(onClick = onCloseClick),
-            contentAlignment = Alignment.Center
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Default.Close,
-                contentDescription = "Close Selection",
-                tint = Color.White,
-                modifier = Modifier.size(16.dp)
+            // ১. সার্কুলার ক্লোজ বাটন
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(onClick = onCloseClick),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close Selection",
+                    tint = contentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            // ২. সিলেকশন কাউন্ট টেক্সট
+            Text(
+                text = "$selectedCount",
+                color = contentColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        }
 
-        Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.weight(1f))
 
-        // ২. সিলেকশন কাউন্ট টেক্সট
-        Text(
-            text = "$selectedCount selected",
-            color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+            // ২.৫ সিলেক্ট অল টগল
+            if (onSelectAllClick != null) {
+                IconButton(
+                    onClick = onSelectAllClick,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isAllSelected) Icons.Rounded.Deselect else Icons.Rounded.SelectAll,
+                        contentDescription = if (isAllSelected) "Deselect all" else "Select all",
+                        tint = if (isAllSelected) MaterialTheme.colorScheme.primary else contentColor.copy(alpha = 0.88f),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
 
-        Spacer(modifier = Modifier.weight(1f))
+            // ৩. এডিট / রিনেম আইকন (যদি ১টি আইটেম সিলেক্ট করা থাকে)
+            if (onRenameClick != null && selectedCount == 1) {
+                IconButton(
+                    onClick = onRenameClick,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "Rename",
+                        tint = contentColor.copy(alpha = 0.88f),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
 
-        // ৩. প্রথম ডিভাইডার বার
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .height(18.dp)
-                .background(Color.White.copy(alpha = 0.20f))
-        )
-
-        Spacer(modifier = Modifier.width(2.dp))
-
-        // ৪. এডিট / রিনেম আইকন (যদি ১টি আইটেম সিলেক্ট করা থাকে)
-        if (onRenameClick != null && selectedCount == 1) {
+            // ৪. হাইড আইকন
             IconButton(
-                onClick = onRenameClick,
+                onClick = onHideClick,
                 modifier = Modifier.size(36.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Edit,
-                    contentDescription = "Rename",
-                    tint = Color.White.copy(alpha = 0.9f),
+                    imageVector = Icons.Outlined.VisibilityOff,
+                    contentDescription = "Hide",
+                    tint = contentColor.copy(alpha = 0.88f),
                     modifier = Modifier.size(19.dp)
                 )
             }
-        }
 
-        // ৫. হাইড আইকন
-        IconButton(
-            onClick = onHideClick,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.VisibilityOff,
-                contentDescription = "Hide",
-                tint = Color.White.copy(alpha = 0.9f),
-                modifier = Modifier.size(19.dp)
-            )
-        }
-
-        // ৬. ডিলিট আইকন (সফট রেড / কোরাল রঙে হাইলাইট করা)
-        IconButton(
-            onClick = onDeleteClick,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Delete,
-                contentDescription = "Delete",
-                tint = Color(0xFFEF5350),
-                modifier = Modifier.size(19.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.width(2.dp))
-
-        // ৭. দ্বিতীয় ডিভাইডার বার
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .height(18.dp)
-                .background(Color.White.copy(alpha = 0.20f))
-        )
-
-        Spacer(modifier = Modifier.width(2.dp))
-
-        // ৮. শেয়ার আইকন
-        IconButton(
-            onClick = onShareClick,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Share,
-                contentDescription = "Share",
-                tint = Color.White.copy(alpha = 0.9f),
-                modifier = Modifier.size(19.dp)
-            )
-        }
-
-        // ৯. অ্যাড টু প্লেলিস্ট আইকন (যদি গান সেকশন হয়)
-        if (onAddToPlaylistClick != null) {
+            // ৫. ডিলিট আইকন
             IconButton(
-                onClick = onAddToPlaylistClick,
+                onClick = onDeleteClick,
                 modifier = Modifier.size(36.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "Add to playlist",
-                    tint = Color.White.copy(alpha = 0.95f),
-                    modifier = Modifier.size(22.dp)
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = "Delete",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(19.dp)
                 )
+            }
+
+            // ৬. ডিভাইডার বার
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 2.dp)
+                    .width(1.dp)
+                    .height(18.dp)
+                    .background(subtleContent.copy(alpha = 0.25f))
+            )
+
+            // ৭. শেয়ার আইকন
+            IconButton(
+                onClick = onShareClick,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Share,
+                    contentDescription = "Share",
+                    tint = contentColor.copy(alpha = 0.88f),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            // ৮. অ্যাড টু প্লেলিস্ট আইকন (যদি গান সেকশন হয়)
+            if (onAddToPlaylistClick != null) {
+                IconButton(
+                    onClick = onAddToPlaylistClick,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Add to playlist",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
         }
     }
