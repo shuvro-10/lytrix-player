@@ -86,6 +86,7 @@ class WinterFrostEventRulesTest {
         assertTrue(byId[WinterFrostEventRules.ITEM_METRO_TRAIN_SEEKBAR]?.isAdUnlockOnly == true)
         assertEquals(0, byId[WinterFrostEventRules.ITEM_METRO_TRAIN_SEEKBAR]?.tokenCost)
         assertEquals(800, byId[WinterFrostEventRules.ITEM_FROSTED_ICE_PILL]?.tokenCost)
+        assertEquals(750, byId[WinterFrostEventRules.ITEM_INTERACTIVE_SNOWFALL]?.tokenCost)
         assertEquals(950, byId[WinterFrostEventRules.ITEM_SNOW_EXPRESS_SEEKBAR]?.tokenCost)
     }
 

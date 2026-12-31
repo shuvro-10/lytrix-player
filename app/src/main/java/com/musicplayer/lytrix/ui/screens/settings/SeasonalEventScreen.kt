@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,11 +45,14 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Train
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,6 +115,14 @@ private tailrec fun Context.findComponentActivity(): Activity? = when (this) {
 
 private val IceBlue = Color(0xFF38BDF8)
 private val FrostCyan = Color(0xFF7DD3FC)
+private val SkyPill = Color(0xFF8CD3FF)
+private val SkyPillInk = Color(0xFF041A2C)
+private val EventDarkBg = Color(0xFF06090F)
+private val EventDarkCard = Color(0xFF0F1726)
+private val EventDarkCardElevated = Color(0xFF172235)
+private val EventLightBg = Color(0xFFF1F6FD)
+private val EventLightCard = Color(0xFFFFFFFF)
+private val EventLightCardElevated = Color(0xFFE3EEF9)
 
 /**
  * Shared animated Seasonal Event action button for Home & Discover top app bars.
@@ -207,6 +219,7 @@ fun SeasonalEventScreen(
     val dailyAudioMinutes by dataStore.dailyAudioMinutesFlow.collectAsState(initial = 0)
     val activeSeasonalTheme by dataStore.seasonalThemeFlow.collectAsState(initial = DataStoreManager.SEASONAL_THEME_NONE)
     val activeSeekbarStyle by dataStore.seekbarStyleFlow.collectAsState(initial = DataStoreManager.SEEKBAR_STYLE_DEFAULT)
+    val activeInteractiveSnowfall by dataStore.interactiveSnowfallEnabledFlow.collectAsState(initial = false)
 
     LaunchedEffect(Unit) {
         SeasonalEventManager.ensureLoaded(context)
@@ -241,186 +254,141 @@ fun SeasonalEventScreen(
         }
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = eventState.eventTitle,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            secretTapCount += 1
-                            if (secretTapCount >= 5) {
-                                secretTapCount = 0
-                                val nextEnded = !eventState.simulateEventEnded
-                                SeasonalEventManager.setSimulateEventEnded(context, nextEnded)
-                                Toast.makeText(
-                                    context,
-                                    if (nextEnded) "Ended Event Preview On" else "Live Event Mode",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        },
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = TablerIcons.ArrowLeft,
-                            contentDescription = "Back",
-                        )
-                    }
-                },
-                actions = {
-                    // Snowflake Token Pill
-                    Surface(
-                        shape = CircleShape,
-                        color = IceBlue.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, FrostCyan.copy(alpha = 0.55f)),
-                        modifier = Modifier.padding(end = 12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "${eventState.tokens}",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = FrostCyan,
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.AcUnit,
-                                contentDescription = "Snowflakes",
-                                tint = FrostCyan,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
+    val isDark = com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current
+    val pageBg = if (isDark) EventDarkBg else EventLightBg
+    val cardBg = if (isDark) EventDarkCard else EventLightCard
+    val cardElevatedBg = if (isDark) EventDarkCardElevated else EventLightCardElevated
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(pageBg),
+    ) {
+        // Full-bleed starry Aurora Borealis sky at the top (matching Concept 2 palette)
+        WinterAuroraBackdrop(
+            isDark = isDark,
+            pageBg = pageBg,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(320.dp)
+                .align(Alignment.TopCenter),
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. Frozen Hero Banner with animated AI-style skaters & frost fractures
-            Box(
+            // Transparent floating top bar over aurora sky
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(152.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFF0B192C),
-                                Color(0xFF102A43),
-                                Color(0xFF173B5E),
-                            )
-                        )
-                    )
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                FrostedIceSkatersOverlay(
-                    cornerRadius = 24.dp,
-                    isLightSurface = false,
-                    compact = false,
-                    skaterCount = 3,
-                    enabled = true,
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
+                IconButton(onClick = onNavigateBack) {
+                    Icon(
+                        imageVector = TablerIcons.ArrowLeft,
+                        contentDescription = "Back",
+                        tint = if (isDark) Color.White else Color(0xFF0A1D33),
+                    )
+                }
+
+                // Translucent Frosted Snowflake Pill
+                Surface(
+                    shape = CircleShape,
+                    color = if (isDark) Color.White.copy(alpha = 0.14f) else SkyPill.copy(alpha = 0.42f),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Winter Frost\nEvent",
-                                fontSize = 22.sp,
-                                lineHeight = 26.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = (if (isEventEnded) Color(0xFFF59E0B) else Color(0xFF0EA5E9)).copy(alpha = 0.24f),
-                            border = BorderStroke(
-                                1.dp,
-                                (if (isEventEnded) Color(0xFFFBBF24) else FrostCyan).copy(alpha = 0.55f),
-                            ),
-                        ) {
-                            Text(
-                                text = if (isEventEnded) "Event Ended" else "$daysLeft Days Left",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "Keep Forever Collection ($ownedCount / $totalCount)",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = Color.White.copy(alpha = 0.86f),
-                            )
-                            Text(
-                                text = "${((ownedCount.toFloat() / totalCount.toFloat()) * 100).toInt()}%",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = FrostCyan,
-                            )
-                        }
-                        LinearProgressIndicator(
-                            progress = { (ownedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f) },
-                            color = FrostCyan,
-                            trackColor = Color.White.copy(alpha = 0.16f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(7.dp)
-                                .clip(CircleShape),
+                        Icon(
+                            imageVector = Icons.Rounded.AcUnit,
+                            contentDescription = "Snowflakes",
+                            tint = if (isDark) FrostCyan else Color(0xFF074672),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "${eventState.tokens}",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDark) Color.White else Color(0xFF072B47),
                         )
                     }
                 }
             }
 
-            // 2. Segmented Tab Switcher (Missions | Exchange Shop)
+            // Open Editorial Hero Typography directly on Aurora Sky (no boxed container!)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 2.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        secretTapCount += 1
+                        if (secretTapCount >= 5) {
+                            secretTapCount = 0
+                            val nextEnded = !eventState.simulateEventEnded
+                            SeasonalEventManager.setSimulateEventEnded(context, nextEnded)
+                            Toast.makeText(
+                                context,
+                                if (nextEnded) "Ended Event Preview On" else "Live Event Mode",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = eventState.eventTitle,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.5).sp,
+                    color = if (isDark) Color.White else Color(0xFF091B30),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (isEventEnded) {
+                        "Event ended • Keep Forever ($ownedCount/$totalCount)"
+                    } else {
+                        "$daysLeft days left • Keep Forever ($ownedCount/$totalCount)"
+                    },
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isDark) Color(0xFFB3D9F7) else Color(0xFF28557A),
+                )
+            }
+
+            // Interactive 4-Reward Milestone Track (Concept 3 visual progress rail, tappable -> Shop!)
+            KeepForeverMilestoneTrack(
+                eventState = eventState,
+                isDark = isDark,
+                cardBg = cardBg,
+                cardElevatedBg = cardElevatedBg,
+                onOpenShop = { selectedTabIndex = 1 },
+            )
+
+            // 2. Borderless Compact Segmented Tab Switcher (Missions | Exchange Shop)
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = cardBg,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     listOf("Missions", "Exchange Shop").forEachIndexed { idx, label ->
                         val active = selectedTabIndex == idx
@@ -428,16 +396,16 @@ fun SeasonalEventScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(CircleShape)
-                                .background(if (active) IceBlue else Color.Transparent)
+                                .background(if (active) SkyPill else Color.Transparent)
                                 .clickable { selectedTabIndex = idx }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = label,
-                                fontSize = 13.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (active) Color(0xFF061624) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (active) SkyPillInk else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -546,6 +514,7 @@ fun SeasonalEventScreen(
                     eventState = eventState,
                     activeSeasonalTheme = activeSeasonalTheme,
                     activeSeekbarStyle = activeSeekbarStyle,
+                    activeInteractiveSnowfall = activeInteractiveSnowfall,
                     onUnlockPermanent = { item ->
                         if (SeasonalEventManager.unlockItemPermanently(context, item.id)) {
                             Toast.makeText(context, "${item.title} unlocked forever!", Toast.LENGTH_SHORT).show()
@@ -569,6 +538,10 @@ fun SeasonalEventScreen(
                                     dataStore.setSurfaceEffectOnSearch(true)
                                     dataStore.setSurfaceEffectOnMiniPlayer(true)
                                     dataStore.setSurfaceEffectOnTabs(true)
+                                }
+                                WinterFrostEventRules.ITEM_INTERACTIVE_SNOWFALL -> {
+                                    dataStore.setInteractiveSnowfallEnabled(true)
+                                    dataStore.setInteractiveSnowfallOnLedges(true)
                                 }
                                 WinterFrostEventRules.ITEM_SNOW_EXPRESS_SEEKBAR -> {
                                     dataStore.setSeekbarStyle(DataStoreManager.SEEKBAR_STYLE_SNOW_EXPRESS)
@@ -607,10 +580,231 @@ fun SeasonalEventScreen(
 }
 
 @Composable
+private fun WinterAuroraBackdrop(
+    isDark: Boolean,
+    pageBg: Color,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "winter_aurora")
+    val drift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 16_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "aurora_drift",
+    )
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
+
+        // Deep glacial top sky fading smoothly into pageBg
+        drawRect(
+            brush = Brush.verticalGradient(
+                0.0f to if (isDark) Color(0xFF0A1C33) else Color(0xFFCDE5FA),
+                0.55f to if (isDark) Color(0xFF091525) else Color(0xFFE3F0FC),
+                1.0f to pageBg,
+            ),
+        )
+
+        val waveOffset = sin(drift * 2f * PI.toFloat()) * w * 0.08f
+        // Aurora ribbon 1 — emerald-teal glacial shimmer
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    (if (isDark) Color(0xFF14B8A6) else Color(0xFF38BDF8)).copy(alpha = if (isDark) 0.24f else 0.18f),
+                    Color.Transparent,
+                ),
+                center = Offset(w * 0.68f + waveOffset, h * 0.22f),
+                radius = w * 0.68f,
+            ),
+        )
+        // Aurora ribbon 2 — icy cyan-indigo northern glow
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    (if (isDark) Color(0xFF38BDF8) else Color(0xFF60A5FA)).copy(alpha = if (isDark) 0.22f else 0.16f),
+                    Color.Transparent,
+                ),
+                center = Offset(w * 0.24f - waveOffset * 0.7f, h * 0.16f),
+                radius = w * 0.58f,
+            ),
+        )
+
+        // Soft drifting snowy stars in upper aurora sky
+        val starColor = if (isDark) Color.White else Color(0xFF1D6FA5)
+        for (i in 0 until 26) {
+            val seedX = ((i * 73 + 19) % 100) / 100f
+            val seedY = ((i * 41 + 7) % 100) / 100f
+            val x = ((seedX + sin((drift + seedY) * 2f * PI.toFloat()) * 0.025f) * w).coerceIn(0f, w)
+            val y = (((seedY + drift * (0.25f + (i % 3) * 0.12f)) % 1f) * h * 0.85f)
+            val fadeBottom = (1f - (y / (h * 0.85f))).coerceIn(0f, 1f)
+            val r = (1.1f + (i % 3) * 0.75f).dp.toPx()
+            drawCircle(
+                color = starColor.copy(alpha = (0.18f + (i % 4) * 0.10f) * fadeBottom),
+                radius = r,
+                center = Offset(x, y),
+            )
+        }
+    }
+}
+
+@Composable
+private fun KeepForeverMilestoneTrack(
+    eventState: com.musicplayer.lytrix.ui.theme.WinterFrostEventState,
+    isDark: Boolean,
+    cardBg: Color,
+    cardElevatedBg: Color,
+    onOpenShop: () -> Unit,
+) {
+    val items = WinterFrostEventRules.catalog
+    val unlockedCount = items.count { it.id in eventState.ownedItems }
+    val progressFrac = (unlockedCount.toFloat() / items.size.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = cardBg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpenShop() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Keep Forever Rewards",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Open Shop →",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isDark) SkyPill else Color(0xFF0369A1),
+                )
+            }
+
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                // Background rail connecting the 4 milestone nodes through their vertical center
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 20.dp)
+                        .fillMaxWidth(0.76f)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(cardElevatedBg),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    items.forEach { item ->
+                        val owned = item.id in eventState.ownedItems
+                        val icon = when (item.id) {
+                            WinterFrostEventRules.ITEM_METRO_TRAIN_SEEKBAR -> Icons.Rounded.Train
+                            WinterFrostEventRules.ITEM_FROSTED_ICE_PILL -> Icons.Rounded.AutoAwesome
+                            WinterFrostEventRules.ITEM_INTERACTIVE_SNOWFALL -> Icons.Rounded.AcUnit
+                            else -> Icons.Rounded.WbTwilight
+                        }
+                        val shortLabel = when (item.id) {
+                            WinterFrostEventRules.ITEM_METRO_TRAIN_SEEKBAR -> "Metro"
+                            WinterFrostEventRules.ITEM_FROSTED_ICE_PILL -> "Frost Ice"
+                            WinterFrostEventRules.ITEM_INTERACTIVE_SNOWFALL -> "Snowfall"
+                            else -> "Express"
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(contentAlignment = Alignment.TopEnd) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (owned) SkyPill.copy(alpha = if (isDark) 0.24f else 0.35f)
+                                            else cardElevatedBg
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = shortLabel,
+                                        tint = if (owned) {
+                                            if (isDark) SkyPill else Color(0xFF0369A1)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                                if (owned) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF22C55E)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Owned",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(11.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = shortLabel,
+                                fontSize = 11.sp,
+                                fontWeight = if (owned) FontWeight.Bold else FontWeight.Medium,
+                                color = if (owned) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { progressFrac },
+                color = SkyPill,
+                trackColor = cardElevatedBg,
+                drawStopIndicator = {},
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape),
+            )
+        }
+    }
+}
+
+@Composable
 private fun EventEndedNoticeCard() {
+    val isDark = com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (isDark) EventDarkCard else EventLightCard,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -661,30 +855,16 @@ private fun MissionsTabContent(
     val listen5mMult = eventState.multiplierFor(WinterFrostEventRules.MISSION_LISTEN_5M)
     val listen20mMult = eventState.multiplierFor(WinterFrostEventRules.MISSION_LISTEN_20M)
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "Daily Missions",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.width(6.dp))
-            Icon(
-                imageVector = Icons.Rounded.AcUnit,
-                contentDescription = null,
-                tint = FrostCyan,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-
-        // Daily Random 2X Booster Banner
-        DailyBoosterCard(
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 1. 2-Column Bento Quick Actions (2X Booster + Lucky Ad Spin — zero truncation!)
+        BentoQuickActionsRow(
             eventState = eventState,
+            spinMult = spinMult,
             onActivate2xBoost = onActivate2xBoost,
+            onSpinAd = onSpinAd,
         )
 
-        // 1. Daily Check-in + 7-Day Streak Mystery Box Roadmap
+        // 2. Daily Check-in + 7-Day Streak Card (borderless M3E)
         StreakCheckInCard(
             eventState = eventState,
             multiplier = checkInMult,
@@ -693,160 +873,294 @@ private fun MissionsTabContent(
             onOpenGrandBox = onOpenGrandBox,
         )
 
-        // 2. Watch Rewarded Ad (up to 2/day)
-        val adsDone = eventState.dailyAdsWatched >= eventState.remoteAdMax
-        EventMissionCard(
-            icon = Icons.Rounded.PlayCircleOutline,
-            title = "Watch Rewarded Ad",
-            subtitle = "${eventState.dailyAdsWatched}/${eventState.remoteAdMax} today",
-            rewardText = "+${eventState.remoteAdReward * adMult}",
-            multiplierBadge = if (adMult > 1) "${adMult}X" else null,
-            actionLabel = if (adsDone) "Maxed" else "Watch Ad",
-            actionEnabled = !adsDone,
-            onAction = onWatchAd,
+        // 3. Grouped M3E Mission List (22dp outer / 4dp inner / 2.5dp gap, inline rewards -> zero truncation!)
+        Text(
+            text = "Daily Missions",
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp, top = 2.dp),
         )
 
-        // 3. Lucky Ad Spin
-        val minSpin = (eventState.remoteSpinPrizes.minOrNull() ?: 10) * spinMult
-        val maxSpin = (eventState.remoteSpinPrizes.maxOrNull() ?: 35) * spinMult
-        val spinsLeft = (WinterFrostEventRules.DAILY_SPIN_MAX - eventState.dailySpinsUsed).coerceAtLeast(0)
-        EventMissionCard(
-            icon = Icons.Rounded.Casino,
-            title = "Lucky Ad Spin",
-            subtitle = "Win $minSpin–$maxSpin tokens ($spinsLeft/${WinterFrostEventRules.DAILY_SPIN_MAX} left)",
-            rewardText = "$minSpin–$maxSpin",
-            multiplierBadge = if (spinMult > 1) "${spinMult}X" else null,
-            actionLabel = if (spinsLeft > 0) "Spin (1 Ad)" else "Used Up",
-            actionEnabled = spinsLeft > 0,
-            onAction = onSpinAd,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+            // Watch Rewarded Ad
+            val adsDone = eventState.dailyAdsWatched >= eventState.remoteAdMax
+            EventMissionCard(
+                icon = Icons.Rounded.PlayCircleOutline,
+                title = "Watch Rewarded Ad",
+                subtitle = "${eventState.dailyAdsWatched}/${eventState.remoteAdMax} today",
+                rewardText = "+${eventState.remoteAdReward * adMult}",
+                multiplierBadge = if (adMult > 1) "${adMult}X" else null,
+                actionLabel = if (adsDone) "Maxed" else "Watch",
+                actionEnabled = !adsDone,
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 4.dp, bottomEnd = 4.dp),
+                onAction = onWatchAd,
+            )
 
-        // 4. Listen 5 Minutes
-        val progress5m = (dailyAudioMinutes.toFloat() / 5f).coerceIn(0f, 1f)
-        val ready5m = dailyAudioMinutes >= 5 && !eventState.dailyListen3mClaimed
-        EventMissionCard(
-            icon = Icons.Rounded.MusicNote,
-            title = "Warm-up Listen (5 Minutes)",
-            subtitle = if (eventState.dailyListen3mClaimed) "Completed" else "${dailyAudioMinutes.coerceAtMost(5)}/5 min played today",
-            rewardText = "+${eventState.remoteListen5mReward * listen5mMult}",
-            multiplierBadge = if (listen5mMult > 1) "${listen5mMult}X" else null,
-            progress = progress5m,
-            actionLabel = when {
-                eventState.dailyListen3mClaimed -> "Claimed"
-                ready5m -> "Claim"
-                else -> "Listening"
-            },
-            actionEnabled = ready5m,
-            onAction = onClaim3m,
-        )
+            // Warm-up Listen (5 min)
+            val progress5m = (dailyAudioMinutes.toFloat() / 5f).coerceIn(0f, 1f)
+            val ready5m = dailyAudioMinutes >= 5 && !eventState.dailyListen3mClaimed
+            EventMissionCard(
+                icon = Icons.Rounded.MusicNote,
+                title = "Warm-up Listen (5 min)",
+                subtitle = if (eventState.dailyListen3mClaimed) "Completed" else "${dailyAudioMinutes.coerceAtMost(5)}/5 min played",
+                rewardText = "+${eventState.remoteListen5mReward * listen5mMult}",
+                multiplierBadge = if (listen5mMult > 1) "${listen5mMult}X" else null,
+                progress = progress5m,
+                actionLabel = when {
+                    eventState.dailyListen3mClaimed -> "Claimed"
+                    ready5m -> "Claim"
+                    else -> "Listening"
+                },
+                actionEnabled = ready5m,
+                shape = RoundedCornerShape(4.dp),
+                onAction = onClaim3m,
+            )
 
-        // 5. Listen 20 Minutes
-        val progress20m = (dailyAudioMinutes.toFloat() / 20f).coerceIn(0f, 1f)
-        val ready20m = dailyAudioMinutes >= 20 && !eventState.dailyListen15mClaimed
-        EventMissionCard(
-            icon = Icons.Rounded.Schedule,
-            title = "Listen 20 Minutes",
-            subtitle = if (eventState.dailyListen15mClaimed) "Completed" else "${dailyAudioMinutes.coerceAtMost(20)}/20 min played today",
-            rewardText = "+${eventState.remoteListen20mReward * listen20mMult}",
-            multiplierBadge = if (listen20mMult > 1) "${listen20mMult}X" else null,
-            progress = progress20m,
-            actionLabel = when {
-                eventState.dailyListen15mClaimed -> "Claimed"
-                ready20m -> "Claim"
-                else -> "Listening"
-            },
-            actionEnabled = ready20m,
-            onAction = onClaim15m,
-        )
+            // Listen 20 Minutes
+            val progress20m = (dailyAudioMinutes.toFloat() / 20f).coerceIn(0f, 1f)
+            val ready20m = dailyAudioMinutes >= 20 && !eventState.dailyListen15mClaimed
+            EventMissionCard(
+                icon = Icons.Rounded.Schedule,
+                title = "Listen 20 Minutes",
+                subtitle = if (eventState.dailyListen15mClaimed) "Completed" else "${dailyAudioMinutes.coerceAtMost(20)}/20 min played",
+                rewardText = "+${eventState.remoteListen20mReward * listen20mMult}",
+                multiplierBadge = if (listen20mMult > 1) "${listen20mMult}X" else null,
+                progress = progress20m,
+                actionLabel = when {
+                    eventState.dailyListen15mClaimed -> "Claimed"
+                    ready20m -> "Claim"
+                    else -> "Listening"
+                },
+                actionEnabled = ready20m,
+                shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 22.dp, bottomEnd = 22.dp),
+                onAction = onClaim15m,
+            )
+        }
     }
 }
 
 @Composable
-private fun DailyBoosterCard(
+private fun BentoQuickActionsRow(
     eventState: com.musicplayer.lytrix.ui.theme.WinterFrostEventState,
+    spinMult: Int,
     onActivate2xBoost: () -> Unit,
+    onSpinAd: () -> Unit,
 ) {
-    val active = eventState.dailyAdBoostUsed && eventState.boostedMissionId != null
-    val canActivate = !eventState.dailyAdBoostUsed && eventState.hasUnclaimedMissionForBoost()
+    val isDark = com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current
+    val boostActive = eventState.dailyAdBoostUsed && eventState.boostedMissionId != null
+    val canActivateBoost = !eventState.dailyAdBoostUsed && eventState.hasUnclaimedMissionForBoost()
     val boostColor = Color(0xFFFBBF24)
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (active) boostColor.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = if (active) BorderStroke(1.dp, boostColor.copy(alpha = 0.45f)) else null,
+    val boostCardBg = if (isDark) {
+        if (boostActive) Color(0xFF281F0B) else Color(0xFF1B150A)
+    } else {
+        Color(0xFFFFF6DF)
+    }
+    val spinCardBg = if (isDark) Color(0xFF0E1B2D) else Color(0xFFE7F3FE)
+
+    val minSpin = (eventState.remoteSpinPrizes.minOrNull() ?: 10) * spinMult
+    val maxSpin = (eventState.remoteSpinPrizes.maxOrNull() ?: 35) * spinMult
+    val spinsLeft = (WinterFrostEventRules.DAILY_SPIN_MAX - eventState.dailySpinsUsed).coerceAtLeast(0)
+
+    Row(
         modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // Left Bento Card — Daily 2X Booster
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = boostCardBg,
+            modifier = Modifier.weight(1f),
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(boostColor.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    tint = boostColor,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (active) "2X Booster Active" else "Daily 2X Booster",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = when {
-                        active -> "${WinterFrostEventRules.missionDisplayName(eventState.boostedMissionId)} gives 2X today"
-                        canActivate -> "Watch 1 Ad to 2X a random mission today"
-                        else -> "All today's missions already completed"
-                    },
-                    fontSize = 11.5.sp,
-                    color = if (active) boostColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            if (canActivate) {
-                Button(
-                    onClick = onActivate2xBoost,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = boostColor,
-                        contentColor = Color(0xFF1F1600),
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.height(34.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(boostColor.copy(alpha = 0.20f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = boostColor,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                     Text(
-                        text = "Boost 2X (1 Ad)",
-                        fontSize = 11.5.sp,
+                        text = "2X Booster",
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
                     )
                 }
-            } else {
-                Surface(
-                    shape = CircleShape,
-                    color = if (active) boostColor.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                Text(
+                    text = when {
+                        boostActive -> "${WinterFrostEventRules.missionDisplayName(eventState.boostedMissionId)} • 2X"
+                        canActivateBoost -> "Double 1 mission today"
+                        else -> "All done today"
+                    },
+                    fontSize = 11.5.sp,
+                    color = if (boostActive) boostColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (canActivateBoost) {
+                    Button(
+                        onClick = onActivate2xBoost,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = boostColor,
+                            contentColor = Color(0xFF1F1600),
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp),
+                    ) {
+                        Text(
+                            text = "Boost (1 Ad)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (boostActive) boostColor.copy(alpha = 0.22f) else if (isDark) EventDarkCardElevated else EventLightCardElevated,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (boostActive) "2X Active" else "Done",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (boostActive) boostColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right Bento Card — Lucky Ad Spin
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = spinCardBg,
+            modifier = Modifier.weight(1f),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(IceBlue.copy(alpha = 0.20f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Casino,
+                            contentDescription = null,
+                            tint = FrostCyan,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                     Text(
-                        text = if (active) "2X ON" else "Done",
-                        fontSize = 11.sp,
+                        text = "Lucky Spin",
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (active) boostColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
                     )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (spinMult > 1) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = boostColor.copy(alpha = 0.22f),
+                            modifier = Modifier.padding(end = 5.dp),
+                        ) {
+                            Text(
+                                text = "${spinMult}X",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = boostColor,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Win $minSpin–$maxSpin",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isDark) FrostCyan else Color(0xFF0369A1),
+                        maxLines = 1,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.AcUnit,
+                        contentDescription = null,
+                        tint = if (isDark) FrostCyan else Color(0xFF0369A1),
+                        modifier = Modifier
+                            .padding(start = 3.dp)
+                            .size(12.dp),
+                    )
+                }
+                if (spinsLeft > 0) {
+                    Button(
+                        onClick = onSpinAd,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SkyPill,
+                            contentColor = SkyPillInk,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp),
+                    ) {
+                        Text(
+                            text = "Spin (1 Ad)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isDark) EventDarkCardElevated else EventLightCardElevated,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Used Up",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -861,6 +1175,7 @@ private fun StreakCheckInCard(
     onRecoverStreak: () -> Unit,
     onOpenGrandBox: () -> Unit,
 ) {
+    val isDark = com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current
     val goldColor = Color(0xFFFBBF24)
     val nextTargetDay = when {
         eventState.dailyCheckInClaimed -> eventState.streakDays
@@ -871,21 +1186,21 @@ private fun StreakCheckInCard(
         eventState.dailyCheckInClaimed && !eventState.grandBoxClaimedToday
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(22.dp),
+        color = if (isDark) EventDarkCard else EventLightCard,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CircleShape)
                         .background(IceBlue.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -898,20 +1213,50 @@ private fun StreakCheckInCard(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Daily Winter Check-in",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Daily Check-in",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        if (multiplier > 1) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = goldColor.copy(alpha = 0.22f),
+                                modifier = Modifier.padding(end = 4.dp),
+                            ) {
+                                Text(
+                                    text = "${multiplier}X",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = goldColor,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "+${eventState.remoteCheckInReward * multiplier}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = FrostCyan,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.AcUnit,
+                            contentDescription = null,
+                            tint = FrostCyan,
+                            modifier = Modifier
+                                .padding(start = 2.dp)
+                                .size(12.dp),
+                        )
+                    }
                     Text(
                         text = when {
-                            eventState.canRecoverStreak -> "Missed yesterday! Save Day ${eventState.streakDays} streak"
-                            eventState.dailyCheckInClaimed -> "Streak Day ${eventState.streakDays}/7 completed"
-                            eventState.streakDays > 0 -> "Streak Day $nextTargetDay/7 • Box on Day 3, 5, 7"
-                            else -> "7-day streak • Mystery Boxes on D3, D5, D7"
+                            eventState.canRecoverStreak -> "Missed yesterday! Save Day ${eventState.streakDays}"
+                            eventState.dailyCheckInClaimed -> "Day ${eventState.streakDays}/7 completed"
+                            eventState.streakDays > 0 -> "Day $nextTargetDay/7 • Gifts on D3, D5, D7"
+                            else -> "7-day streak • Gifts on D3, D5, D7"
                         },
                         fontSize = 11.5.sp,
                         color = if (eventState.canRecoverStreak) goldColor else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -919,68 +1264,36 @@ private fun StreakCheckInCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                if (multiplier > 1) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = goldColor.copy(alpha = 0.2f),
-                        modifier = Modifier.padding(end = 6.dp),
+                Spacer(Modifier.width(10.dp))
+                if (!eventState.dailyCheckInClaimed) {
+                    Button(
+                        onClick = onDailyCheckIn,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SkyPill,
+                            contentColor = SkyPillInk,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 15.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp),
                     ) {
                         Text(
-                            text = "${multiplier}X",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = goldColor,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                            text = if (eventState.canRecoverStreak) "Claim D1" else "Claim",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
-                }
-                Text(
-                    text = "+${eventState.remoteCheckInReward * multiplier}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = FrostCyan,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.AcUnit,
-                    contentDescription = null,
-                    tint = FrostCyan,
-                    modifier = Modifier
-                        .padding(start = 2.dp, end = 8.dp)
-                        .size(13.dp),
-                )
-                when {
-                    !eventState.dailyCheckInClaimed -> {
-                        Button(
-                            onClick = onDailyCheckIn,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = IceBlue,
-                                contentColor = Color(0xFF041320),
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.height(34.dp),
-                        ) {
-                            Text(
-                                text = if (eventState.canRecoverStreak) "Claim D1" else "Claim",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                    else -> {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Text(
-                                text = "Claimed",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            )
-                        }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isDark) EventDarkCardElevated else EventLightCardElevated,
+                    ) {
+                        Text(
+                            text = "Claimed",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        )
                     }
                 }
             }
@@ -988,7 +1301,7 @@ private fun StreakCheckInCard(
             if (eventState.canRecoverStreak) {
                 Button(
                     onClick = onRecoverStreak,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = goldColor,
                         contentColor = Color(0xFF1F1600),
@@ -1004,43 +1317,36 @@ private fun StreakCheckInCard(
                 }
             }
 
-            // Compact 7-day Streak Roadmap Row
+            // Borderless 7-day Streak Pills
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 for (day in 1..WinterFrostEventRules.STREAK_CYCLE_DAYS) {
                     val isDone = day <= eventState.streakDays
                     val isNextToday = !eventState.dailyCheckInClaimed && day == nextTargetDay
                     val isMysteryMilestone = day == 3 || day == 5 || day == 7
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = when {
-                            isDone -> IceBlue.copy(alpha = 0.24f)
-                            isNextToday && isMysteryMilestone -> goldColor.copy(alpha = 0.14f)
-                            isNextToday -> IceBlue.copy(alpha = 0.10f)
-                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        border = when {
-                            isNextToday -> BorderStroke(1.dp, if (isMysteryMilestone) goldColor else IceBlue)
-                            isDone -> BorderStroke(1.dp, IceBlue.copy(alpha = 0.6f))
-                            else -> null
+                            isNextToday -> SkyPill
+                            isDone -> SkyPill.copy(alpha = 0.22f)
+                            isMysteryMilestone -> goldColor.copy(alpha = 0.14f)
+                            else -> if (isDark) EventDarkCardElevated else EventLightCardElevated
                         },
                         modifier = Modifier.weight(1f),
                     ) {
                         Column(
-                            modifier = Modifier.padding(vertical = 5.dp),
+                            modifier = Modifier.padding(vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
-                                text = when {
-                                    isMysteryMilestone -> "🎁$day"
-                                    else -> "D$day"
-                                },
-                                fontSize = 10.5.sp,
+                                text = if (isMysteryMilestone) "🎁$day" else "D$day",
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = when {
-                                    isDone -> FrostCyan
+                                    isNextToday -> SkyPillInk
+                                    isDone -> if (isDark) SkyPill else Color(0xFF0369A1)
                                     isMysteryMilestone -> goldColor
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
@@ -1053,7 +1359,7 @@ private fun StreakCheckInCard(
             if (canOpenGrandBox) {
                 Button(
                     onClick = onOpenGrandBox,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = goldColor,
                         contentColor = Color(0xFF1F1600),
@@ -1088,23 +1394,26 @@ private fun EventMissionCard(
     actionEnabled: Boolean,
     multiplierBadge: String? = null,
     progress: Float? = null,
+    shape: RoundedCornerShape = RoundedCornerShape(18.dp),
     onAction: () -> Unit,
 ) {
+    val isDark = com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current
+    val goldColor = Color(0xFFFBBF24)
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = shape,
+        color = if (isDark) EventDarkCard else EventLightCard,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(CircleShape)
                     .background(IceBlue.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1119,25 +1428,58 @@ private fun EventMissionCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    fontSize = 14.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = subtitle,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "$subtitle • ",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (multiplierBadge != null) {
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = goldColor.copy(alpha = 0.22f),
+                            modifier = Modifier.padding(end = 4.dp),
+                        ) {
+                            Text(
+                                text = multiplierBadge,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = goldColor,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = rewardText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = FrostCyan,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.AcUnit,
+                        contentDescription = null,
+                        tint = FrostCyan,
+                        modifier = Modifier
+                            .padding(start = 2.dp)
+                            .size(12.dp),
+                    )
+                }
                 if (progress != null) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(7.dp))
                     LinearProgressIndicator(
                         progress = { progress },
                         color = IceBlue,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        drawStopIndicator = {},
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(5.dp)
@@ -1145,68 +1487,36 @@ private fun EventMissionCard(
                     )
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (multiplierBadge != null) {
-                    val goldColor = Color(0xFFFBBF24)
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = goldColor.copy(alpha = 0.2f),
-                        modifier = Modifier.padding(end = 5.dp),
-                    ) {
-                        Text(
-                            text = multiplierBadge,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = goldColor,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                        )
-                    }
+            Spacer(Modifier.width(12.dp))
+            if (actionEnabled) {
+                Button(
+                    onClick = onAction,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SkyPill,
+                        contentColor = SkyPillInk,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Text(
+                        text = actionLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
-                Text(
-                    text = rewardText,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = FrostCyan,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.AcUnit,
-                    contentDescription = null,
-                    tint = FrostCyan,
-                    modifier = Modifier
-                        .padding(start = 2.dp, end = 8.dp)
-                        .size(13.dp),
-                )
-                if (actionEnabled) {
-                    Button(
-                        onClick = onAction,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = IceBlue,
-                            contentColor = Color(0xFF041320),
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.height(34.dp),
-                    ) {
-                        Text(
-                            text = actionLabel,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                } else {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Text(
-                            text = actionLabel,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                        )
-                    }
+            } else {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isDark) EventDarkCardElevated else EventLightCardElevated,
+                ) {
+                    Text(
+                        text = actionLabel,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                    )
                 }
             }
         }
@@ -1218,6 +1528,7 @@ private fun ExchangeShopTabContent(
     eventState: com.musicplayer.lytrix.ui.theme.WinterFrostEventState,
     activeSeasonalTheme: String,
     activeSeekbarStyle: String,
+    activeInteractiveSnowfall: Boolean,
     onUnlockPermanent: (WinterFrostEventRules.CatalogItem) -> Unit,
     onAdUnlockPermanent: (WinterFrostEventRules.CatalogItem) -> Unit,
     onEquipItem: (WinterFrostEventRules.CatalogItem) -> Unit,
@@ -1229,6 +1540,8 @@ private fun ExchangeShopTabContent(
             val isEquipped = when (item.id) {
                 WinterFrostEventRules.ITEM_FROSTED_ICE_PILL ->
                     activeSeasonalTheme == DataStoreManager.SEASONAL_THEME_WINTER_FROST
+                WinterFrostEventRules.ITEM_INTERACTIVE_SNOWFALL ->
+                    activeInteractiveSnowfall
                 WinterFrostEventRules.ITEM_SNOW_EXPRESS_SEEKBAR ->
                     activeSeekbarStyle == DataStoreManager.SEEKBAR_STYLE_SNOW_EXPRESS
                 WinterFrostEventRules.ITEM_METRO_TRAIN_SEEKBAR ->
@@ -1237,10 +1550,14 @@ private fun ExchangeShopTabContent(
             }
             val itemCost = eventState.costFor(item)
 
+            val isDark = com.musicplayer.lytrix.ui.theme.LocalIsDarkTheme.current
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = if (isEquipped) FrostCyan.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                border = if (isEquipped) BorderStroke(1.5.dp, FrostCyan) else null,
+                shape = RoundedCornerShape(22.dp),
+                color = if (isEquipped) {
+                    if (isDark) Color(0xFF12263D) else Color(0xFFDDF0FE)
+                } else {
+                    if (isDark) EventDarkCard else EventLightCard
+                },
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -1268,6 +1585,12 @@ private fun ExchangeShopTabContent(
                                         compact = true,
                                         skaterCount = 2,
                                         enabled = true,
+                                    )
+                                }
+                                WinterFrostEventRules.ITEM_INTERACTIVE_SNOWFALL -> {
+                                    com.musicplayer.lytrix.ui.component.InteractiveSnowfallPreviewBox(
+                                        compact = true,
+                                        modifier = Modifier.fillMaxSize(),
                                     )
                                 }
                                 WinterFrostEventRules.ITEM_SNOW_EXPRESS_SEEKBAR -> {

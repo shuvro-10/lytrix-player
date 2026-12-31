@@ -6,7 +6,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -110,6 +109,8 @@ fun SurfaceEffectsScreen(
     val onSearch by dataStore.surfaceEffectOnSearchFlow.collectAsState(initial = true)
     val onMiniPlayer by dataStore.surfaceEffectOnMiniPlayerFlow.collectAsState(initial = true)
     val onTabs by dataStore.surfaceEffectOnTabsFlow.collectAsState(initial = true)
+    val interactiveSnowEnabled by dataStore.interactiveSnowfallEnabledFlow.collectAsState(initial = false)
+    val interactiveSnowOnLedges by dataStore.interactiveSnowfallOnLedgesFlow.collectAsState(initial = true)
     val currentPremiumTheme = playerViewModel?.playerTheme?.collectAsStateWithLifecycle()?.value ?: "Solid Default"
     val hasConflictingVideoScene = isPremiumVideoThemeActive(currentPremiumTheme)
 
@@ -121,7 +122,13 @@ fun SurfaceEffectsScreen(
     val frostAccess = eventState.accessFor(WinterFrostEventRules.ITEM_FROSTED_ICE_PILL)
     val isFrostUsable = WinterFrostEventRules.isItemUsable(frostAccess)
     val isFrostSelected = seasonalTheme == DataStoreManager.SEASONAL_THEME_WINTER_FROST && isFrostUsable
+
+    val snowAccess = eventState.accessFor(WinterFrostEventRules.ITEM_INTERACTIVE_SNOWFALL)
+    val isSnowUsable = WinterFrostEventRules.isItemUsable(snowAccess)
+    val isSnowActive = interactiveSnowEnabled && isSnowUsable
+
     var showFrostUnlockDialog by remember { mutableStateOf(false) }
+    var showSnowUnlockDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -458,13 +465,12 @@ fun SurfaceEffectsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Standard Clean Card
+                    // Standard Clean Card (Borderless M3E)
                     val isStandardSelected = !isFrostSelected
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = if (isStandardSelected) MaterialTheme.colorScheme.surfaceContainerHigh
+                        color = if (isStandardSelected) MaterialTheme.colorScheme.primaryContainer
                         else MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = if (isStandardSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(18.dp))
@@ -524,7 +530,7 @@ fun SurfaceEffectsScreen(
                         }
                     }
 
-                    // Frosted Ice Bundle Card
+                    // Frosted Ice Bundle Card (Borderless M3E)
                     val frostBadgeText = when (frostAccess) {
                         is WinterFrostEventRules.ItemAccess.Owned -> "EVENT • OWNED"
                         is WinterFrostEventRules.ItemAccess.Rented ->
@@ -533,9 +539,8 @@ fun SurfaceEffectsScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = if (isFrostSelected) SurfaceIceAccent.copy(alpha = 0.14f)
+                        color = if (isFrostSelected) SurfaceIceAccent.copy(alpha = 0.22f)
                         else MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = if (isFrostSelected) BorderStroke(1.6.dp, SurfaceFrostBlue) else null,
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(18.dp))
@@ -617,8 +622,213 @@ fun SurfaceEffectsScreen(
                 }
             }
 
+            // ─────────────────────────────────────────────
+            // 4. INTERACTIVE SNOWFALL (Mornye Physics — Event Item)
+            // ─────────────────────────────────────────────
+            val snowBadgeText = when (snowAccess) {
+                is WinterFrostEventRules.ItemAccess.Owned -> "EVENT • OWNED"
+                is WinterFrostEventRules.ItemAccess.Rented ->
+                    "24H • ${WinterFrostEventRules.formatRemainingDuration(snowAccess.remainingMs)}"
+                is WinterFrostEventRules.ItemAccess.Locked -> "EVENT"
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Interactive Snowfall",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (isSnowActive) SurfaceIceAccent.copy(alpha = 0.16f)
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        com.musicplayer.lytrix.ui.component.InteractiveSnowfallPreviewBox(
+                            compact = false,
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    if (!isSnowUsable) {
+                                        showSnowUnlockDialog = true
+                                    } else {
+                                        scope.launch {
+                                            dataStore.setInteractiveSnowfallEnabled(!interactiveSnowEnabled)
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "Interactive Snowfall",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSnowActive) SurfaceFrostBlue else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(SurfaceIceAccent.copy(alpha = 0.20f))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = snowBadgeText,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = SurfaceFrostBlue,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = if (!isSnowUsable) {
+                                        "Unlock in Winter Frost Event or preview 24h via Ad"
+                                    } else {
+                                        "Falling snow + brushable snowbanks • Can combine with Frosted Ice"
+                                    },
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            if (!isSnowUsable) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "Locked",
+                                    tint = Color(0xFFFBBF24),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            } else {
+                                androidx.compose.material3.Switch(
+                                    checked = interactiveSnowEnabled,
+                                    onCheckedChange = { enabled ->
+                                        scope.launch { dataStore.setInteractiveSnowfallEnabled(enabled) }
+                                    },
+                                )
+                            }
+                        }
+
+                        if (isSnowActive) {
+                            SurfaceTargetChip(
+                                label = "Snowbanks on MiniPlayer, Nav Bar, Tab & Search",
+                                selected = interactiveSnowOnLedges,
+                                onClick = {
+                                    scope.launch {
+                                        dataStore.setInteractiveSnowfallOnLedges(!interactiveSnowOnLedges)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showSnowUnlockDialog) {
+        val eventEnded = eventState.isEnded()
+        val snowItem = WinterFrostEventRules.catalog.firstOrNull {
+            it.id == WinterFrostEventRules.ITEM_INTERACTIVE_SNOWFALL
+        }
+        val snowCost = snowItem?.let { eventState.costFor(it) } ?: 750
+        AlertDialog(
+            onDismissRequest = { showSnowUnlockDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.AcUnit,
+                    contentDescription = null,
+                    tint = SurfaceFrostBlue,
+                )
+            },
+            title = {
+                Text(
+                    text = "Event Exclusive — Interactive Snowfall",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = if (!eventEnded) {
+                        "Unlock permanently in the ${eventState.eventTitle} ($snowCost Snowflakes), or watch a short ad to preview Interactive Snowfall for 24 hours."
+                    } else {
+                        "The ${eventState.eventTitle} has ended. Watch a short ad to preview Interactive Snowfall for 24 hours."
+                    },
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (!AdManager.isNetworkAvailable(context)) {
+                            Toast.makeText(
+                                context,
+                                "Internet required to watch ad for 24h preview",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            val act = context.findActivityForAd()
+                            if (act != null) {
+                                showSnowUnlockDialog = false
+                                AdManager.showAdNow(act) {
+                                    SeasonalEventManager.grant24hAdRental(
+                                        context,
+                                        WinterFrostEventRules.ITEM_INTERACTIVE_SNOWFALL,
+                                    )
+                                    scope.launch {
+                                        dataStore.setInteractiveSnowfallEnabled(true)
+                                        dataStore.setInteractiveSnowfallOnLedges(true)
+                                    }
+                                    Toast.makeText(
+                                        context,
+                                        "Interactive Snowfall unlocked for 24 hours!",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SurfaceIceAccent,
+                        contentColor = Color(0xFF061624),
+                    ),
+                ) {
+                    Text("Watch Ad • 24h", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (!eventEnded) {
+                        TextButton(
+                            onClick = {
+                                showSnowUnlockDialog = false
+                                onNavigateToWinterEvent()
+                            },
+                        ) {
+                            Text("Open Event")
+                        }
+                    }
+                    TextButton(onClick = { showSnowUnlockDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            },
+        )
     }
 
     if (showFrostUnlockDialog) {

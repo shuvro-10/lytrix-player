@@ -99,6 +99,7 @@ fun MyApplicationTheme(
     val playerTheme by themePrefs.playerTheme.collectAsState(initial = "Solid Default")
     val isPureBlackPref by themePrefs.isPureBlack.collectAsState(initial = false)
     val isDynamicThemePref by themePrefs.isDynamicTheme.collectAsState(initial = false)
+    val appearanceSettings by themePrefs.appearanceSettings.collectAsState(initial = AppearanceSettingsState())
 
     val appLanguage = remember(languageCode) {
         AppLanguage.values().firstOrNull { it.code == languageCode } ?: AppLanguage.ENGLISH
@@ -130,7 +131,7 @@ fun MyApplicationTheme(
             seedColor = accentColor,
             isDark = darkTheme,
             isAmoled = isPureBlack && darkTheme,
-            style = PaletteStyle.TonalSpot
+            style = appearanceSettings.paletteStyle.materialKolorStyle
         )
     }
 
@@ -181,6 +182,7 @@ fun MyApplicationTheme(
         LocalIsDarkTheme provides darkTheme,
         LocalIsPureBlack provides isPureBlack,
         LocalLiquidGlassEnabled provides isVideoThemeActive,
+        LocalAppearanceSettings provides appearanceSettings,
         LocalRippleConfiguration provides SoftRippleConfiguration,
     ) {
         @OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)

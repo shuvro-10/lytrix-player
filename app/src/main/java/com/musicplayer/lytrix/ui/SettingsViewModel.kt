@@ -157,6 +157,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val customBackgroundUri: StateFlow<String> = themePrefs.customBackgroundUri
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
+    val isPureBlack: StateFlow<Boolean> = themePrefs.isPureBlack
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val isDynamicTheme: StateFlow<Boolean> = themePrefs.isDynamicTheme
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val appearanceSettings: StateFlow<com.musicplayer.lytrix.ui.theme.AppearanceSettingsState> =
+        themePrefs.appearanceSettings
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                com.musicplayer.lytrix.ui.theme.AppearanceSettingsState()
+            )
+
     // ==========================================
     // 🔥 Google Login (Existing - Unchanged logic, only added method check)
     // ==========================================
@@ -422,6 +436,50 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setAccentColor(colorHex: String) { viewModelScope.launch(Dispatchers.IO) { themePrefs.saveAccentColor(colorHex) } }
     fun setGridViewSize(size: Int) { viewModelScope.launch(Dispatchers.IO) { themePrefs.saveGridViewSize(size) } }
     fun setCustomBackgroundUri(uri: String) { viewModelScope.launch(Dispatchers.IO) { themePrefs.saveCustomBackgroundUri(uri) } }
+    fun setPureBlack(enabled: Boolean) { viewModelScope.launch(Dispatchers.IO) { themePrefs.savePureBlack(enabled) } }
+    fun setDynamicTheme(enabled: Boolean) { viewModelScope.launch(Dispatchers.IO) { themePrefs.saveDynamicTheme(enabled) } }
+    fun setPaletteStyle(style: com.musicplayer.lytrix.ui.theme.ThemePaletteStyle) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.savePaletteStyle(style.key) }
+    }
+    fun setMiniPlayerStyle(style: com.musicplayer.lytrix.ui.theme.MiniPlayerStyle) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveMiniPlayerStyle(style.key) }
+    }
+    fun setMiniPlayerBackground(background: com.musicplayer.lytrix.ui.theme.MiniPlayerBackground) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveMiniPlayerBackground(background.key) }
+    }
+    fun setMiniPlayerButtons(buttons: List<com.musicplayer.lytrix.ui.theme.MiniPlayerButton>) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveMiniPlayerButtons(buttons) }
+    }
+    fun setMiniPlayerCookieArtwork(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveMiniPlayerCookieArtwork(enabled) }
+    }
+    fun setMiniPlayerShapeMotion(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveMiniPlayerShapeMotion(enabled) }
+    }
+    fun setMiniPlayerShowProgress(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveMiniPlayerShowProgress(enabled) }
+    }
+    fun setMiniPlayerArtworkPlayback(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveMiniPlayerArtworkPlayback(enabled) }
+    }
+    fun setMultilineSongTitles(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveMultilineSongTitles(enabled) }
+    }
+    fun setSwipeToChangeTrack(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveSwipeToChangeTrack(enabled) }
+    }
+    fun setSwipeSensitivity(percent: Int) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveSwipeSensitivity(percent) }
+    }
+    fun setHapticFeedbackEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveHapticFeedbackEnabled(enabled) }
+    }
+    fun setSliderTrackThickness(dpValue: Int) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveSliderTrackThickness(dpValue) }
+    }
+    fun setDefaultStartTab(tab: com.musicplayer.lytrix.ui.theme.DefaultStartTab) {
+        viewModelScope.launch(Dispatchers.IO) { themePrefs.saveDefaultStartTab(tab.key) }
+    }
 
     fun submitFeedback(category: String, adIssue: String, details: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
         val uid = auth.currentUser?.uid ?: "anonymous_${java.util.UUID.randomUUID().toString().substring(0, 8)}"

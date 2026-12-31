@@ -31,6 +31,7 @@ object WinterFrostEventRules {
     const val DEFAULT_POPUP_MAX_SHOWS = 2
 
     const val ITEM_FROSTED_ICE_PILL = "frosted_ice_pill"
+    const val ITEM_INTERACTIVE_SNOWFALL = "interactive_snowfall"
     const val ITEM_SNOW_EXPRESS_SEEKBAR = "snow_express_seekbar"
     const val ITEM_METRO_TRAIN_SEEKBAR = "metro_train_seekbar"
 
@@ -79,6 +80,12 @@ object WinterFrostEventRules {
             title = "Winter Frost Bundle",
             subtitle = "Includes Search Bar, MiniPlayer & Tabs + Nav Bar frost",
             tokenCost = 800,
+        ),
+        CatalogItem(
+            id = ITEM_INTERACTIVE_SNOWFALL,
+            title = "Interactive Snowfall",
+            subtitle = "Falling snow + touch-clearable snowbanks on Bars, Tab & Search",
+            tokenCost = 750,
         ),
         CatalogItem(
             id = ITEM_SNOW_EXPRESS_SEEKBAR,

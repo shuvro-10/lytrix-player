@@ -86,6 +86,7 @@ fun WavySeekBarExpressive(
     strokeWidth: Dp = 4.5.dp,
     wavelength: Dp = 28.dp,
     maxAmplitude: Dp = 4.dp,
+    hapticsEnabled: Boolean = true,
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -142,19 +143,23 @@ fun WavySeekBarExpressive(
                 detectTapGestures { offset ->
                     val f = fractionAt(offset.x)
                     dragFraction = f
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (hapticsEnabled) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
                     latestOnChange(f)
                     latestOnFinish()
                 }
             }
-            .pointerInput(enabled) {
+            .pointerInput(enabled, hapticsEnabled) {
                 if (!enabled) return@pointerInput
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         isInteracting = true
                         val f = fractionAt(offset.x)
                         dragFraction = f
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (hapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                         latestOnChange(f)
                     },
                     onHorizontalDrag = { change, _ ->

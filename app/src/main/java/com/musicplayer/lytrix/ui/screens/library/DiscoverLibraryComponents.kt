@@ -1,5 +1,7 @@
 package com.musicplayer.lytrix.ui.screens.library
 
+import com.musicplayer.lytrix.ui.component.holidaySnowLedge
+
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -365,6 +367,17 @@ fun DiscoverLibraryHeader(
                 val chipShape = RoundedCornerShape(18.dp)
                 Box(
                     modifier = Modifier
+                        .then(
+                            if (isSelected) {
+                                Modifier.holidaySnowLedge(
+                                    id = "online_lib_chip_${filter.name}",
+                                    cornerRadius = 18.dp,
+                                    open = true,
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                         .clip(chipShape)
                         .background(
                             if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
@@ -575,6 +588,11 @@ fun DiscoverLibraryHeader(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .height(46.dp)
+                    .holidaySnowLedge(
+                        id = "online_lib_search_bar",
+                        cornerRadius = 23.dp,
+                        open = isSearchOpen,
+                    )
                     .clip(RoundedCornerShape(23.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.CenterStart,

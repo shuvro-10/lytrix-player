@@ -1,6 +1,7 @@
 package com.musicplayer.lytrix.ui
 
 import android.content.Context
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
@@ -205,20 +208,153 @@ fun MainPlayerMockup(themeName: String, accentColor: Color) {
 
 @Composable
 fun FloatingWidgetMockup(themeName: String, accentColor: Color) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val widgetBg = when(themeName) {
-            "Neon Gradient" -> Brush.linearGradient(listOf(Color(0xFF240046), Color(0xFFFF007F)))
-            "Ocean Wave" -> Brush.verticalGradient(listOf(Color(0xFF0083B0), Color(0xFF00B4DB)))
-            else -> Brush.linearGradient(listOf(Color.Black, Color.DarkGray))
-        }
+    val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "floatingMockupAnim")
+    val animPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * kotlin.math.PI).toFloat(),
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(3200, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
+        ),
+        label = "floatingPhase",
+    )
 
-        Row(
-            modifier = Modifier.width(120.dp).height(35.dp).clip(CircleShape).background(widgetBg).padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val pillWidth = 178.dp
+        val pillHeight = 46.dp
+        Box(
+            modifier = Modifier
+                .width(pillWidth)
+                .height(pillHeight)
+                .clip(CircleShape)
+                .background(
+                    when (themeName) {
+                        "Neon Gradient" -> Brush.horizontalGradient(
+                            listOf(Color(0xFF240046), Color(0xFF7B2CBF), Color(0xFFFF007F))
+                        )
+                        "Ocean Wave" -> Brush.verticalGradient(
+                            listOf(Color(0xFF005B7F), Color(0xFF0083B0), Color(0xFF00B4DB))
+                        )
+                        "Cartoon" -> Brush.horizontalGradient(
+                            listOf(Color(0xFF1F2937), Color(0xFF312E81), Color(0xFF1E3A8A))
+                        )
+                        else -> Brush.horizontalGradient(
+                            listOf(Color(0xFF16181F), Color(0xFF22252F))
+                        )
+                    }
+                ),
         ) {
-            Box(modifier = Modifier.size(28.dp).clip(CircleShape).background(Color.Gray))
-            Spacer(modifier = Modifier.width(6.dp))
-            Box(modifier = Modifier.width(40.dp).height(4.dp).background(Color.White.copy(alpha=0.5f)))
+            // Animated theme-specific live canvas layer
+            when (themeName) {
+                "Ocean Wave" -> {
+                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            moveTo(0f, size.height)
+                            val steps = 32
+                            for (i in 0..steps) {
+                                val x = size.width * (i.toFloat() / steps)
+                                val y = size.height * 0.56f + kotlin.math.sin((i * 0.45f) + animPhase) * (size.height * 0.16f)
+                                lineTo(x, y)
+                            }
+                            lineTo(size.width, size.height)
+                            close()
+                        }
+                        drawPath(path, Color(0xFF67E8F9).copy(alpha = 0.34f))
+                    }
+                }
+                "Neon Gradient" -> {
+                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                        val shift = (kotlin.math.sin(animPhase) * 0.35f + 0.5f) * size.width
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFFFF4D9D).copy(alpha = 0.55f), Color.Transparent),
+                                center = androidx.compose.ui.geometry.Offset(shift, size.height * 0.45f),
+                                radius = size.width * 0.45f,
+                            ),
+                            center = androidx.compose.ui.geometry.Offset(shift, size.height * 0.45f),
+                            radius = size.width * 0.45f,
+                        )
+                    }
+                }
+                "Cartoon" -> {
+                    val composition by com.airbnb.lottie.compose.rememberLottieComposition(
+                        com.airbnb.lottie.compose.LottieCompositionSpec.RawRes(com.musicplayer.lytrix.R.raw.theme_cartoon)
+                    )
+                    com.airbnb.lottie.compose.LottieAnimation(
+                        composition = composition,
+                        iterations = com.airbnb.lottie.compose.LottieConstants.IterateForever,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.28f))
+                    )
+                }
+            }
+
+            // Realistic mini-pill foreground (cover + title bars + play button)
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(accentColor, accentColor.copy(alpha = 0.6f))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.82f)
+                            .height(6.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.88f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.52f)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.50f))
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.90f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }

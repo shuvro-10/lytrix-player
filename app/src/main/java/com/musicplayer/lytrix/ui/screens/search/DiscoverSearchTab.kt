@@ -2,6 +2,7 @@ package com.musicplayer.lytrix.ui.screens.search
 
 import com.musicplayer.lytrix.ui.loadExploreCategory
 import com.musicplayer.lytrix.ui.loadMoodArtwork
+import com.musicplayer.lytrix.ui.component.holidaySnowLedge
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -123,6 +124,11 @@ fun DiscoverSearchTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
+                        .holidaySnowLedge(
+                            id = "discover_search_bar",
+                            cornerRadius = 26.dp,
+                            open = selectedExploreCategoryName == null,
+                        )
                         .clip(RoundedCornerShape(28.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(28.dp))

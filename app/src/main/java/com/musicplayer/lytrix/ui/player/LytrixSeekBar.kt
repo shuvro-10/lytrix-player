@@ -200,6 +200,7 @@ object LytrixSeekBarMath {
  * - Syncs proportionally with 2x / variable playback speeds via [progressFraction].
  * - Safely disables interaction when [enabled] is false (Live Radio, unknown duration, Guest lock).
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun LytrixSeekBar(
     progressFraction: Float,
@@ -218,6 +219,9 @@ fun LytrixSeekBar(
     isPreview: Boolean = false,
 ) {
     val context = LocalContext.current
+    val appearance = com.musicplayer.lytrix.ui.theme.LocalAppearanceSettings.current
+    val trackThicknessDp = appearance.sliderTrackThicknessDp.dp
+    val hapticsEnabled = appearance.hapticsEnabled
     LaunchedEffect(context) {
         SeasonalEventManager.ensureLoaded(context)
     }
@@ -245,6 +249,8 @@ fun LytrixSeekBar(
             trackColor = trackColor,
             thumbColor = thumbColor,
             enabled = enabled,
+            strokeWidth = trackThicknessDp,
+            hapticsEnabled = hapticsEnabled,
             onProgressChange = { frac ->
                 if (enabled) {
                     val c = LytrixSeekBarMath.clampFraction(frac)
@@ -263,17 +269,32 @@ fun LytrixSeekBar(
     }
 
     if (effectiveStyle == DataStoreManager.SEEKBAR_STYLE_CLASSIC) {
-        // Exact Material 3 Slider matching the original pre-custom SeekBar design
+        // Material 3 Slider supporting configurable track thickness (2..10 dp)
         var isDraggingClassic by remember(songKey) { mutableStateOf(false) }
         var dragFractionClassic by remember(songKey) { mutableFloatStateOf(safeTarget) }
         val sliderFraction = if (isDraggingClassic) dragFractionClassic else safeTarget
+        val sliderColors = SliderDefaults.colors(
+            thumbColor = thumbColor,
+            activeTrackColor = activeColor,
+            inactiveTrackColor = trackColor,
+            disabledThumbColor = if (isPreview) thumbColor else thumbColor.copy(alpha = 0.75f),
+            disabledActiveTrackColor = if (isPreview) activeColor else activeColor.copy(alpha = 0.75f),
+            disabledInactiveTrackColor = trackColor,
+        )
+        val sliderState = remember(songKey) {
+            androidx.compose.material3.SliderState(value = sliderFraction)
+        }
+        if (!isDraggingClassic) {
+            sliderState.value = sliderFraction
+        }
         Slider(
-            value = sliderFraction,
-            onValueChange = { frac ->
+            state = sliderState,
+            onValueChange = { frac: Float ->
                 if (enabled) {
                     val clamped = LytrixSeekBarMath.clampFraction(frac)
                     isDraggingClassic = true
                     dragFractionClassic = clamped
+                    sliderState.value = clamped
                     onProgressChange(clamped)
                 }
             },
@@ -286,14 +307,16 @@ fun LytrixSeekBar(
                 }
             },
             enabled = enabled,
-            colors = SliderDefaults.colors(
-                thumbColor = thumbColor,
-                activeTrackColor = activeColor,
-                inactiveTrackColor = trackColor,
-                disabledThumbColor = if (isPreview) thumbColor else thumbColor.copy(alpha = 0.75f),
-                disabledActiveTrackColor = if (isPreview) activeColor else activeColor.copy(alpha = 0.75f),
-                disabledInactiveTrackColor = trackColor,
-            ),
+            colors = sliderColors,
+            track = { s ->
+                SliderDefaults.Track(
+                    sliderState = s,
+                    enabled = enabled,
+                    colors = sliderColors,
+                    drawStopIndicator = null,
+                    modifier = Modifier.height(trackThicknessDp),
+                )
+            },
             modifier = modifier
                 .fillMaxWidth()
                 .height(height.coerceAtLeast(28.dp)),
@@ -372,7 +395,9 @@ fun LytrixSeekBar(
                     val f = fractionAt(offset.x)
                     dragFraction = f
                     scope.launch { smoothFraction.snapTo(f) }
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (hapticsEnabled) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
                     latestOnChange(f)
                     latestOnFinish(f)
                 }
@@ -385,7 +410,9 @@ fun LytrixSeekBar(
                         isDragging = true
                         val f = fractionAt(offset.x)
                         dragFraction = f
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (hapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                         latestOnChange(f)
                     },
                     onHorizontalDrag = { change, _ ->

@@ -6,6 +6,7 @@ import com.musicplayer.lytrix.ui.screens.album.MetroSaavnCollectionScreen
 import com.musicplayer.lytrix.ui.screens.downloads.DownloadsScreen
 import com.musicplayer.lytrix.ui.screens.profile.ProfileBottomSheet
 import com.musicplayer.lytrix.ui.screens.rewards.requestDownloadWithAd
+import com.musicplayer.lytrix.ui.component.holidaySnowLedge
 
 import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
 import android.Manifest
@@ -546,6 +547,17 @@ internal fun YTMusicChip(text: String, isSelected: Boolean, onClick: () -> Unit)
     )
     Box(
         modifier = Modifier
+            .then(
+                if (isSelected) {
+                    Modifier.holidaySnowLedge(
+                        id = "online_explore_chip_$text",
+                        cornerRadius = 50.dp,
+                        open = true,
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .clip(RoundedCornerShape(50))
             .background(chipBg)
             .border(1.dp, chipBorderColor, RoundedCornerShape(50))
@@ -743,7 +755,7 @@ internal fun HorizontalYtMusicSection(
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(text = track.title, color = onBgColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(text = track.title, color = onBgColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = if (com.musicplayer.lytrix.ui.theme.LocalAppearanceSettings.current.multilineSongTitles) 2 else 1, overflow = TextOverflow.Ellipsis)
                             Text(text = track.artist, color = Color.Gray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (!isPlaylistOrAlbum) {
@@ -804,7 +816,7 @@ private fun MusicVideoSection(title: String, tracks: List<PlayerViewModel.YtMusi
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(text = track.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(text = track.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = if (com.musicplayer.lytrix.ui.theme.LocalAppearanceSettings.current.multilineSongTitles) 2 else 1, overflow = TextOverflow.Ellipsis)
                     Text(text = track.artist, color = Color.Gray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

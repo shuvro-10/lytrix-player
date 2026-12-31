@@ -137,6 +137,11 @@ fun OnboardingScreen(
     val scope = rememberCoroutineScope()
     val themeManager = remember(context) { ThemePreferencesManager(context) }
     val currentThemeMode by themeManager.appThemeMode.collectAsState(initial = "Dark")
+    val appearanceState by themeManager.appearanceSettings.collectAsState(
+        initial = com.musicplayer.lytrix.ui.theme.AppearanceSettingsState(
+            defaultStartTab = ThemePreferencesManager.getCachedDefaultStartTab(context)
+        )
+    )
 
     val pages = remember {
         listOf(
@@ -361,6 +366,10 @@ fun OnboardingScreen(
                                 currentThemeMode = currentThemeMode,
                                 onSelectThemeMode = { mode ->
                                     scope.launch { themeManager.saveAppThemeMode(mode) }
+                                },
+                                defaultStartTab = appearanceState.defaultStartTab,
+                                onSelectDefaultStartTab = { tab ->
+                                    scope.launch { themeManager.saveDefaultStartTab(tab.key) }
                                 },
                                 batteryUnrestricted = batteryUnrestricted,
                                 onRequestBatteryOptimization = {
@@ -650,6 +659,8 @@ private fun GroupedDetailsCard(
 private fun QuickSetupSection(
     currentThemeMode: String,
     onSelectThemeMode: (String) -> Unit,
+    defaultStartTab: com.musicplayer.lytrix.ui.theme.DefaultStartTab,
+    onSelectDefaultStartTab: (com.musicplayer.lytrix.ui.theme.DefaultStartTab) -> Unit,
     batteryUnrestricted: Boolean,
     onRequestBatteryOptimization: () -> Unit,
 ) {
@@ -704,6 +715,65 @@ private fun QuickSetupSection(
                             ) {
                                 Text(
                                     text = mode,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(Icons.Outlined.LibraryMusic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text("Start page", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Choose where Lytrix opens — Offline or Online streaming",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    com.musicplayer.lytrix.ui.theme.DefaultStartTab.entries.forEach { tab ->
+                        val selected = defaultStartTab == tab
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .clickable { onSelectDefaultStartTab(tab) },
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = tab.label,
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.onPrimary

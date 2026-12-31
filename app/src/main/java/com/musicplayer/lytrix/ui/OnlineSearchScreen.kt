@@ -6,6 +6,7 @@ import com.musicplayer.lytrix.ui.screens.album.MetroSaavnCollectionScreen
 import com.musicplayer.lytrix.ui.screens.downloads.DownloadsScreen
 import com.musicplayer.lytrix.ui.screens.profile.ProfileBottomSheet
 import com.musicplayer.lytrix.ui.screens.rewards.requestDownloadWithAd
+import com.musicplayer.lytrix.ui.component.holidaySnowLedge
 
 import com.musicplayer.lytrix.data.preferences.YoutubePreferencesManager
 import android.Manifest
@@ -385,7 +386,12 @@ fun SearchScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = if (isOnResultsPage) 4.dp else 16.dp, vertical = if (isOnResultsPage) 4.dp else 8.dp)
-                    .height(54.dp),
+                    .height(54.dp)
+                    .holidaySnowLedge(
+                        id = "online_search_bar",
+                        cornerRadius = 27.dp,
+                        open = !isOnResultsPage,
+                    ),
                 shape = if (isOnResultsPage) RoundedCornerShape(0.dp) else CircleShape,
                 color = if (isOnResultsPage) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = if (isOnResultsPage) 0.dp else 2.dp,
@@ -1619,7 +1625,7 @@ private fun SearchHorizontalSection(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(text = track.title, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(text = track.title, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = if (com.musicplayer.lytrix.ui.theme.LocalAppearanceSettings.current.multilineSongTitles) 2 else 1, overflow = TextOverflow.Ellipsis)
                     Text(text = subtitleText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }

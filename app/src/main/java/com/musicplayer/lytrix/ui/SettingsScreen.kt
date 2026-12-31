@@ -223,12 +223,33 @@ fun SettingsNavGraph(
                 playerViewModel = playerViewModel,
             )
         }
-        composable("settings_theme") {
-            com.musicplayer.lytrix.ui.screens.settings.ThemeStudioScreen(
+        composable("settings_appearance") {
+            com.musicplayer.lytrix.ui.screens.settings.AppearanceSettingsScreen(
                 viewModel = viewModel,
                 playerViewModel = playerViewModel,
                 onNavigateBack = { navController.popBackStack() },
-                onNavigateToScenesAndFloating = { navController.navigate("settings_theme_scenes") },
+                onNavigateToMiniPlayer = { navController.navigate("settings_mini_player") },
+                onNavigateToVideoScenes = { navController.navigate("settings_theme_scenes") },
+                onNavigateToFloatingPlayer = { navController.navigate("settings_theme_floating") },
+                onNavigateToSurfaceEffects = { navController.navigate("settings_surface_effects") },
+                onNavigateToWinterEvent = { navController.navigate("settings_winter_frost_event") },
+            )
+        }
+        composable("settings_mini_player") {
+            com.musicplayer.lytrix.ui.screens.settings.MiniPlayerSettingsScreen(
+                viewModel = viewModel,
+                playerViewModel = playerViewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+        composable("settings_theme") {
+            com.musicplayer.lytrix.ui.screens.settings.AppearanceSettingsScreen(
+                viewModel = viewModel,
+                playerViewModel = playerViewModel,
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToMiniPlayer = { navController.navigate("settings_mini_player") },
+                onNavigateToVideoScenes = { navController.navigate("settings_theme_scenes") },
+                onNavigateToFloatingPlayer = { navController.navigate("settings_theme_floating") },
                 onNavigateToSurfaceEffects = { navController.navigate("settings_surface_effects") },
                 onNavigateToWinterEvent = { navController.navigate("settings_winter_frost_event") },
             )
@@ -245,6 +266,15 @@ fun SettingsNavGraph(
                 viewModel = viewModel,
                 playerViewModel = playerViewModel,
                 onNavigateBack = { navController.popBackStack() },
+                initialTab = 0,
+            )
+        }
+        composable("settings_theme_floating") {
+            com.musicplayer.lytrix.ui.screens.settings.ScenesAndFloatingScreen(
+                viewModel = viewModel,
+                playerViewModel = playerViewModel,
+                onNavigateBack = { navController.popBackStack() },
+                initialTab = 1,
             )
         }
         composable("settings_winter_frost_event") {
@@ -555,10 +585,10 @@ fun SettingsMainScreen(
                 items = listOf(
                     MetrolistSettingsEntry(
                         icon = TablerIcons.Palette,
-                        title = "Themes & Player Design",
-                        subtitle = "$themeMode • Now Playing, floating & video themes",
-                        keywords = "theme dark light pure black now playing design style apple music cinema expressive floating player widget cartoon ocean wave neon gradient classic accent color custom background",
-                        onClick = { navController.navigate("settings_theme") },
+                        title = "Appearance",
+                        subtitle = "$themeMode • Colors, MiniPlayer, Now Playing, scenes & effects",
+                        keywords = "appearance theme mode dark light pure black amoled material you dynamic color palette miniplayer now playing seekbar thickness multiline swipe haptics app icon layout video scenes floating player custom wallpaper frosted ice snowfall surface effects",
+                        onClick = { navController.navigate("settings_appearance") },
                     ),
                     MetrolistSettingsEntry(
                         icon = TablerIcons.Snowflake,
@@ -714,23 +744,30 @@ fun SettingsMainScreen(
 
     val deepIndex = remember(sections) {
         buildList {
-            // Themes & Floating inner settings
-            add(MetrolistSettingsEntry(TablerIcons.Wand, "Surface Effects (Frosted Ice)", "Themes & Player Design • Apply frost on Search, MiniPlayer, Tabs & Player", "frosted ice skaters surface effects overlay search miniplayer tabs navbar", onClick = { navController.navigate("settings_surface_effects") }))
+            // Appearance & MiniPlayer inner settings
+            add(MetrolistSettingsEntry(TablerIcons.PlayerPlay, "MiniPlayer Customization", "Appearance • Style, Song Gradient / Themed / Blur / Black & buttons", "miniplayer mini player style expressive modern classic themed gradient blurred artwork solid black cookie buttons reorder preview", onClick = { navController.navigate("settings_mini_player") }))
+            add(MetrolistSettingsEntry(TablerIcons.Moon, "App Theme Mode & Pure Black (AMOLED)", "Appearance • System, Light, Dark & AMOLED Pure Black", "dark light system mode appearance pure black amoled oled", onClick = { navController.navigate("settings_appearance") }))
+            add(MetrolistSettingsEntry(TablerIcons.ColorPicker, "Material You, Accent & Palette Style", "Appearance • Dynamic wallpaper color & tonal styles", "material you dynamic color accent palette style tonal vibrant expressive neutral monochrome", onClick = { navController.navigate("settings_appearance") }))
+            add(MetrolistSettingsEntry(TablerIcons.LayoutGrid, "Library Grid & List View", "Appearance • List, 2-Column & 3-Column grid", "grid list view columns layout", onClick = { navController.navigate("settings_appearance") }))
+            add(MetrolistSettingsEntry(TablerIcons.FileText, "Multiline Song Titles", "Appearance • Show up to 2 lines for long track names", "multiline song titles two lines wrap ellipsis", onClick = { navController.navigate("settings_appearance") }))
+            add(MetrolistSettingsEntry(Icons.Rounded.TouchApp, "MiniPlayer Swipe & Haptics", "Appearance • Swipe sensitivity, track swipe & haptic feedback", "swipe sensitivity miniplayer gesture haptic feedback vibration", onClick = { navController.navigate("settings_appearance") }))
+            add(MetrolistSettingsEntry(TablerIcons.Palette, "Now Playing design", "Appearance • Material 3, M3 Expressive, Apple Music & Cinema", "now playing style apple music cinema m3 expressive layout", onClick = { navController.navigate("settings_appearance") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Seekbar Style & Track Thickness", "Appearance • Classic, Wavy, Metro Train, Snow Express & thickness", "seekbar style metro train snow express wavy slider progress bar thickness", onClick = { navController.navigate("settings_appearance") }))
+            add(MetrolistSettingsEntry(TablerIcons.Apps, "App Icon Style", "Appearance • Change launcher icon appearance", "app icon launcher logo style winter christmas classic", onClick = { navController.navigate("settings_appearance") }))
+
+            // Themes & Effects inner settings (now inside Appearance)
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Surface Effects (Frosted Ice & Snowfall)", "Appearance • Frosted Ice skaters & interactive touch-clear snowfall", "frosted ice skaters snowfall interactive snow bottom bar surface effects overlay search miniplayer tabs navbar", onClick = { navController.navigate("settings_surface_effects") }))
             add(MetrolistSettingsEntry(TablerIcons.Wand, "Winter Frost Event", "Seasonal Event • Missions, Lucky Spin, Exchange Shop & Vault", "winter frost event missions snowflake spin exchange vault ad", onClick = { navController.navigate("settings_winter_frost_event") }))
-            add(MetrolistSettingsEntry(TablerIcons.Palette, "Premium Video Themes", "Scenes & Floating • Cyber City, Campside Rain, Snowy Home...", "video background cyber city campside rain cat cartoon summer snowy", onClick = { navController.navigate("settings_theme_scenes") }))
-            add(MetrolistSettingsEntry(TablerIcons.Wand, "Floating Player Themes", "Scenes & Floating • None (Classic), Cartoon, Ocean Wave, Neon Gradient", "floating player widget bubble mini cartoon ocean wave neon gradient classic theme", onClick = { navController.navigate("settings_theme_scenes") }))
-            add(MetrolistSettingsEntry(TablerIcons.Moon, "App Theme Mode", "Themes & Floating • Dark, Light & System", "dark light system mode appearance pure black amoled", onClick = { navController.navigate("settings_theme") }))
-            add(MetrolistSettingsEntry(TablerIcons.ColorPicker, "Accent Color & Custom Wallpaper", "Themes & Floating • Accent palette or pick gallery photo", "accent color wallpaper custom background photo image", onClick = { navController.navigate("settings_theme") }))
-            add(MetrolistSettingsEntry(TablerIcons.LayoutGrid, "Library Grid & List View", "Themes & Floating • List, 2-Column & 3-Column grid", "grid list view columns layout", onClick = { navController.navigate("settings_theme") }))
+            add(MetrolistSettingsEntry(TablerIcons.Palette, "Video Scenes", "Appearance • Cyber City, Campside Rain, Snowy Home...", "video background scenes cyber city campside rain cat cartoon summer snowy", onClick = { navController.navigate("settings_theme_scenes") }))
+            add(MetrolistSettingsEntry(TablerIcons.Wand, "Floating Player Themes", "Appearance • None (Classic), Cartoon, Ocean Wave, Neon Gradient", "floating player widget bubble mini cartoon ocean wave neon gradient classic theme", onClick = { navController.navigate("settings_theme_floating") }))
+            add(MetrolistSettingsEntry(TablerIcons.Photo, "Custom Background Wallpaper", "Appearance • Pick gallery image as app backdrop", "custom wallpaper background photo image gallery", onClick = { navController.navigate("settings_appearance") }))
 
             // Statistics & Wrapped inner settings
             add(MetrolistSettingsEntry(TablerIcons.Star, "Lytrix Wrapped", "Statistics • Animated year-in-review story reel", "wrapped story rewind year review recap share", onClick = { navController.navigate("settings_playtime") }))
             add(MetrolistSettingsEntry(TablerIcons.FileText, "Listening Receipt (Receiptify)", "Statistics • Printable music receipt card", "receiptify receipt share stats", onClick = { navController.navigate("settings_playtime") }))
             add(MetrolistSettingsEntry(TablerIcons.ChartBar, "Overview, Heatmap & Hourly Stats", "Statistics • Total playtime, activity heatmap & hourly chart", "audio video weekly hours analytics playtime heatmap hourly", onClick = { navController.navigate("settings_playtime") }))
 
-            // Preferences & Themes inner settings
-            add(MetrolistSettingsEntry(TablerIcons.Palette, "Now Playing design", "Themes & Player Design • Apple Music, Cinema, M3 Expressive", "now playing style apple music cinema m3 expressive layout", onClick = { navController.navigate("settings_theme") }))
-            add(MetrolistSettingsEntry(TablerIcons.Wand, "Seekbar Style & Metro Train", "Themes & Player Design • Classic, Wavy, Metro Train & Snow Express", "seekbar style metro train snow express wavy slider progress bar", onClick = { navController.navigate("settings_theme") }))
+            // Preferences inner settings
             add(MetrolistSettingsEntry(TablerIcons.DeviceMobile, "Keep screen on", "Preferences • Stay on while on the player screen", "keep screen awake player", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Lock, "Lock screen playing", "Preferences • Show now playing on lock screen", "lock screen player notification", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Wand, "Next song track transition", "Preferences • Animated flower deck transition", "transition animation next song flower deck", onClick = { navController.navigate("settings_preference") }))
@@ -757,7 +794,6 @@ fun SettingsMainScreen(
             add(MetrolistSettingsEntry(TablerIcons.DeviceMobile, "System Screensaver (DreamService)", "Preferences • Use Lytrix AOD as system screensaver", "system screensaver dreamservice daydream aod", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Bell, "Music Alarm Clock", "Preferences • Wake up with your favorite song", "alarm clock wake music", onClick = { navController.navigate("settings_preference") }))
             add(MetrolistSettingsEntry(TablerIcons.Users, "Artist Separators", "Preferences • Configure multi-artist split tokens", "artist separators split feat", onClick = { navController.navigate("settings_preference") }))
-            add(MetrolistSettingsEntry(TablerIcons.Apps, "App Icon Style", "Themes & Floating • Change launcher icon appearance", "app icon launcher logo style winter christmas classic", onClick = { navController.navigate("settings_theme") }))
             add(MetrolistSettingsEntry(TablerIcons.Clock, "Sleep timer", "Player • Stop playback after a set duration", "sleep timer stop auto off minutes", onClick = onOpenSleepTimer))
 
             // Content Language, Country & Filtering
@@ -2940,6 +2976,12 @@ suspend fun generateBackupData(context: Context, includeRoom: Boolean = true): J
         runCatching {
             backupObj.put("seasonal_event_prefs", com.musicplayer.lytrix.ui.theme.SeasonalEventManager.exportToJson(context))
         }
+        runCatching {
+            val widgetPrefs = context.getSharedPreferences("widget_prefs", Context.MODE_PRIVATE)
+            val widgetObj = JSONObject()
+            widgetPrefs.getString("selected_theme", null)?.let { widgetObj.put("selected_theme", it) }
+            if (widgetObj.length() > 0) backupObj.put("widget_prefs", widgetObj)
+        }
 
         val playtimePrefs = context.getSharedPreferences("detailed_playtime", Context.MODE_PRIVATE)
         val playtimeObj = JSONObject()
@@ -3216,8 +3258,8 @@ suspend fun restoreBackupData(context: Context, backupData: JSONObject, restoreR
                             "daily_task_audio_ms","daily_task_video_ms","audio_ms","video_ms","weekly_ms" -> prefs[longPreferencesKey(k)] = v.toLongOrNull() ?: 0L
                             "daily_task_song_download_count","daily_task_podcast_download_count","daily_task_ad_count","repeat_mode" -> prefs[intPreferencesKey(k)] = v.toIntOrNull() ?: 0
                             "playback_speed","crossfade_duration" -> prefs[floatPreferencesKey(k)] = v.toFloatOrNull() ?: 1f
-                            "keep_screen_on","lock_screen_playing","shuffle_mode","use_new_player_design","next_song_transition_animation","player_gestures_enabled" -> prefs[booleanPreferencesKey(k)] = v.toBoolean()
-                            "last_ad_date","task_tracked_date","app_theme_mode","accent_color","language_code","sort_option","player_style" -> prefs[stringPreferencesKey(k)] = v
+                            "keep_screen_on","lock_screen_playing","shuffle_mode","use_new_player_design","next_song_transition_animation","player_gestures_enabled","surface_effect_on_search","surface_effect_on_miniplayer","surface_effect_on_tabs","surface_effect_on_now_playing","interactive_snowfall_enabled","interactive_snowfall_on_ledges" -> prefs[booleanPreferencesKey(k)] = v.toBoolean()
+                            "last_ad_date","task_tracked_date","app_theme_mode","accent_color","language_code","sort_option","player_style","seekbar_style","seasonal_theme" -> prefs[stringPreferencesKey(k)] = v
                         }
                     }
                 }
@@ -3233,6 +3275,18 @@ suspend fun restoreBackupData(context: Context, backupData: JSONObject, restoreR
                 runCatching {
                     com.musicplayer.lytrix.ui.theme.SeasonalEventManager
                         .restoreFromJson(context, backupData.getJSONObject("seasonal_event_prefs"))
+                }
+            }
+            if (backupData.has("widget_prefs")) {
+                runCatching {
+                    val wObj = backupData.getJSONObject("widget_prefs")
+                    val selected = wObj.optString("selected_theme", "")
+                    if (selected.isNotBlank()) {
+                        context.getSharedPreferences("widget_prefs", Context.MODE_PRIVATE)
+                            .edit()
+                            .putString("selected_theme", selected)
+                            .apply()
+                    }
                 }
             }
 
