@@ -16,14 +16,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -272,6 +275,8 @@ fun FrostedIceSkatersOverlay(
     compact: Boolean = false,
     borderOnly: Boolean = false,
     skaterCount: Int = if (compact) 2 else 3,
+    artworkMaskCenterX: Dp = 0.dp,
+    artworkMaskRadius: Dp = 0.dp,
     enabled: Boolean = true,
 ) {
     if (!enabled) return
@@ -290,6 +295,7 @@ fun FrostedIceSkatersOverlay(
     val activeSkaters = skaterCount.coerceIn(0, 3)
     val coatPath = remember { Path() }
     val scarfPath = remember { Path() }
+    val artworkHolePath = remember { Path() }
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
@@ -336,94 +342,115 @@ fun FrostedIceSkatersOverlay(
             cornerRadius = radius,
         )
 
-        // 2. Razor-Thin Branched Ice Cracks (corners & perimeter)
-        val crackGlowColor = if (isLightSurface) Color(0xFF478AC9) else Color(0xFF7DD3FC)
-        val crackAlphaScale = if (borderOnly) 0.52f else 0.85f
-        FrostedIceMath.capsuleCracks.forEach { seg ->
-            if (borderOnly && seg.y1 in 0.16f..0.84f && seg.y2 in 0.16f..0.84f) return@forEach
-            val p1 = Offset(seg.x1 * w, seg.y1 * h)
-            val p2 = Offset(seg.x2 * w, seg.y2 * h)
-            drawLine(
-                color = crackGlowColor.copy(alpha = (seg.alpha * 0.22f * crackAlphaScale).coerceIn(0f, 1f)),
-                start = p1,
-                end = p2,
-                strokeWidth = (seg.strokeWeight * 1.9f).dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                color = Color.White.copy(alpha = (seg.alpha * 0.65f * crackAlphaScale).coerceIn(0f, 1f)),
-                start = p1,
-                end = p2,
-                strokeWidth = seg.strokeWeight.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-        }
-
-        // 3. Delicate Floating Snow Specks
-        val speckBaseColor = if (isLightSurface) Color(0xFF3B82F6) else Color.White
-        FrostedIceMath.snowSpecks.forEach { speck ->
-            val sx = ((speck[0] + loopProgress * 0.12f) % 1f) * w
-            val sy = ((speck[1] + sin((loopProgress + speck[3]) * 2f * PI.toFloat()) * 0.04f + 1f) % 1f) * h
-            if (borderOnly && sy in (h * 0.18f)..(h * 0.82f)) return@forEach
-            drawCircle(
-                color = speckBaseColor.copy(alpha = if (isLightSurface) 0.25f else 0.42f),
-                radius = (speck[2] * 1.0f).dp.toPx(),
-                center = Offset(sx, sy),
-            )
-        }
-
-        // 4. Double Blade Skate Trails + 3/4-Angle Miniature Skaters
-        if (!borderOnly && activeSkaters > 0) {
-            val trailMainColor = if (isLightSurface) Color(0xFF1E40AF) else Color(0xFFE0F7FF)
-            val trailSteps = if (compact) 20 else 28
-            val baseHeightPx = if (compact) 11.dp.toPx() else 13.5.dp.toPx()
-            val bladeGapPx = 1.6.dp.toPx()
-
-            for (i in 0 until activeSkaters) {
-                val trail = FrostedIceMath.sampleTrail(
-                    skaterIndex = i,
-                    progress = loopProgress,
-                    region = FrostedIceMath.SkaterRegion.FULL_SURFACE,
-                    steps = trailSteps,
-                    spanFraction = 0.17f,
+        // Helper block for cracks, specks, and skaters (clipped around circular artwork hole if requested)
+        val drawIceDetails: DrawScope.() -> Unit = {
+            // 2. Razor-Thin Branched Ice Cracks (both left & right corners & perimeter!)
+            val crackGlowColor = if (isLightSurface) Color(0xFF478AC9) else Color(0xFF7DD3FC)
+            val crackAlphaScale = if (borderOnly) 0.52f else 0.85f
+            FrostedIceMath.capsuleCracks.forEach { seg ->
+                if (borderOnly && seg.y1 in 0.16f..0.84f && seg.y2 in 0.16f..0.84f) return@forEach
+                val p1 = Offset(seg.x1 * w, seg.y1 * h)
+                val p2 = Offset(seg.x2 * w, seg.y2 * h)
+                drawLine(
+                    color = crackGlowColor.copy(alpha = (seg.alpha * 0.22f * crackAlphaScale).coerceIn(0f, 1f)),
+                    start = p1,
+                    end = p2,
+                    strokeWidth = (seg.strokeWeight * 1.9f).dp.toPx(),
+                    cap = StrokeCap.Round,
                 )
-                for (k in 1 until trail.size) {
-                    val prev = trail[k - 1]
-                    val curr = trail[k]
-                    val pStart = Offset(prev.x * w, prev.y * h)
-                    val pEnd = Offset(curr.x * w, curr.y * h)
-                    val segAlpha = prev.alpha * (if (isLightSurface) 0.34f else 0.46f)
-                    // Primary ice scratch line
-                    drawLine(
-                        color = trailMainColor.copy(alpha = segAlpha),
-                        start = pStart,
-                        end = pEnd,
-                        strokeWidth = 0.65.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                    // Fine parallel second skate-blade groove
-                    drawLine(
-                        color = Color.White.copy(alpha = segAlpha * 0.65f),
-                        start = pStart + Offset(0f, bladeGapPx),
-                        end = pEnd + Offset(0f, bladeGapPx),
-                        strokeWidth = 0.42.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
-
-                val pose = FrostedIceMath.evaluateSkaterPose(
-                    skaterIndex = i,
-                    progress = loopProgress,
-                    region = FrostedIceMath.SkaterRegion.FULL_SURFACE,
-                )
-                drawThreeQuarterSkater(
-                    feetCenter = Offset(pose.x * w, pose.y * h),
-                    pose = pose,
-                    heightPx = baseHeightPx * pose.scale,
-                    coatPath = coatPath,
-                    scarfPath = scarfPath,
+                drawLine(
+                    color = Color.White.copy(alpha = (seg.alpha * 0.65f * crackAlphaScale).coerceIn(0f, 1f)),
+                    start = p1,
+                    end = p2,
+                    strokeWidth = seg.strokeWeight.dp.toPx(),
+                    cap = StrokeCap.Round,
                 )
             }
+
+            // 3. Delicate Floating Snow Specks
+            val speckBaseColor = if (isLightSurface) Color(0xFF3B82F6) else Color.White
+            FrostedIceMath.snowSpecks.forEach { speck ->
+                val sx = ((speck[0] + loopProgress * 0.12f) % 1f) * w
+                val sy = ((speck[1] + sin((loopProgress + speck[3]) * 2f * PI.toFloat()) * 0.04f + 1f) % 1f) * h
+                if (borderOnly && sy in (h * 0.18f)..(h * 0.82f)) return@forEach
+                drawCircle(
+                    color = speckBaseColor.copy(alpha = if (isLightSurface) 0.25f else 0.42f),
+                    radius = (speck[2] * 1.0f).dp.toPx(),
+                    center = Offset(sx, sy),
+                )
+            }
+
+            // 4. Double Blade Skate Trails + 3/4-Angle Miniature Skaters
+            if (!borderOnly && activeSkaters > 0) {
+                val trailMainColor = if (isLightSurface) Color(0xFF1E40AF) else Color(0xFFE0F7FF)
+                val trailSteps = if (compact) 20 else 28
+                val baseHeightPx = if (compact) 11.dp.toPx() else 13.5.dp.toPx()
+                val bladeGapPx = 1.6.dp.toPx()
+
+                for (i in 0 until activeSkaters) {
+                    val trail = FrostedIceMath.sampleTrail(
+                        skaterIndex = i,
+                        progress = loopProgress,
+                        region = FrostedIceMath.SkaterRegion.FULL_SURFACE,
+                        steps = trailSteps,
+                        spanFraction = 0.17f,
+                    )
+                    for (k in 1 until trail.size) {
+                        val prev = trail[k - 1]
+                        val curr = trail[k]
+                        val pStart = Offset(prev.x * w, prev.y * h)
+                        val pEnd = Offset(curr.x * w, curr.y * h)
+                        val segAlpha = prev.alpha * (if (isLightSurface) 0.34f else 0.46f)
+                        drawLine(
+                            color = trailMainColor.copy(alpha = segAlpha),
+                            start = pStart,
+                            end = pEnd,
+                            strokeWidth = 0.65.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = Color.White.copy(alpha = segAlpha * 0.65f),
+                            start = pStart + Offset(0f, bladeGapPx),
+                            end = pEnd + Offset(0f, bladeGapPx),
+                            strokeWidth = 0.42.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+
+                    val pose = FrostedIceMath.evaluateSkaterPose(
+                        skaterIndex = i,
+                        progress = loopProgress,
+                        region = FrostedIceMath.SkaterRegion.FULL_SURFACE,
+                    )
+                    drawThreeQuarterSkater(
+                        feetCenter = Offset(pose.x * w, pose.y * h),
+                        pose = pose,
+                        heightPx = baseHeightPx * pose.scale,
+                        coatPath = coatPath,
+                        scarfPath = scarfPath,
+                    )
+                }
+            }
+        }
+
+        val holeRadiusPx = artworkMaskRadius.toPx()
+        if (holeRadiusPx > 1f) {
+            val holeCenterXPx = artworkMaskCenterX.toPx()
+            val holeCenterYPx = h * 0.5f
+            artworkHolePath.reset()
+            artworkHolePath.addOval(
+                Rect(
+                    left = holeCenterXPx - holeRadiusPx,
+                    top = holeCenterYPx - holeRadiusPx,
+                    right = holeCenterXPx + holeRadiusPx,
+                    bottom = holeCenterYPx + holeRadiusPx,
+                )
+            )
+            clipPath(path = artworkHolePath, clipOp = ClipOp.Difference) {
+                drawIceDetails()
+            }
+        } else {
+            drawIceDetails()
         }
 
         // 5. Crisp Frosted Glass Perimeter Rim

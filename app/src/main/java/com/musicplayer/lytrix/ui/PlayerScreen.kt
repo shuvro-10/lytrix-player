@@ -3,6 +3,7 @@ package com.musicplayer.lytrix.ui
 
 import com.musicplayer.lytrix.ui.screens.rewards.PremiumStoreScreen
 import com.musicplayer.lytrix.ui.screens.trash.PremiumTrashConfirmDialog
+import com.musicplayer.lytrix.ui.component.holidaySnowLedge
 
 import com.musicplayer.lytrix.data.preferences.DataStoreManager
 import com.musicplayer.lytrix.data.preferences.dataStore
@@ -143,26 +144,28 @@ fun isPremiumVideoThemeActive(themeName: String): Boolean {
 fun PremiumVideoBackground(theme: String, isDiscoverTab: Boolean, modifier: Modifier = Modifier) {
     if (!isPremiumVideoThemeActive(theme) || isDiscoverTab) return
     val context = androidx.compose.ui.platform.LocalContext.current
-    val videoResourceId = when (theme) {
-        "Cyber City" -> com.musicplayer.lytrix.R.raw.video_cyber_city
-        "Campside Rain" -> com.musicplayer.lytrix.R.raw.video_campside_rain
-        "Cat Rain" -> com.musicplayer.lytrix.R.raw.video_cat_rain
-        "Cartoon Walk" -> com.musicplayer.lytrix.R.raw.video_cartoon_walk
-        "Summer Home" -> com.musicplayer.lytrix.R.raw.video_summer_home
-        "Summer Village" -> com.musicplayer.lytrix.R.raw.video_summer_village
-        "Snowy Home" -> com.musicplayer.lytrix.R.raw.video_snowy_home
-        else -> null
+    val downloadStates by com.musicplayer.lytrix.ui.theme.VideoThemeAssetManager.downloadStates.collectAsState()
+
+    LaunchedEffect(theme) {
+        com.musicplayer.lytrix.ui.theme.VideoThemeAssetManager.ensureInitialized(context)
+        if (!com.musicplayer.lytrix.ui.theme.VideoThemeAssetManager.isDownloaded(context, theme)) {
+            com.musicplayer.lytrix.ui.theme.VideoThemeAssetManager.downloadTheme(context, theme)
+        }
     }
 
-    if (videoResourceId != null) {
+    val localVideoFile = remember(theme, downloadStates[theme]) {
+        com.musicplayer.lytrix.ui.theme.VideoThemeAssetManager.getLocalVideoFile(context, theme)
+    }
+
+    if (localVideoFile != null) {
         val exoPlayer = remember {
             androidx.media3.exoplayer.ExoPlayer.Builder(context).build().apply {
                 repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
                 volume = 0f
             }
         }
-        LaunchedEffect(videoResourceId) {
-            val uri = androidx.media3.datasource.RawResourceDataSource.buildRawResourceUri(videoResourceId)
+        LaunchedEffect(localVideoFile.absolutePath) {
+            val uri = android.net.Uri.fromFile(localVideoFile)
             exoPlayer.setMediaItem(androidx.media3.common.MediaItem.fromUri(uri))
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
@@ -313,16 +316,37 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
     var isSearchExpanded by remember { mutableStateOf(false) }
     var showWrappedStoryDialog by remember { mutableStateOf(false) }
 
-    val tabs = listOf("Discover", "Videos", getString("songs"), getString("playlists"), getString("folders"), getString("artists"), getString("albums"))
-    val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = 2, pageCount = { tabs.size })
+    val tabs = listOf(getString("songs"), "Online", "Videos", getString("playlists"), getString("folders"), getString("artists"), getString("albums"))
+    val initialStartPage = remember {
+        if (com.musicplayer.lytrix.db.ThemePreferencesManager.getCachedDefaultStartTab(context) == com.musicplayer.lytrix.ui.theme.DefaultStartTab.ONLINE) 1 else 0
+    }
+    val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = initialStartPage, pageCount = { tabs.size })
+
+    val appPrefs = remember { context.getSharedPreferences("app_preferences", android.content.Context.MODE_PRIVATE) }
+    var isOnlineHintDismissed by remember {
+        mutableStateOf(
+            initialStartPage == 1 || appPrefs.getBoolean("online_tab_hint_dismissed", false)
+        )
+    }
+    val dismissOnlineHint: () -> Unit = {
+        if (!isOnlineHintDismissed) {
+            isOnlineHintDismissed = true
+            appPrefs.edit().putBoolean("online_tab_hint_dismissed", true).apply()
+        }
+    }
+    LaunchedEffect(pagerState.currentPage) {
+        if (pagerState.currentPage == 1) {
+            dismissOnlineHint()
+        }
+    }
 
     val pendingRecognitionLaunch by viewModel.pendingRecognitionLaunch.collectAsState()
     LaunchedEffect(pendingRecognitionLaunch) {
         if (pendingRecognitionLaunch) {
             isNowPlayingExpanded = false
             isSearchExpanded = false
-            if (pagerState.currentPage != 0) {
-                pagerState.scrollToPage(0)
+            if (pagerState.currentPage != 1) {
+                pagerState.scrollToPage(1)
             }
         }
     }
@@ -333,8 +357,8 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
             "SEARCH" -> {
                 isNowPlayingExpanded = false
                 isSearchExpanded = false
-                if (pagerState.currentPage != 0) {
-                    pagerState.scrollToPage(0)
+                if (pagerState.currentPage != 1) {
+                    pagerState.scrollToPage(1)
                 }
             }
             "LIBRARY" -> {
@@ -380,8 +404,8 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
     var lastBackPressTime by remember { mutableLongStateOf(0L) }
     val activity = context as? android.app.Activity
     BackHandler(enabled = !isNowPlayingExpanded && !isSearchExpanded) {
-        if (pagerState.currentPage != 2) {
-            scope.launch { pagerState.animateScrollToPage(2) }
+        if (pagerState.currentPage != 0) {
+            scope.launch { pagerState.animateScrollToPage(0) }
         } else {
             val currentTime = System.currentTimeMillis()
             if (currentTime - lastBackPressTime < 2000) {
@@ -446,7 +470,7 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
     val accentColor = com.musicplayer.lytrix.ui.theme.LocalAccentColor.current
 
     Box(modifier = modifier.fillMaxSize()) {
-        val isDiscoverTab = pagerState.currentPage == 0
+        val isDiscoverTab = pagerState.currentPage == 1
         PremiumVideoBackground(theme = currentPremiumTheme, isDiscoverTab = isDiscoverTab)
 
         if (bgUri.isNotBlank()) {
@@ -480,7 +504,7 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                 Column(modifier = Modifier.fillMaxSize()) {
 
                     AnimatedVisibility(
-                        visible = pagerState.currentPage > 0,
+                        visible = !isDiscoverTab,
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
@@ -550,7 +574,7 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                                 modifier = Modifier.size(22.dp)
                                             )
                                         }
-                                        if (pagerState.currentPage != 1) {
+                                        if (pagerState.currentPage != 2) {
                                             IconButton(
                                                 onClick = {
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -585,6 +609,11 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp, vertical = 8.dp)
+                                            .holidaySnowLedge(
+                                                id = "offline_search_bar",
+                                                cornerRadius = 24.dp,
+                                                open = isSearchExpanded && !isDiscoverTab,
+                                            )
                                             .clip(RoundedCornerShape(24.dp))
                                             .background(
                                                 if (isVideoThemeActive) Color.Black.copy(alpha = 0.40f)
@@ -603,7 +632,7 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                             onValueChange = { viewModel.setSearchQuery(it) },
                                             placeholder = {
                                                 Text(
-                                                    if (pagerState.currentPage == 1) "Search local videos..." else "Search local songs...",
+                                                    if (pagerState.currentPage == 2) "Search local videos..." else "Search local songs...",
                                                     color = if (isVideoThemeActive) Color.White.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     fontSize = 14.sp
                                                 )
@@ -658,9 +687,9 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                             }
 
                             val tabItems = listOf(
-                                Triple("Discover", com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Home, com.musicplayer.lytrix.ui.icons.LytrixIcons.Filled.Home),
-                                Triple("Videos", com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.SmartDisplay, com.musicplayer.lytrix.ui.icons.LytrixIcons.Filled.SmartDisplay),
                                 Triple(getString("songs"), com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.MusicNote, com.musicplayer.lytrix.ui.icons.LytrixIcons.Filled.MusicNote),
+                                Triple("Online", Icons.Outlined.Explore, Icons.Filled.Explore),
+                                Triple("Videos", com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.SmartDisplay, com.musicplayer.lytrix.ui.icons.LytrixIcons.Filled.SmartDisplay),
                                 Triple(getString("playlists"), com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.LibraryMusic, com.musicplayer.lytrix.ui.icons.LytrixIcons.Filled.LibraryMusic),
                                 Triple(getString("folders"), Icons.Outlined.Folder, Icons.Filled.Folder),
                                 Triple(getString("artists"), com.musicplayer.lytrix.ui.icons.LytrixIcons.Outlined.Person, com.musicplayer.lytrix.ui.icons.LytrixIcons.Filled.Person),
@@ -682,6 +711,7 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                             ) {
                                 itemsIndexed(tabItems) { index, tabTriple ->
                                     val isSelected = pagerState.currentPage == index
+                                    val isOnlineTab = index == 1
                                     val title = tabTriple.first
                                     val outlinedIcon = tabTriple.second
                                     val filledIcon = tabTriple.third
@@ -708,27 +738,28 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                         animationSpec = tween(durationMillis = 250),
                                         label = "tab_content"
                                     )
-                                    val animatedBorderColor by animateColorAsState(
-                                        targetValue = if (isSelected) {
-                                            Color.Transparent
-                                        } else {
-                                            if (isVideoThemeActiveForTabs) Color.White.copy(alpha = 0.15f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                                        },
-                                        animationSpec = tween(durationMillis = 250),
-                                        label = "tab_border"
-                                    )
-
                                     val isWinterFrostTabs = com.musicplayer.lytrix.ui.component.rememberIsWinterFrostActiveFor(
                                         com.musicplayer.lytrix.ui.component.FrostedIceMath.FrostTarget.TABS_NAV
                                     )
                                     val tabIsLight = !isVideoThemeActiveForTabs && (MaterialTheme.colorScheme.background.red + MaterialTheme.colorScheme.background.green + MaterialTheme.colorScheme.background.blue) > 1.5f
                                     Box(
                                         modifier = Modifier
+                                            .then(
+                                                if (isSelected) {
+                                                    Modifier.holidaySnowLedge(
+                                                        id = "local_tab_$index",
+                                                        cornerRadius = 50.dp,
+                                                        open = !isDiscoverTab,
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                             .clip(RoundedCornerShape(50))
                                             .background(animatedBgColor)
-                                            .border(1.dp, animatedBorderColor, RoundedCornerShape(50))
                                             .clickable {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (isOnlineTab) dismissOnlineHint()
                                                 scope.launch { pagerState.animateScrollToPage(index) }
                                             },
                                         contentAlignment = Alignment.Center
@@ -765,6 +796,78 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                     }
                                 }
                             }
+
+                            AnimatedVisibility(
+                                visible = !isOnlineHintDismissed && pagerState.currentPage == 0 && !isSearchExpanded,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut(),
+                            ) {
+                                val hintBg = if (isVideoThemeActiveForTabs) {
+                                    Color.Black.copy(alpha = 0.42f)
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                                }
+                                val hintFg = if (isVideoThemeActiveForTabs) {
+                                    Color.White
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(hintBg)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            dismissOnlineHint()
+                                            scope.launch { pagerState.animateScrollToPage(1) }
+                                        }
+                                        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Explore,
+                                        contentDescription = null,
+                                        tint = if (isVideoThemeActiveForTabs) activeTabColor else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Stream YouTube, Spotify & Radio",
+                                            fontFamily = themeFont,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = hintFg,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "Tap Online tab anytime to switch to streaming",
+                                            fontFamily = themeFont,
+                                            fontSize = 11.sp,
+                                            color = hintFg.copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            dismissOnlineHint()
+                                        },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = TablerIcons.X,
+                                            contentDescription = "Dismiss hint",
+                                            tint = hintFg.copy(alpha = 0.75f),
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -778,30 +881,10 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                         androidx.compose.foundation.pager.HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.fillMaxSize(),
-                            userScrollEnabled = pagerState.currentPage > 0
+                            userScrollEnabled = !isDiscoverTab
                         ) { page ->
                             when (page) {
-                                0 -> {
-                                    // 🔥 ONLINE HUB (DISCOVER) - Completely Unlocked
-                                    Box(modifier = Modifier.fillMaxSize()) {
-                                        OnlineMusicScreen(
-                                            viewModel = viewModel,
-                                            onClose = { scope.launch { pagerState.animateScrollToPage(2) } },
-                                            onNavigateToArtist = onNavigateToArtist,
-                                            onNavigateToListenTogether = onNavigateToListenTogether,
-                                            onNavigateToFriends = onNavigateToFriends,
-                                            onNavigateToProfile = onNavigateToProfile,
-                                            onNavigateToOnlineSettings = onNavigateToOnlineSettings,
-                                            onNavigateToWinterEvent = onNavigateToWinterEvent,
-                                        )
-                                    }
-                                }
-                                1 -> VideosScreen(
-                                    onNavigateToSettings = onNavigateToSettings, searchQuery = searchQuery, playerViewModel = viewModel, sortOption = sortOption,
-                                    onPlayVideo = { video -> if (isPlaying) { viewModel.playPause() }; onPlayVideo(video) },
-                                    currentTheme = currentPremiumTheme, themeFont = themeFont
-                                )
-                                2 -> SongsTabContent(
+                                0 -> SongsTabContent(
                                     filteredSongs = filteredSongs, currentSong = currentSong, isPlaying = isPlaying, accentColor = accentColor, isLoading = isLoading,
                                     onSongClick = { viewModel.playSong(it) },
                                     onPlayAll = { viewModel.playSongsInOrder(filteredSongs) },
@@ -811,6 +894,10 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                     onDeleteClick = { ids -> viewModel.deleteSongs(ids) },
                                     onTrashedBySystem = { ids -> viewModel.onSongsTrashedBySystem(ids) },
                                     onAddToPlaylistClick = { ids -> selectedSongIdsForPlaylist = ids; isPlaylistSheetOpen = true },
+                                    onExploreOnline = {
+                                        dismissOnlineHint()
+                                        scope.launch { pagerState.animateScrollToPage(1) }
+                                    },
                                     onRefresh = { onComplete ->
                                         viewModel.refreshLocalSongs(context) {
                                             onComplete()
@@ -825,6 +912,26 @@ fun PlayerScreen(onNavigateToOnlineSettings: () -> Unit = {},
                                             },
                                         )
                                     }
+                                )
+                                1 -> {
+                                    // 🔥 ONLINE HUB (DISCOVER) - Completely Unlocked
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        OnlineMusicScreen(
+                                            viewModel = viewModel,
+                                            onClose = { scope.launch { pagerState.animateScrollToPage(0) } },
+                                            onNavigateToArtist = onNavigateToArtist,
+                                            onNavigateToListenTogether = onNavigateToListenTogether,
+                                            onNavigateToFriends = onNavigateToFriends,
+                                            onNavigateToProfile = onNavigateToProfile,
+                                            onNavigateToOnlineSettings = onNavigateToOnlineSettings,
+                                            onNavigateToWinterEvent = onNavigateToWinterEvent,
+                                        )
+                                    }
+                                }
+                                2 -> VideosScreen(
+                                    onNavigateToSettings = onNavigateToSettings, searchQuery = searchQuery, playerViewModel = viewModel, sortOption = sortOption,
+                                    onPlayVideo = { video -> if (isPlaying) { viewModel.playPause() }; onPlayVideo(video) },
+                                    currentTheme = currentPremiumTheme, themeFont = themeFont
                                 )
                                 3 -> {
                                     val songIdSet = remember(songsList) { songsList.map { it.id }.toHashSet() }
@@ -2147,14 +2254,8 @@ fun MiniPlayerCard(
                             )
                         )
                     } else {
-                        Modifier.background(MaterialTheme.colorScheme.surfaceContainer)
+                        Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     }
-                )
-                .border(
-                    width = 1.dp,
-                    color = if (isVideoThemeActive) themeColors[0].copy(alpha = 0.25f)
-                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                    shape = cardShape
                 )
                 .clickable(onClick = onExpand)
                 .pointerInput(Unit) {
@@ -2234,12 +2335,7 @@ fun MiniPlayerCard(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .border(
-                            1.dp,
-                            if (isVideoThemeActive) Color.White.copy(alpha = 0.15f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                            RoundedCornerShape(12.dp)
-                        )
-                        .background(if (isVideoThemeActive) Color.DarkGray else MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .background(if (isVideoThemeActive) Color.DarkGray else MaterialTheme.colorScheme.surfaceContainerHighest)
                 )
 
                 Spacer(modifier = Modifier.width(12.dp))

@@ -1,5 +1,7 @@
 package com.musicplayer.lytrix.ui
 
+import com.musicplayer.lytrix.ui.component.holidaySnowLedge
+
 import com.musicplayer.lytrix.ui.screens.album.MetroAlbumScreen
 import com.musicplayer.lytrix.ui.screens.album.MetroPlaylistScreen
 import com.musicplayer.lytrix.ui.screens.album.MetroSaavnCollectionScreen
@@ -1303,6 +1305,9 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                     else -> Unit
                 }
             }
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.musicplayer.lytrix.ui.component.LocalSnowLedgeVisible provides !hideBars,
+            ) {
             when (currentBottomTab) {
                 "HOME" -> {
                     DiscoverHomeTab(
@@ -1509,6 +1514,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         onNavigateToArtist = onNavigateToArtist,
                     )
                 }
+            }
             }
         }
     }
@@ -1820,6 +1826,15 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                 modifier = Modifier
                     .fillMaxWidth(0.88f)
                     .height(64.dp)
+                    .holidaySnowLedge(
+                        id = "online_bottom_nav",
+                        cornerRadius = 32.dp,
+                        open = !hideBars && !isLandscape,
+                    )
+            ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
                     .shadow(elevation = 16.dp, shape = RoundedCornerShape(32.dp), spotColor = Color.Black)
                     .clip(RoundedCornerShape(32.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainer)
@@ -1898,6 +1913,7 @@ fun OnlineMusicScreen(viewModel: PlayerViewModel, onClose: () -> Unit = {}, onNa
                         }
                     }
                 }
+            }
             }
             }
         }

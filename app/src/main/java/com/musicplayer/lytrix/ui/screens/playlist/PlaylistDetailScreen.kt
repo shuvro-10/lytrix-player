@@ -1,5 +1,7 @@
 package com.musicplayer.lytrix.ui.screens.playlist
 
+import com.musicplayer.lytrix.ui.component.holidaySnowLedge
+
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -713,6 +715,11 @@ fun PlaylistDetailScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 12.dp)
+                                    .holidaySnowLedge(
+                                        id = "playlist_detail_search_bar",
+                                        cornerRadius = 24.dp,
+                                        open = isSearchOpen,
+                                    )
                                     .clip(RoundedCornerShape(24.dp))
                                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             ) {
@@ -1757,6 +1764,11 @@ fun MultiSelectSongsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .holidaySnowLedge(
+                        id = "playlist_manage_search_bar",
+                        cornerRadius = 24.dp,
+                        open = true,
+                    )
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
@@ -1869,7 +1881,7 @@ fun MultiSelectSongsSheet(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = song.title,
-                                maxLines = 1,
+                                maxLines = if (com.musicplayer.lytrix.ui.theme.LocalAppearanceSettings.current.multilineSongTitles) 2 else 1,
                                 overflow = TextOverflow.Ellipsis,
                                 color = if (isSelected) checkBg else MaterialTheme.colorScheme.onSurface,
                                 fontFamily = themeFont,

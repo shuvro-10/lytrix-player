@@ -5,6 +5,7 @@ package com.musicplayer.lytrix.ui.screens.album
 import com.musicplayer.lytrix.ui.globalActiveYtCover
 import com.musicplayer.lytrix.ui.PlayerViewModel
 import com.musicplayer.lytrix.ui.SongListItem
+import com.musicplayer.lytrix.ui.component.holidaySnowLedge
 
 import android.content.Context
 import android.content.Intent
@@ -1608,7 +1609,12 @@ private fun MetroInlineSearchRow(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .height(48.dp)
+                    .holidaySnowLedge(
+                        id = "album_search_bar",
+                        cornerRadius = 24.dp,
+                        open = true,
+                    ),
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {

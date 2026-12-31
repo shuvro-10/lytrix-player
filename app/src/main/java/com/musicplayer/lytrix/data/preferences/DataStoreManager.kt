@@ -62,6 +62,8 @@ class DataStoreManager(private val context: Context) {
         val SURFACE_EFFECT_ON_MINIPLAYER = booleanPreferencesKey("surface_effect_on_miniplayer")
         val SURFACE_EFFECT_ON_TABS = booleanPreferencesKey("surface_effect_on_tabs")
         val SURFACE_EFFECT_ON_NOW_PLAYING = booleanPreferencesKey("surface_effect_on_now_playing")
+        val INTERACTIVE_SNOWFALL_ENABLED = booleanPreferencesKey("interactive_snowfall_enabled")
+        val INTERACTIVE_SNOWFALL_ON_LEDGES = booleanPreferencesKey("interactive_snowfall_on_ledges")
         val USE_NEW_PLAYER_DESIGN = booleanPreferencesKey("use_new_player_design")
         val NEXT_SONG_TRANSITION_ANIMATION = booleanPreferencesKey("next_song_transition_animation")
         val PLAYER_GESTURES_ENABLED = booleanPreferencesKey("player_gestures_enabled")
@@ -108,6 +110,12 @@ class DataStoreManager(private val context: Context) {
     }
     val surfaceEffectOnNowPlayingFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[SURFACE_EFFECT_ON_NOW_PLAYING] ?: false
+    }
+    val interactiveSnowfallEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[INTERACTIVE_SNOWFALL_ENABLED] ?: false
+    }
+    val interactiveSnowfallOnLedgesFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[INTERACTIVE_SNOWFALL_ON_LEDGES] ?: true
     }
 
     // Rewards Progress Flow
@@ -181,6 +189,14 @@ class DataStoreManager(private val context: Context) {
 
     suspend fun setSurfaceEffectOnNowPlaying(enabled: Boolean) {
         context.dataStore.edit { prefs -> prefs[SURFACE_EFFECT_ON_NOW_PLAYING] = enabled }
+    }
+
+    suspend fun setInteractiveSnowfallEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[INTERACTIVE_SNOWFALL_ENABLED] = enabled }
+    }
+
+    suspend fun setInteractiveSnowfallOnLedges(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[INTERACTIVE_SNOWFALL_ON_LEDGES] = enabled }
     }
 
     suspend fun resetDailyTasks(currentDate: String) {

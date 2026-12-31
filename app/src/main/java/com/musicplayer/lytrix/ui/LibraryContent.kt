@@ -89,6 +89,7 @@ fun SongsTabContent(
     onDeleteClick: (Set<Long>) -> Unit = {},
     onTrashedBySystem: (Set<Long>) -> Unit = onDeleteClick,
     onAddToPlaylistClick: (Set<Long>) -> Unit = {},
+    onExploreOnline: (() -> Unit)? = null,
     currentTheme: String = "Solid Default",
     themeFont: androidx.compose.ui.text.font.FontFamily = androidx.compose.ui.text.font.FontFamily.Default,
     onRefresh: ((onComplete: () -> Unit) -> Unit) = { it() },
@@ -150,7 +151,7 @@ fun SongsTabContent(
                 Column(modifier = Modifier.fillMaxSize()) {
                     headerContent?.invoke()
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        EmptyStateView()
+                        EmptyStateView(onExploreOnline = onExploreOnline)
                     }
                 }
             } else {
@@ -423,28 +424,93 @@ internal fun formatSongDuration(durationMs: Long): String {
     }
 }
 @Composable
-fun EmptyStateView() {
+fun EmptyStateView(
+    onExploreOnline: (() -> Unit)? = null,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
+            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 148.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
             imageVector = Icons.Outlined.MusicNote,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.15f),
-            modifier = Modifier.size(72.dp)
+            tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.18f),
+            modifier = Modifier.size(64.dp)
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Text(
             "No Tracks Found",
-            fontWeight = FontWeight.Light,
+            fontWeight = FontWeight.Medium,
             fontSize = 18.sp,
             color = MaterialTheme.colorScheme.onBackground
         )
+        if (onExploreOnline != null) {
+            Spacer(modifier = Modifier.height(22.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 0.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.tertiaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Explore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Stream Online Music",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Play songs from YouTube, Spotify, JioSaavn & Radio without downloading files.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(
+                        onClick = onExploreOnline,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Explore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Explore Online",
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -620,7 +686,7 @@ fun SongCardItem(
                 fontSize = 15.sp,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                 color = animatedText,
-                maxLines = 1,
+                maxLines = if (com.musicplayer.lytrix.ui.theme.LocalAppearanceSettings.current.multilineSongTitles) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(3.dp))
@@ -865,7 +931,7 @@ fun SongGridCardItem(
             fontSize = 14.sp,
             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
             color = animatedText,
-            maxLines = 1,
+            maxLines = if (com.musicplayer.lytrix.ui.theme.LocalAppearanceSettings.current.multilineSongTitles) 2 else 1,
             overflow = TextOverflow.Ellipsis
         )
         Spacer(modifier = Modifier.height(2.dp))

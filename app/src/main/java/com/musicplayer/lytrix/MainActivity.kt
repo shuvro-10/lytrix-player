@@ -812,10 +812,14 @@ class MainActivity : ComponentActivity() {
                 }
 
                 var showEventSplashPopup by remember { mutableStateOf(false) }
+                var showNewYear2027Popup by remember { mutableStateOf(false) }
                 LaunchedEffect(showOnboarding) {
                     if (!showOnboarding) {
-                        kotlinx.coroutines.delay(900)
-                        if (com.musicplayer.lytrix.ui.theme.SeasonalEventManager.shouldShowAppOpenPopupOncePerSession(applicationContext)) {
+                        kotlinx.coroutines.delay(700)
+                        if (com.musicplayer.lytrix.ui.component.NewYear2027PopupPolicy.shouldShow(applicationContext)) {
+                            com.musicplayer.lytrix.ui.component.NewYear2027PopupPolicy.markShown(applicationContext)
+                            showNewYear2027Popup = true
+                        } else if (com.musicplayer.lytrix.ui.theme.SeasonalEventManager.shouldShowAppOpenPopupOncePerSession(applicationContext)) {
                             com.musicplayer.lytrix.ui.theme.SeasonalEventManager.markAppOpenPopupShown(applicationContext)
                             showEventSplashPopup = true
                         }
@@ -1239,7 +1243,33 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Box(modifier = Modifier.fillMaxSize()) {
+                val snowDataStore = remember(context) { com.musicplayer.lytrix.data.preferences.DataStoreManager(context) }
+                val interactiveSnowEnabled by snowDataStore.interactiveSnowfallEnabledFlow.collectAsState(initial = false)
+                val interactiveSnowOnLedges by snowDataStore.interactiveSnowfallOnLedgesFlow.collectAsState(initial = true)
+                val seasonalSnowEventState by com.musicplayer.lytrix.ui.theme.SeasonalEventManager.state.collectAsState()
+                LaunchedEffect(context) {
+                    com.musicplayer.lytrix.ui.theme.SeasonalEventManager.ensureLoaded(context)
+                }
+                val isInteractiveSnowUsable = seasonalSnowEventState.isItemUsable(
+                    com.musicplayer.lytrix.ui.theme.WinterFrostEventRules.ITEM_INTERACTIVE_SNOWFALL
+                )
+                val isSnowRouteAllowed = currentRoute?.contains("settings") != true &&
+                    currentRoute != "login" &&
+                    currentRoute != "winter_frost_event" &&
+                    currentRoute?.startsWith("listen_together") != true
+                val showSnowfallNow = !isInPipMode &&
+                    !showOnboarding &&
+                    !isNowPlayingExpanded &&
+                    videoToPlay == null &&
+                    !isPowerSavingMode &&
+                    isSnowRouteAllowed
+
+                com.musicplayer.lytrix.ui.component.HolidaySnowfallHost(
+                    enabled = interactiveSnowEnabled && isInteractiveSnowUsable,
+                    showOnCurrentPage = showSnowfallNow,
+                    snowOnLedges = interactiveSnowOnLedges,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                     if (isInPipMode && videoToPlay == null) {
                         val pipVideoPlayer = playerViewModel.getVideoPlayer()
                         val pipResizeMode by playerViewModel.videoResizeMode.collectAsState()
@@ -1381,67 +1411,35 @@ class MainActivity : ComponentActivity() {
 
                                         val isOnline = song.filePath in listOf("ONLINE", "ONLINE_LYTRIX", "OFFLINE", "ONLINE_PODCAST", "OFFLINE_PODCAST", "ONLINE_AUDIOBOOK", "OFFLINE_AUDIOBOOK", "ONLINE_RADIO") || song.mediaType == "RADIO"
 
-
-
-                                        if (isOnline) {
-
-                                            com.musicplayer.lytrix.ui.OnlineMiniPlayer(
-
-                                                song = song,
-
-                                                isPlaying = isPlaying,
-
-                                                isBuffering = isBuffering,
-
-                                                currentPosition = currentPosition,
-
-                                                duration = duration,
-
-                                                accentColor = accentColor,
-
-                                                onPlayPause = { playerViewModel.playPause() },
-
-                                                onSkipNext = { playerViewModel.skipNext() },
-
-                                                onSkipPrevious = { playerViewModel.skipPrevious() },
-
-                                                onExpand = { isNowPlayingExpanded = true },
-
-                                                onDismiss = { playerViewModel.dismissPlayer() }
-
-                                            )
-
-                                        } else {
-
-                                            MiniPlayerCard(
-
-                                                song = song,
-
-                                                isPlaying = isPlaying,
-
-                                                accentColor = accentColor,
-
-                                                currentPosition = currentPosition,
-
-                                                duration = duration,
-
-                                                onPlayPause = { playerViewModel.playPause() },
-
-                                                onSkipPrevious = { playerViewModel.skipPrevious() },
-
-                                                onSkipNext = { playerViewModel.skipNext() },
-
-                                                onExpand = { isNowPlayingExpanded = true },
-
-                                                onDismiss = { playerViewModel.dismissPlayer() },
-
-                                                currentTheme = activeTheme,
-
-                                                themeFont = customFont
-
-                                            )
-
-                                        }
+                                        com.musicplayer.lytrix.ui.LytrixMiniPlayer(
+                                            song = song,
+                                            isOnline = isOnline,
+                                            isPlaying = isPlaying,
+                                            isBuffering = isOnline && isBuffering,
+                                            currentPosition = currentPosition,
+                                            duration = duration,
+                                            accentColor = accentColor,
+                                            isFavorite = favoriteSongIds.contains(song.id),
+                                            onPlayPause = { playerViewModel.playPause() },
+                                            onSkipNext = { playerViewModel.skipNext() },
+                                            onSkipPrevious = { playerViewModel.skipPrevious() },
+                                            onToggleFavorite = { playerViewModel.toggleFavorite(song.id) },
+                                            onAddToPlaylist = {
+                                                val isOnlinePlaylistSong = song.uriString.startsWith("http", ignoreCase = true) ||
+                                                    song.filePath?.startsWith("http", ignoreCase = true) == true ||
+                                                    song.filePath in listOf("ONLINE", "ONLINE_LYTRIX", "OFFLINE")
+                                                if (isOnlinePlaylistSong) {
+                                                    com.musicplayer.lytrix.ui.globalShowOnlinePlaylistDialogForSong = song
+                                                } else {
+                                                    currentSheetType = BottomSheetType.PLAYLIST
+                                                    isMenuSheetOpen = true
+                                                }
+                                            },
+                                            onExpand = { isNowPlayingExpanded = true },
+                                            onDismiss = { playerViewModel.dismissPlayer() },
+                                            currentTheme = activeTheme,
+                                            themeFont = customFont,
+                                        )
 
                                     }
 
@@ -2580,6 +2578,12 @@ class MainActivity : ComponentActivity() {
                                             Text("Later")
                                         }
                                     },
+                                )
+                            }
+
+                            if (showNewYear2027Popup) {
+                                com.musicplayer.lytrix.ui.component.NewYear2027Dialog(
+                                    onDismiss = { showNewYear2027Popup = false },
                                 )
                             }
 

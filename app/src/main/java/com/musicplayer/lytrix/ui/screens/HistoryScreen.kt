@@ -4,6 +4,7 @@ import com.musicplayer.lytrix.ui.clearOnlineListenHistory
 import com.musicplayer.lytrix.ui.deleteOnlineHistoryBySongId
 import com.musicplayer.lytrix.ui.fetchRemoteHistory
 import com.musicplayer.lytrix.ui.removeRemoteHistoryItem
+import com.musicplayer.lytrix.ui.component.holidaySnowLedge
 
 import android.content.Context
 import android.widget.Toast
@@ -437,6 +438,11 @@ fun HistoryScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(end = 4.dp)
+                                .holidaySnowLedge(
+                                    id = "history_search_bar",
+                                    cornerRadius = 22.dp,
+                                    open = isSearchActive,
+                                )
                                 .clip(RoundedCornerShape(22.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         ) {

@@ -1,26 +1,24 @@
 package com.musicplayer.lytrix.ui.screens.settings
 
-import com.musicplayer.lytrix.ui.PlayerViewModel
-
-import androidx.compose.foundation.Image
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -28,10 +26,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.ImageLoader
-import coil.compose.rememberAsyncImagePainter
+import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
 import com.musicplayer.lytrix.model.Song
+import com.musicplayer.lytrix.ui.PlayerViewModel
+import com.musicplayer.lytrix.ui.screens.downloads.m3GroupedCardShape
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,90 +40,158 @@ fun HiddenFilesScreen(
     onNavigateBack: () -> Unit
 ) {
     val hiddenSongs by viewModel.hiddenSongsDetailed.collectAsState()
-
-    // 🔥 ওয়ার্নিং ফিক্স: mutableIntStateOf ব্যবহার করা হলো
     var selectedTabIndex by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         viewModel.loadHiddenSongsDetailed()
     }
 
-    val audioFiles = hiddenSongs.filter { !it.isVideo }
-    val videoFiles = hiddenSongs.filter { it.isVideo }
+    val audioFiles = remember(hiddenSongs) { hiddenSongs.filter { !it.isVideo } }
+    val videoFiles = remember(hiddenSongs) { hiddenSongs.filter { it.isVideo } }
     val displayList = if (selectedTabIndex == 0) audioFiles else videoFiles
 
     val accentColor = com.musicplayer.lytrix.ui.theme.LocalAccentColor.current
-    var showMenuForSong by remember { mutableStateOf<Long?>(null) }
+    val onAccentColor = if (accentColor.luminance() > 0.55f) Color.Black else Color.White
 
     Scaffold(
         topBar = {
-            Column {
-                TopAppBar(
-                    title = { Text("Hidden files", fontWeight = FontWeight.Bold) },
-                    navigationIcon = {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
-                )
-
-                // Audio & Video Tabs
-                TabRow(
-                    selectedTabIndex = selectedTabIndex,
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentColor = accentColor,
-                    indicator = { tabPositions ->
-                        TabRowDefaults.SecondaryIndicator(
-                            Modifier.tabIndicatorOffset(tabPositions[selectedTabIndex]),
-                            color = accentColor,
-                            height = 3.dp
-                        )
+            TopAppBar(
+                title = {
+                    Text(
+                        text = "Hidden files",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 21.sp
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
-                ) {
-                    Tab(
-                        selected = selectedTabIndex == 0,
-                        onClick = { selectedTabIndex = 0 },
-                        text = { Text("Audio", fontWeight = if (selectedTabIndex == 0) FontWeight.Bold else FontWeight.Normal) },
-                        selectedContentColor = accentColor,
-                        unselectedContentColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
-                    )
-                    Tab(
-                        selected = selectedTabIndex == 1,
-                        onClick = { selectedTabIndex = 1 },
-                        text = { Text("Video", fontWeight = if (selectedTabIndex == 1) FontWeight.Bold else FontWeight.Normal) },
-                        selectedContentColor = accentColor,
-                        unselectedContentColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
-                    )
-                }
-            }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+            )
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
-        if (displayList.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (selectedTabIndex == 0) "No hidden audio files" else "No hidden video files",
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            // M3 Expressive Borderless Segmented Full-Pill Tabs (Audio | Video)
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                items(displayList, key = { it.id }) { item ->
-                    HiddenMediaItem(
-                        song = item,
-                        isMenuExpanded = showMenuForSong == item.id,
-                        onMenuClick = { showMenuForSong = item.id },
-                        onMenuDismiss = { showMenuForSong = null },
-                        onUnhide = {
-                            // 🔥 ম্যাজিক ফিক্স: এখন শুধু item.id পাঠানো হচ্ছে, তাই কোনো এরর আসবে না!
-                            viewModel.unhideSong(item.id)
-                            showMenuForSong = null
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val tabItems = listOf("Audio" to audioFiles.size, "Video" to videoFiles.size)
+                    tabItems.forEachIndexed { idx, (label, count) ->
+                        val isSelected = selectedTabIndex == idx
+                        val bg by animateColorAsState(
+                            targetValue = if (isSelected) accentColor else Color.Transparent,
+                            animationSpec = tween(220),
+                            label = "hidden_tab_bg"
+                        )
+                        val fg by animateColorAsState(
+                            targetValue = if (isSelected) onAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = tween(220),
+                            label = "hidden_tab_fg"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(bg)
+                                .clickable { selectedTabIndex = idx }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = fg
+                                )
+                                if (count > 0) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) onAccentColor.copy(alpha = 0.16f)
+                                                else MaterialTheme.colorScheme.surfaceContainerHighest
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            text = "$count",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = fg
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    )
+                    }
+                }
+            }
+
+            if (displayList.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(74.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VisibilityOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            text = if (selectedTabIndex == 0) "No hidden audio files" else "No hidden video files",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 156.dp)
+                ) {
+                    itemsIndexed(displayList, key = { _, it -> it.id }) { index, item ->
+                        val shape = m3GroupedCardShape(index, displayList.size)
+                        HiddenMediaItem(
+                            song = item,
+                            accentColor = accentColor,
+                            shape = shape,
+                            onUnhide = { viewModel.unhideSong(item.id) }
+                        )
+                        if (index < displayList.lastIndex) {
+                            Spacer(Modifier.height(2.5.dp))
+                        }
+                    }
                 }
             }
         }
@@ -133,15 +201,13 @@ fun HiddenFilesScreen(
 @Composable
 fun HiddenMediaItem(
     song: Song,
-    isMenuExpanded: Boolean,
-    onMenuClick: () -> Unit,
-    onMenuDismiss: () -> Unit,
+    accentColor: Color,
+    shape: RoundedCornerShape,
     onUnhide: () -> Unit
 ) {
     val context = LocalContext.current
 
-    // ভিডিও থাম্বনেইল সাপোর্ট
-    val imageLoader = remember {
+    val videoImageLoader = remember(context) {
         ImageLoader.Builder(context)
             .components { add(VideoFrameDecoder.Factory()) }
             .build()
@@ -150,86 +216,75 @@ fun HiddenMediaItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Transparent)
-            .padding(8.dp),
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Cover Art / Thumbnail
         Box(
             modifier = Modifier
-                .size(60.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f)),
+                .size(52.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
-            if (song.albumArtUriString != null && song.albumArtUriString.isNotBlank()) {
-                val painter = rememberAsyncImagePainter(
+            Icon(
+                imageVector = if (song.isVideo) Icons.Rounded.Videocam else Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.size(22.dp)
+            )
+            val artModel = song.albumArtUriString?.takeIf { it.isNotBlank() } ?: if (song.isVideo) song.uriString else null
+            if (artModel != null) {
+                AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(song.albumArtUriString)
+                        .data(artModel)
                         .crossfade(true)
                         .build(),
-                    imageLoader = imageLoader
-                )
-                Image(
-                    painter = painter,
+                    imageLoader = if (song.isVideo) videoImageLoader else coil.Coil.imageLoader(context),
                     contentDescription = "Cover",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                if (song.isVideo) {
-                    Icon(Icons.Default.PlayCircle, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(24.dp))
-                }
-            } else {
-                Icon(
-                    imageVector = if (song.isVideo) Icons.Default.PlayCircle else Icons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
-                )
             }
         }
 
-        Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.width(14.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = song.title,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onBackground,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
-                text = if (song.isVideo) "Video File" else song.artist,
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                text = if (song.isVideo) "Hidden video" else song.artist,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
 
-        Box {
-            IconButton(onClick = onMenuClick) {
-                Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Options",
-                    tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
-                )
-            }
+        Spacer(modifier = Modifier.width(10.dp))
 
-            DropdownMenu(
-                expanded = isMenuExpanded,
-                onDismissRequest = onMenuDismiss,
-                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Unhide", fontWeight = FontWeight.SemiBold) },
-                    onClick = onUnhide
-                )
-            }
+        // Clean 1-tap borderless tonal Unhide pill
+        Surface(
+            onClick = onUnhide,
+            shape = CircleShape,
+            color = accentColor.copy(alpha = 0.16f)
+        ) {
+            Text(
+                text = "Unhide",
+                color = accentColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+            )
         }
     }
 }

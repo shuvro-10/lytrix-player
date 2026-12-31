@@ -1,5 +1,7 @@
 package com.musicplayer.lytrix.ui.radio
 
+import com.musicplayer.lytrix.ui.component.holidaySnowLedge
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -857,6 +859,11 @@ private fun RadioInlineSearchField(
             .fillMaxWidth()
             .padding(horizontal = RadioGutter, vertical = 6.dp)
             .height(42.dp)
+            .holidaySnowLedge(
+                id = "radio_search_bar",
+                cornerRadius = 16.dp,
+                open = true,
+            )
             .clip(RoundedCornerShape(16.dp))
             .background(onBgColor.copy(alpha = 0.08f))
     ) {
